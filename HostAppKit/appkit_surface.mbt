@@ -146,7 +146,9 @@ priv struct AppKitFontKey {
 ///|
 /// Live macOS AppKit host surface driving an `NSWindow` for `opraying/ui-native`.
 pub struct AppKitSurface {
-  priv window : @AppKit.NSWindow
+  priv window : @AppKit.NSWindow?
+  priv headless_width : Double
+  priv headless_height : Double
   priv root_view : @AppKit.NSView
   priv nodes : Map[Int32, AppKitNode]
   priv by_testid : Map[String, Int32]
@@ -329,7 +331,9 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   let nodes : Map[Int32, AppKitNode] = Map([])
   nodes[0] = root_node
   {
-    window,
+    window: Some(window),
+    headless_width: b.size.width,
+    headless_height: b.size.height,
     root_view,
     nodes,
     by_testid: Map([]),
@@ -356,6 +360,65 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pending_reveals: [],
     closed: false,
   }
+}
+
+///|
+/// Create a headless `AppKitSurface` backed by a standalone flipped `NSView`
+/// of size `(width, height)` with no `NSWindow` required.
+pub fn AppKitSurface::new_headless(
+  width~ : Double = 1280.0,
+  height~ : Double = 800.0,
+) -> AppKitSurface {
+  let w = if width > 0.0 { width } else { 1280.0 }
+  let h = if height > 0.0 { height } else { 800.0 }
+  let root_view = make_flipped_container_view()
+  root_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+  root_view.set_wants_layer(true)
+  let root_base = make_base_node(0, Root, root_view)
+  let root_node : AppKitNode = {
+    ..root_base,
+    last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w~, h~),
+    testid: "root",
+  }
+  let nodes : Map[Int32, AppKitNode] = Map([])
+  nodes[0] = root_node
+  {
+    window: None,
+    headless_width: w,
+    headless_height: h,
+    root_view,
+    nodes,
+    by_testid: Map([]),
+    next_node_id: { val: 1, },
+    window_title: "",
+    last_clipboard: "",
+    last_shared: "",
+    last_announcement: "",
+    vibrate_count: 0,
+    focused_node: None,
+    flush_cb: None,
+    flush_waker: None,
+    frame_cb: None,
+    frame_sub: None,
+    occluded: false,
+    font_cache: Map([]),
+    custom_views: Map([]),
+    motion_ops: None,
+    share_handler: None,
+    device_hub: None,
+    window_subs: [],
+    pending_attaches: [],
+    pending_scrolls: [],
+    pending_reveals: [],
+    closed: false,
+  }
+}
+
+///|
+/// Return `true` when `self` was constructed via `AppKitSurface::new_headless`
+/// without an underlying `NSWindow`.
+pub fn AppKitSurface::is_headless(self : AppKitSurface) -> Bool {
+  self.window is None
 }
 
 ///|
@@ -516,9 +579,12 @@ pub fn AppKitSurface::trim_caches(self : AppKitSurface) -> Unit {
 }
 
 ///|
-/// Return the underlying `NSWindow` managed by `self`.
+/// Return the underlying `NSWindow` managed by `self` (aborts if headless).
 pub fn AppKitSurface::window(self : AppKitSurface) -> @AppKit.NSWindow {
-  self.window
+  match self.window {
+    Some(win) => win
+    None => abort("AppKitSurface::window: headless surface has no NSWindow")
+  }
 }
 
 ///|
@@ -531,7 +597,8 @@ fn AppKitSurface::add_window_sub(
 
 ///|
 fn AppKitSurface::sync_root_frame(self : AppKitSurface) -> Unit {
-  match (self.window.content_view(), self.nodes.get(0)) {
+  guard self.window is Some(win) else { return }
+  match (win.content_view(), self.nodes.get(0)) {
     (Some(cv), Some(root_node)) => {
       let b = cv.bounds()
       root_node.view.set_frame(b)
@@ -586,10 +653,18 @@ pub fn AppKitSurface::set_appearance(
     Some(true) =>
       @AppKit.NSAppearance::appearance_named("NSAppearanceNameDarkAqua")
   }
-  self.window.as_nsappearancecustomization().set_appearance(ap)
-  if self.window.is_visible() {
-    self.root_view.set_needs_display(true)
-    self.window.display_if_needed()
+  match self.window {
+    Some(win) => {
+      win.as_nsappearancecustomization().set_appearance(ap)
+      if win.is_visible() {
+        self.root_view.set_needs_display(true)
+        win.display_if_needed()
+      }
+    }
+    None => {
+      self.root_view.as_nsappearancecustomization().set_appearance(ap)
+      self.root_view.set_needs_display(true)
+    }
   }
   self.sync_device_hub()
 }
@@ -613,7 +688,11 @@ fn AppKitSurface::sync_device_hub(self : AppKitSurface) -> Unit {
   hub.set_dimensions({ width: w, height: h, scale, })
   hub.set_safe_area(@UiHostCore.Insets::zero())
   hub.set_color_scheme(if self.is_dark_mode() { Dark } else { Light })
-  hub.set_window_active(self.window.is_key_window())
+  let active = match self.window {
+    Some(win) => win.is_key_window()
+    None => true
+  }
+  hub.set_window_active(active)
   hub.set_accessibility({
     ..hub.state().accessibility,
     reduce_motion: @AppKit.is_reduce_motion_enabled(),
@@ -660,10 +739,11 @@ fn AppKitSurface::apply_occlusion(
 
 ///|
 fn AppKitSurface::handle_occlusion_change(self : AppKitSurface) -> Unit {
-  let visible = self.window
+  guard self.window is Some(win) else { return }
+  let visible = win
     .occlusion_state()
     .contains(@AppKit.NSWindowOcclusionState::visible()) &&
-    !self.window.is_miniaturized()
+    !win.is_miniaturized()
   self.apply_occlusion(!visible)
 }
 
@@ -676,7 +756,11 @@ fn AppKitSurface::schedule_frame(
     return
   }
   self.frame_cb = Some(frame_cb)
-  if self.occluded || self.window.is_miniaturized() {
+  let miniaturized = match self.window {
+    Some(win) => win.is_miniaturized()
+    None => false
+  }
+  if self.occluded || miniaturized {
     return
   }
   match self.frame_sub {
@@ -901,7 +985,10 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
     None => ()
   }
   self.stop_display_frame()
-  clear_traffic_light_baseline(self.window)
+  match self.window {
+    Some(win) => clear_traffic_light_baseline(win)
+    None => ()
+  }
   self.trim_caches()
   for sub in self.window_subs {
     sub.cancel()

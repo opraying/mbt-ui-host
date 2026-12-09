@@ -1189,6 +1189,7 @@ pub fn WinUI3Surface::host_ops(
     set_scroll_offset=fn(_id, _x, _y) { () },
     bring_to_front=fn(p, c) { self.insert_before(p, c, None) },
     set_popover_frame=fn(_id, _w, _h) { () },
+    custom_views=self.custom_views,
     motion?=self.motion_ops,
   )
 }

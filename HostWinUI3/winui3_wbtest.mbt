@@ -9,3 +9,23 @@ test "winui3 c stubs and event dispatch registry are host-safe" {
   assert_eq(fired, 1)
   event_callbacks.remove(cb_id)
 }
+
+///|
+test "WinUI3Surface::define_view and host_ops custom_views signature type-checks" {
+  let register_and_extract : (WinUI3Surface) -> @UiHostCore.HostOps[Int32] = fn(
+    surface,
+  ) {
+    surface.define_view(
+      "gpu-canvas",
+      @UiHostCore.HostCustomViewSpec::make(create=fn() { 42 }, measure_leaf=fn(
+        _id,
+        _aw,
+        _ah,
+      ) {
+        (120.0, 80.0)
+      }),
+    )
+    surface.host_ops()
+  }
+  ignore(register_and_extract)
+}

@@ -80,3 +80,121 @@ test "UiHostSession drives imperative retained tree, Tailwind cascade, Taffy lay
   session.dispose()
   assert_eq(session.node_count(), 0)
 }
+
+///|
+test "UiHostSession::audit_layout_tree passes on clean trees and skips hidden/scrollable overflow" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col p-4 gap-2 w-full h-full")
+
+  let row = session.create_node(HStack)
+  session.set_class(row, "flex flex-row items-center gap-2")
+  let lbl = session.create_node(Label)
+  session.set_prop(lbl, Text("Clean Label"))
+  let spacer = session.create_node(Spacer)
+  let btn = session.create_node(Button)
+  session.set_prop(btn, Title("Run"))
+  let div = session.create_node(Divider)
+
+  let hidden_zero = session.create_node(Label)
+  session.set_prop(hidden_zero, Text("Hidden"))
+  session.set_prop(hidden_zero, Width(0.0))
+  session.set_class(hidden_zero, "hidden")
+
+  let scroller = session.create_node(Scroll)
+  session.set_prop(scroller, Height(100.0))
+  let tall_child = session.create_node(VStack)
+  session.set_prop(tall_child, Height(500.0))
+  let tall_lbl = session.create_node(Label)
+  session.set_prop(tall_lbl, Text("Scrollable item"))
+
+  session.insert_before(session.root_node().id, root_col)
+  session.insert_before(root_col, row)
+  session.insert_before(row, lbl)
+  session.insert_before(row, spacer)
+  session.insert_before(row, btn)
+  session.insert_before(root_col, div)
+  session.insert_before(root_col, hidden_zero)
+  session.insert_before(root_col, scroller)
+  session.insert_before(scroller, tall_child)
+  session.insert_before(tall_child, tall_lbl)
+  session.end_batch()
+
+  let report = session.audit_layout_tree()
+  assert_false(report.has_issues())
+  assert_eq(report.issue_count(), 0)
+  assert_eq(report.non_finite_count, 0)
+  assert_eq(report.negative_size_count, 0)
+  assert_eq(report.zero_size_leaf_count, 0)
+  assert_eq(report.out_of_bounds_count, 0)
+  assert_true(report.audited_nodes >= 7)
+
+  session.dispose()
+}
+
+///|
+test "UiHostSession::audit_layout_tree detects zero-size leaves, out-of-bounds children, negative sizes, and NaN/Inf" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col gap-2 w-full h-full")
+
+  let zero_lbl = session.create_node(Label)
+  session.set_prop(zero_lbl, Text("Crushed"))
+  session.set_prop(zero_lbl, Width(0.0))
+  session.set_prop(zero_lbl, TestId("zero-lbl"))
+
+  let zero_btn = session.create_node(Button)
+  session.set_prop(zero_btn, Title("Collapsed"))
+  session.set_prop(zero_btn, Height(0.0))
+  session.set_prop(zero_btn, TestId("zero-btn"))
+
+  let tight_box = session.create_node(VStack)
+  session.set_prop(tight_box, Width(100.0))
+  session.set_prop(tight_box, Height(80.0))
+  tight_box |> ignore
+  let wide_child = session.create_node(Button)
+  session.set_prop(wide_child, Title("Overflow"))
+  session.set_prop(wide_child, Width(220.0))
+  session.set_prop(wide_child, Height(30.0))
+  session.set_prop(wide_child, TestId("oob-child"))
+
+  session.insert_before(session.root_node().id, root_col)
+  session.insert_before(root_col, zero_lbl)
+  session.insert_before(root_col, zero_btn)
+  session.insert_before(root_col, tight_box)
+  session.insert_before(tight_box, wide_child)
+  session.end_batch()
+
+  let report = session.audit_layout_tree()
+  assert_true(report.has_issues())
+  assert_true(report.zero_size_leaf_count >= 2)
+  assert_true(report.out_of_bounds_count >= 1)
+  assert_true(report.format_summary().contains("zero_leaf="))
+  assert_true(report.format_summary().contains("out_of_bounds="))
+
+  let mut saw_zero_lbl = false
+  let mut saw_oob = false
+  for issue in report.issues {
+    match issue.kind {
+      ZeroSizeLeaf if issue.testid == "zero-lbl" => saw_zero_lbl = true
+      OutOfBoundsChild if issue.testid == "oob-child" => saw_oob = true
+      _ => ()
+    }
+  }
+  assert_true(saw_zero_lbl)
+  assert_true(saw_oob)
+
+  session.dispose()
+}

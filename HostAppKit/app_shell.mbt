@@ -378,6 +378,8 @@ pub fn setup_standard_menus(
   app : @AppKit.NSApplication,
   app_name~ : String = "App",
   on_reload? : () -> Unit,
+  on_quit~ : (() -> Unit)? = None,
+  on_open_urls~ : ((Array[String]) -> Unit)? = None,
 ) -> Array[@Objc2Runtime.Subscription] {
   let subs : Array[@Objc2Runtime.Subscription] = []
   let menu_bar = @AppKit.NSMenu::new()
@@ -388,13 +390,24 @@ pub fn setup_standard_menus(
     key_equivalent="",
   )
   let app_menu = @AppKit.NSMenu::new_with_title(app_name)
-  ignore(
-    app_menu.add_item_with_title(
-      "Quit " + app_name,
-      action=Some(@Objc2Runtime.sel_register(b"terminate:")),
-      key_equivalent="q",
-    ),
-  )
+  match on_quit {
+    Some(quit_fn) =>
+      subs.push(
+        app_menu.add_action_item(
+          "Quit " + app_name,
+          fn(_) { quit_fn() },
+          key_equivalent="q",
+        ),
+      )
+    None =>
+      ignore(
+        app_menu.add_item_with_title(
+          "Quit " + app_name,
+          action=Some(@Objc2Runtime.sel_register(b"terminate:")),
+          key_equivalent="q",
+        ),
+      )
+  }
   app_item.set_submenu(Some(app_menu))
   menu_bar.add_item(app_item)
 
@@ -473,6 +486,56 @@ pub fn setup_standard_menus(
   menu_bar.add_item(view_item)
 
   app.set_main_menu(Some(menu_bar))
+  match on_open_urls {
+    Some(open_urls_fn) => {
+      let delegate = @AppKit.NSApplicationDelegate::implement(fn(decl) {
+        @AppKit.NSApplicationDelegate::on_open_urls(decl, fn(
+          _self,
+          _app,
+          urls,
+        ) {
+          let out : Array[String] = []
+          for obj in urls.to_objects() {
+            match @Foundation.NSURL::cast(obj) {
+              Some(url) =>
+                match url.absolute_string() {
+                  Some(s) => out.push(s)
+                  None => ()
+                }
+              None => ()
+            }
+          }
+          if !out.is_empty() {
+            open_urls_fn(out)
+          }
+        })
+      })
+      app.set_delegate(Some(delegate))
+      let active : Ref[Bool] = { val: true, }
+      let holder : Ref[@AppKit.NSApplicationDelegate?] = {
+        val: Some(delegate),
+      }
+      subs.push(
+        @Objc2Runtime.Subscription::with_active(
+          fn() {
+            active.val = false
+            match holder.val {
+              Some(d) => {
+                holder.val = None
+                match app.delegate() {
+                  Some(cur) if cur == d => app.set_delegate(None)
+                  _ => ()
+                }
+              }
+              None => ()
+            }
+          },
+          fn() { active.val },
+        ),
+      )
+    }
+    None => ()
+  }
   subs
 }
 
@@ -487,7 +550,6 @@ pub fn bind_window_lifecycle(
   on_reduce_motion~ : (Bool) -> Unit,
   on_window_active~ : (Bool) -> Unit,
 ) -> Unit {
-  let window = surface.window
   surface.add_window_sub(
     surface.root_view.on_effective_appearance_change(fn(_v, is_dark) {
       if !surface.closed {
@@ -511,6 +573,7 @@ pub fn bind_window_lifecycle(
       },
     ),
   )
+  guard surface.window is Some(window) else { return }
   let auto_focus_cleared = Ref(false)
   surface.add_window_sub(
     @Foundation.NSNotificationCenter::default_center().on_notification(

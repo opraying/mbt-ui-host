@@ -84,3 +84,82 @@ test "HostAppKit mount_session drives chrome, safe area, rich_text, drag, a11y, 
   session.dispose()
   surface.close()
 }
+
+///|
+test "HostAppKit::new_headless runs layout, focus, and audit without an NSWindow" {
+  let surface = @HostAppKit.AppKitSurface::new_headless(
+    width=420.0,
+    height=280.0,
+  )
+  assert_true(surface.is_headless())
+  assert_eq(surface.root_nsview().bounds().size.width, 420.0)
+  assert_eq(surface.root_nsview().bounds().size.height, 280.0)
+
+  let session = @UiHost.UiHostSession::new(surface.host_ops())
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col p-4 gap-3 bg-white")
+  let lbl = session.create_node(Label)
+  session.set_prop(lbl, Text("Headless AppKit"))
+  session.set_prop(lbl, TestId("hl-lbl"))
+  let tf = session.create_node(TextField)
+  session.set_prop(tf, Value("hello"))
+  session.set_prop(tf, TestId("hl-tf"))
+  let btn = session.create_node(Button)
+  session.set_prop(btn, Title("Continue"))
+  session.set_prop(btn, TestId("hl-btn"))
+  session.insert_before(session.root_node().id, root_col)
+  session.insert_before(root_col, lbl)
+  session.insert_before(root_col, tf)
+  session.insert_before(root_col, btn)
+  session.end_batch()
+
+  let btn_frame = surface.frame_by_testid("hl-btn").unwrap()
+  assert_true(btn_frame.w > 20.0 && btn_frame.h > 10.0)
+  let audit = session.audit_layout_tree()
+  assert_false(audit.has_issues())
+
+  assert_eq(session.run_host_effect("native_focus", target_id=tf, ""), "true")
+  assert_eq(session.run_host_effect("native_blur", target_id=tf, ""), "true")
+
+  session.dispose()
+  surface.close()
+}
+
+///|
+test "HostAppKit::setup_standard_menus wires on_quit, on_reload, and on_open_urls" {
+  let app = @AppKit.ns_app()
+  let quit_calls = Ref(0)
+  let reload_calls = Ref(0)
+  let opened_urls : Ref[Array[String]] = Ref([])
+  let subs = @HostAppKit.setup_standard_menus(
+    app,
+    app_name="HeadlessMenuTest",
+    on_reload=fn() { reload_calls.val += 1 },
+    on_quit=Some(fn() { quit_calls.val += 1 }),
+    on_open_urls=Some(fn(urls) { opened_urls.val = urls }),
+  )
+  assert_true(subs.length() >= 6)
+
+  let main_menu = app.main_menu().unwrap()
+  let app_menu = main_menu.item_at_index(0L).unwrap().submenu().unwrap()
+  app_menu.perform_action_for_item_at_index(0L)
+  assert_eq(quit_calls.val, 1)
+
+  let view_menu = main_menu.item_at_index(2L).unwrap().submenu().unwrap()
+  view_menu.perform_action_for_item_at_index(0L)
+  assert_eq(reload_calls.val, 1)
+
+  let url = @Foundation.NSURL::url_with_string("https://example.com/open").unwrap()
+  let arr = @Foundation.NSArray::from_objects([url.as_nsobject()])
+  let url_arr : @Foundation.NSArrayOf[@Foundation.NSURL] = @Foundation.NSArrayOf::from_object(
+    arr.as_object(),
+  )
+  app.delegate().unwrap().application_open_urls(app, url_arr)
+  assert_eq(opened_urls.val, ["https://example.com/open"])
+
+  for sub in subs {
+    sub.cancel()
+  }
+  assert_true(app.delegate() is None)
+}

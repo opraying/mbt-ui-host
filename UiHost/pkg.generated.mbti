@@ -2,6 +2,7 @@
 package "opraying/ui-host/UiHost"
 
 import {
+  "moonbitlang/core/debug",
   "opraying/fabric/Fabric",
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
@@ -60,10 +61,45 @@ pub struct HostNode[Node] {
 }
 pub impl[Node] Eq for HostNode[Node]
 
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutAuditIssue {
+  kind : LayoutAuditIssueKind
+  node_id : Int32
+  parent_id : Int32
+  node_kind : @UiHostCore.NativeKind
+  testid : String
+  detail : String
+  rect : @Taffy.Rect
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LayoutAuditIssueKind {
+  NonFiniteGeometry
+  NegativeSize
+  ZeroSizeLeaf
+  OutOfBoundsChild
+}
+pub impl Show for LayoutAuditIssueKind
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutAuditReport {
+  total_nodes : Int32
+  audited_nodes : Int32
+  non_finite_count : Int32
+  negative_size_count : Int32
+  zero_size_leaf_count : Int32
+  out_of_bounds_count : Int32
+  issues : Array[LayoutAuditIssue]
+}
+pub fn LayoutAuditReport::format_summary(Self) -> String
+pub fn LayoutAuditReport::has_issues(Self) -> Bool
+pub fn LayoutAuditReport::issue_count(Self) -> Int32
+
 pub struct UiHostSession[Node] {
   // private fields
 }
 pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool
+pub fn[Node] UiHostSession::audit_layout_tree(Self[Node], tolerance? : Double) -> LayoutAuditReport
 pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::blur_host_node(Self[Node], HostNode[Node]) -> Unit
 pub fn[Node] UiHostSession::class_lists(Self[Node]) -> Array[String]

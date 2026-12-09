@@ -212,8 +212,12 @@ pub fn AppKitSurface::click_through_window_testid(
       b.origin.y + b.size.height / 2.0,
     ),
   )
-  let top = match self.window.content_view() {
-    Some(cv) => cv
+  let top = match self.window {
+    Some(win) =>
+      match win.content_view() {
+        Some(cv) => cv
+        None => self.root_nsview()
+      }
     None => self.root_nsview()
   }
   let q = match top.superview() {
@@ -234,7 +238,10 @@ pub fn AppKitSurface::click_through_window_testid(
         location=in_window,
         modifier_flags=@Objc2Runtime.Bitflags::empty(),
         timestamp=0.0,
-        window_number=self.window.window_number(),
+        window_number=match self.window {
+          Some(win) => win.window_number()
+          None => 0L
+        },
         context=None,
         event_number=0L,
         click_count=1L,
@@ -642,7 +649,14 @@ pub fn AppKitSurface::capture_window_png(
   self : AppKitSurface,
   path : String,
 ) -> Bool {
-  guard self.window.content_view() is Some(content) else { return false }
+  let content = match self.window {
+    Some(win) =>
+      match win.content_view() {
+        Some(cv) => cv
+        None => return false
+      }
+    None => self.root_view
+  }
   content.layout_subtree_if_needed()
   let bounds = content.bounds()
   if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
@@ -680,11 +694,12 @@ pub fn AppKitSurface::capture_window_composited_png(
   if !@CoreGraphics.cg_window_list_create_image_available() {
     return false
   }
-  let wid = self.window.window_number()
+  guard self.window is Some(win) else { return false }
+  let wid = win.window_number()
   if wid <= 0L {
     return false
   }
-  self.window.display_if_needed()
+  win.display_if_needed()
   @QuartzCore.CATransaction::flush()
   // `CGRectNull`: capture the window's own bounds.
   let inf = 1.0 / 0.0

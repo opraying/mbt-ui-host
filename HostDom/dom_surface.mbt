@@ -64,6 +64,7 @@ pub struct DomNativeSurface {
   priv mut next_id : Int32
   priv nodes : Map[Int32, DomNode]
   priv testids : Map[String, Int32]
+  priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv env_unsubs : Array[() -> Unit]
@@ -483,11 +484,36 @@ pub fn DomNativeSurface::new(
     next_id: 1,
     nodes,
     testids: Map([]),
+    custom_views: Map([]),
     motion_ops: None,
     device_hub: None,
     env_unsubs: [],
     closed: false,
   }
+}
+
+///|
+/// Register a custom native view implementation (`define_view`) for
+/// `NativeKind::Custom(name)`.
+pub fn DomNativeSurface::define_view(
+  self : DomNativeSurface,
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Int32],
+) -> Unit {
+  self.custom_views[name] = spec
+}
+
+///|
+/// Register an externally constructed `@Dom.Element` with `self` and return
+/// its host node id (for use inside `HostCustomViewSpec::create` with `define_view`).
+pub fn DomNativeSurface::register_view(
+  self : DomNativeSurface,
+  el : @Dom.Element,
+) -> Int32 {
+  let id = self.next_id
+  self.next_id += 1
+  self.nodes[id] = new_dom_node(Custom("external"), DContainer(el))
+  id
 }
 
 ///|

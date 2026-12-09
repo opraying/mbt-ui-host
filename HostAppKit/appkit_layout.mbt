@@ -2,34 +2,53 @@
 fn AppKitSurface::viewport_size(
   self : AppKitSurface,
 ) -> (Double, Double, Double) {
-  self.sync_root_frame()
-  let (w, h) = match self.window.content_view() {
-    Some(cv) => {
-      let b = cv.bounds()
-      (b.size.width, b.size.height)
+  match self.window {
+    Some(win) => {
+      self.sync_root_frame()
+      let (w, h) = match win.content_view() {
+        Some(cv) => {
+          let b = cv.bounds()
+          (b.size.width, b.size.height)
+        }
+        None => (self.headless_width, self.headless_height)
+      }
+      let raw_scale = win.backing_scale_factor()
+      let scale = if raw_scale > 0.0 { raw_scale } else { 1.0 }
+      (w, h, scale)
     }
-    None => (1280.0, 800.0)
+    None => {
+      let b = self.root_view.bounds()
+      let w = if b.size.width > 0.0 {
+        b.size.width
+      } else {
+        self.headless_width
+      }
+      let h = if b.size.height > 0.0 {
+        b.size.height
+      } else {
+        self.headless_height
+      }
+      (w, h, 1.0)
+    }
   }
-  let raw_scale = self.window.backing_scale_factor()
-  let scale = if raw_scale > 0.0 { raw_scale } else { 1.0 }
-  (w, h, scale)
 }
 
 ///|
 fn AppKitSurface::titlebar_safe_insets(
   self : AppKitSurface,
 ) -> @UiHostCore.Insets {
-  let mask = self.window.style_mask()
+  guard self.window is Some(win) else { return @UiHostCore.Insets::zero() }
+  let mask = win.style_mask()
   if !mask.contains(@AppKit.NSWindowStyleMask::full_size_content_view()) ||
     mask.contains(@AppKit.NSWindowStyleMask::full_screen()) {
     return @UiHostCore.Insets::zero()
   }
-  let content = match self.window.content_view() {
+  let content = match win.content_view() {
     Some(cv) => cv
     None => return @UiHostCore.Insets::make(left=76.0)
   }
   let content_w = content.bounds().size.width
-  let is_rtl = self.window.window_titlebar_layout_direction() ==
+  let is_rtl = win.window_titlebar_layout_direction() ==
     @AppKit.NSUserInterfaceLayoutDirection::right_to_left()
   let buttons = [
     @AppKit.NSWindowButton::close_button(),
@@ -40,7 +59,7 @@ fn AppKitSurface::titlebar_safe_insets(
   let mut min_left = content_w
   let mut found = false
   for kind in buttons {
-    match self.window.standard_window_button(kind) {
+    match win.standard_window_button(kind) {
       Some(btn) => {
         let bv = btn.as_nsview()
         if !bv.is_hidden() && bv.superview() is Some(_) {
@@ -61,7 +80,7 @@ fn AppKitSurface::titlebar_safe_insets(
     }
   }
   let custom_offset = traffic_light_baselines.contains(
-    self.window.as_object().raw_ptr().addr(),
+    win.as_object().raw_ptr().addr(),
   )
   if is_rtl {
     let inset = if found && content_w > 0.0 {
@@ -453,7 +472,10 @@ fn AppKitSurface::set_scroll_offset_on_node(
   let x = x.min((doc_size.width - clip_bounds.size.width).max(0.0)).max(0.0)
   let y = y.min((doc_size.height - clip_bounds.size.height).max(0.0)).max(0.0)
   let cur = clip_bounds.origin
-  let scale = self.window.backing_scale_factor().max(1.0)
+  let scale = match self.window {
+    Some(win) => win.backing_scale_factor().max(1.0)
+    None => 1.0
+  }
   let same_x = (cur.x * scale).round() == (x * scale).round()
   let same_y = (cur.y * scale).round() == (y * scale).round()
   if same_x && same_y {
@@ -621,8 +643,9 @@ fn AppKitSurface::set_window_title(
   title : String,
 ) -> Unit {
   self.window_title = title
-  if !title.is_empty() {
-    self.window.set_title(title)
+  match self.window {
+    Some(win) if !title.is_empty() => win.set_title(title)
+    _ => ()
   }
 }
 
@@ -648,9 +671,11 @@ fn AppKitSurface::run_host_effect(
         Some(id) =>
           match self.nodes.get(id) {
             Some(node) => {
-              let ok = self.window.make_first_responder(
-                Some(focusable_responder(node)),
-              )
+              let ok = match self.window {
+                Some(win) =>
+                  win.make_first_responder(Some(focusable_responder(node)))
+                None => true
+              }
               if ok {
                 match self.focused_node {
                   Some(prev) if prev != id =>
@@ -672,23 +697,26 @@ fn AppKitSurface::run_host_effect(
       match target {
         Some(id) =>
           if self.focused_node == Some(id) {
-            ignore(self.window.make_first_responder(None))
+            match self.window {
+              Some(win) => ignore(win.make_first_responder(None))
+              None => ()
+            }
             self.focused_node = None
             self.emit_event(id, Focus(false))
             "true"
           } else {
-            match self.nodes.get(id) {
-              Some(node) =>
-                match self.window.first_responder() {
+            match (self.nodes.get(id), self.window) {
+              (Some(node), Some(win)) =>
+                match win.first_responder() {
                   Some(fr) if fr == focusable_responder(node) => {
-                    ignore(self.window.make_first_responder(None))
+                    ignore(win.make_first_responder(None))
                     self.focused_node = None
                     self.emit_event(id, Focus(false))
                     "true"
                   }
                   _ => "false"
                 }
-              None => "false"
+              _ => "false"
             }
           }
         None => "false"
@@ -713,11 +741,15 @@ fn AppKitSurface::run_host_effect(
                       (Some(s), Some(e)) => {
                         let start = s.to_int().max(0)
                         let end = e.to_int().max(start)
-                        ignore(
-                          self.window.make_first_responder(
-                            Some(focusable_responder(node)),
-                          ),
-                        )
+                        match self.window {
+                          Some(win) =>
+                            ignore(
+                              win.make_first_responder(
+                                Some(focusable_responder(node)),
+                              ),
+                            )
+                          None => ()
+                        }
                         tf.set_selection_range(start, end - start)
                         "true"
                       }
@@ -770,7 +802,10 @@ fn AppKitSurface::run_host_effect(
         None => "false"
       }
     "dismiss_keyboard" => {
-      ignore(self.window.make_first_responder(None))
+      match self.window {
+        Some(win) => ignore(win.make_first_responder(None))
+        None => ()
+      }
       self.focused_node = None
       "true"
     }
@@ -800,7 +835,11 @@ fn AppKitSurface::run_host_effect(
           let picker = @AppKit.NSSharingServicePicker::alloc().init_with_items(
             items,
           )
-          match self.window.content_view() {
+          let target_view = match self.window {
+            Some(win) => win.content_view()
+            None => Some(self.root_view)
+          }
+          match target_view {
             Some(cv) => {
               let b = cv.bounds()
               picker.show_relative_to_rect(
@@ -855,8 +894,12 @@ fn AppKitSurface::run_host_effect(
           let note_name = @AppKit.ns_accessibility_announcement_requested_notification().unwrap_or(
             "NSAccessibilityAnnouncementRequestedNotification",
           )
+          let target_obj = match self.window {
+            Some(win) => win.as_object()
+            None => self.root_view.as_object()
+          }
           @AppKit.ns_accessibility_post_notification_with_user_info(
-            self.window.as_object(),
+            target_obj,
             note_name,
             Some(info.as_nsdictionary()),
           ) catch {

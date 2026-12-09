@@ -25,7 +25,7 @@ pub fn set_app_appearance(@AppKit.NSApplication, Bool?) -> Unit
 
 pub fn set_text_font_smoothing(Bool) -> Unit
 
-pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload? : () -> Unit) -> Array[@Objc2Runtime.Subscription]
+pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload? : () -> Unit, on_quit? : (() -> Unit)?, on_open_urls? : ((Array[String]) -> Unit)?) -> Array[@Objc2Runtime.Subscription]
 
 // Errors
 
@@ -47,11 +47,13 @@ pub fn AppKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
 pub fn AppKitSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn AppKitSurface::is_dark_mode(Self) -> Bool
+pub fn AppKitSurface::is_headless(Self) -> Bool
 pub fn AppKitSurface::is_occluded(Self) -> Bool
 pub fn AppKitSurface::is_window_drag(Self, Int32) -> Bool
 pub fn AppKitSurface::last_announcement(Self) -> String
 pub fn AppKitSurface::last_shared(Self) -> String
 pub fn AppKitSurface::new(@AppKit.NSWindow) -> Self
+pub fn AppKitSurface::new_headless(width? : Double, height? : Double) -> Self
 pub fn AppKitSurface::node_by_testid(Self, String) -> Int32?
 pub fn AppKitSurface::press_key_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::register_view(Self, @AppKit.NSView) -> Int32

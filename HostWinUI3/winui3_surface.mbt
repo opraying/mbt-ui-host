@@ -173,6 +173,7 @@ pub struct WinUI3Surface {
   priv dwrite_fonts : @Dwrite.IDWriteFontCollection?
   priv dwrite_formats : Map[String, @Dwrite.IDWriteTextFormat]
   priv nodes : Map[Int32, WinUI3Node]
+  priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut next_id : Int32
   priv mut viewport_w : Double
   priv mut viewport_h : Double
@@ -470,6 +471,7 @@ pub fn WinUI3Surface::new(
     dwrite_fonts,
     dwrite_formats: Map([]),
     nodes: Map([(0, root_node)]),
+    custom_views: Map([]),
     next_id: 1,
     viewport_w: width,
     viewport_h: height,
@@ -479,6 +481,17 @@ pub fn WinUI3Surface::new(
   }
   surf.apply_semantic_surface(root_node)
   surf
+}
+
+///|
+/// Register a custom native view implementation (`define_view`) for
+/// `NativeKind::Custom(name)`.
+pub fn WinUI3Surface::define_view(
+  self : WinUI3Surface,
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Int32],
+) -> Unit {
+  self.custom_views[name] = spec
 }
 
 ///|

@@ -60,7 +60,10 @@ fn AppKitSurface::try_open_popover(
   }
   let anchor = btn.as_nsview()
   guard anchor.window() is Some(_) else { return }
-  node.popover_prev_responder = self.window.first_responder()
+  node.popover_prev_responder = match self.window {
+    Some(win) => win.first_responder()
+    None => None
+  }
   node.popover_prev_focused_node = self.focused_node
   let w = if node.popover_width > 0.0 { node.popover_width } else { 240.0 }
   let h = if node.popover_height > 0.0 { node.popover_height } else { 120.0 }
@@ -85,11 +88,12 @@ fn AppKitSurface::restore_popover_focus(
   if self.closed {
     return
   }
+  guard self.window is Some(win) else { return }
   match prev_focus_id {
     Some(fid) =>
       match self.nodes.get(fid) {
         Some(target_node) => {
-          let ok = self.window.make_first_responder(
+          let ok = win.make_first_responder(
             Some(focusable_responder(target_node)),
           )
           if ok {
@@ -102,7 +106,7 @@ fn AppKitSurface::restore_popover_focus(
     None => ()
   }
   match prev_resp {
-    Some(resp) => ignore(self.window.make_first_responder(Some(resp)))
+    Some(resp) => ignore(win.make_first_responder(Some(resp)))
     None => ()
   }
 }
