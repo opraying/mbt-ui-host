@@ -254,9 +254,13 @@ pub fn HostDeviceHub::emit_deep_link(Self, String) -> Unit
 pub fn HostDeviceHub::is_rtl(Self) -> Bool
 pub fn HostDeviceHub::new(initial? : DeviceState, design? : @TailwindTokens.DesignSystemSpec, window_active? : Bool) -> Self
 pub fn HostDeviceHub::on_accessibility(Self, (AccessibilityState) -> Unit) -> () -> Unit
+pub fn HostDeviceHub::on_app_state(Self, (AppLifecycleState) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_color_scheme(Self, (ColorScheme) -> Unit) -> () -> Unit
+pub fn HostDeviceHub::on_deep_link(Self, (String) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_design_system(Self, (@TailwindTokens.DesignSystemSpec) -> Unit) -> () -> Unit
+pub fn HostDeviceHub::on_dimensions(Self, (WindowDimensions) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_direction(Self, (LayoutDirection) -> Unit) -> () -> Unit
+pub fn HostDeviceHub::on_keyboard(Self, (KeyboardState) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_safe_area(Self, (Insets) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_scoped_design(Self, (String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_window_active(Self, (Bool) -> Unit) -> () -> Unit

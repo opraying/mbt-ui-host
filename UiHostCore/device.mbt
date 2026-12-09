@@ -720,3 +720,47 @@ pub fn HostDeviceHub::on_safe_area(
   self.safe_area_subs[id] = cb
   () => self.safe_area_subs.remove(id)
 }
+
+///|
+/// Register a low-level listener for `WindowDimensions` changes. Returns an unsubscribe closure.
+pub fn HostDeviceHub::on_dimensions(
+  self : HostDeviceHub,
+  cb : (WindowDimensions) -> Unit,
+) -> () -> Unit {
+  let id = alloc_device_hub_sub_id()
+  self.dimensions_subs[id] = cb
+  () => self.dimensions_subs.remove(id)
+}
+
+///|
+/// Register a low-level listener for `AppLifecycleState` changes. Returns an unsubscribe closure.
+pub fn HostDeviceHub::on_app_state(
+  self : HostDeviceHub,
+  cb : (AppLifecycleState) -> Unit,
+) -> () -> Unit {
+  let id = alloc_device_hub_sub_id()
+  self.app_state_subs[id] = cb
+  () => self.app_state_subs.remove(id)
+}
+
+///|
+/// Register a low-level listener for incoming deep link URLs. Returns an unsubscribe closure.
+pub fn HostDeviceHub::on_deep_link(
+  self : HostDeviceHub,
+  cb : (String) -> Unit,
+) -> () -> Unit {
+  let id = alloc_device_hub_sub_id()
+  self.linking_subs[id] = cb
+  () => self.linking_subs.remove(id)
+}
+
+///|
+/// Register a low-level listener for `KeyboardState` changes. Returns an unsubscribe closure.
+pub fn HostDeviceHub::on_keyboard(
+  self : HostDeviceHub,
+  cb : (KeyboardState) -> Unit,
+) -> () -> Unit {
+  let id = alloc_device_hub_sub_id()
+  self.keyboard_subs[id] = cb
+  () => self.keyboard_subs.remove(id)
+}
