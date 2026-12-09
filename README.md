@@ -1,5 +1,17 @@
-# `opraying/ui-host`
+# opraying/ui-host
 
-Framework-agnostic imperative retained UI host engine and 7 pure-UI platform backends (`AppKit`, `UIKit`, `Android`, `GTK4`, `Win32`, `WinUI3`, `DOM`) plus headless `HostTesting` and compositor motion bridges (`HostMotion*`).
+Framework-agnostic retained UI host and seven platform backends (`AppKit`, `UIKit`, `Android`, `GTK4`, `Win32`, `WinUI3`, `DOM`), plus headless `HostTesting` and compositor motion bridges (`HostMotion*`). `supported_targets = "native+js"`.
 
-Zero `opraying/ui`, zero `opraying/ui-kit`, zero JS VM / Hermes coupling — built to be shared directly by `opraying/ui-native` (MoonBit Effect UI) and `Holt` (Mode 3 Native + Hermes Guest JS/TSX).
+No dependency on `opraying/ui`, `opraying/ui-kit`, or a JS VM. Shared by `opraying/ui-native` and Holt.
+
+## Scripts
+
+`./scripts/ci.sh` is the full gate. Commands and invariants are in [`AGENTS.md`](AGENTS.md).
+
+## Changelog
+
+See [`CHANGELOG.md`](CHANGELOG.md).
+
+## License
+
+Apache-2.0 (see [LICENSE](LICENSE)).
