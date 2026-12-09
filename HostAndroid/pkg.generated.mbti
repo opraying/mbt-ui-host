@@ -1,0 +1,75 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostAndroid"
+
+import {
+  "opraying/jni/AndroidApp",
+  "opraying/jni/AndroidView",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+pub fn bind_activity_lifecycle(AndroidSurface, on_relayout~ : () -> Unit, on_dark_mode~ : (Bool) -> Unit, on_rtl~ : (Bool) -> Unit, on_safe_area~ : (@UiHostCore.Insets) -> Unit) -> (Bool, Bool, @UiHostCore.Insets)
+
+pub fn border_argb(dark? : Bool) -> Int32
+
+pub fn clamp_double(Double, Double, Double) -> Double
+
+pub fn color_argb(@UiHostCore.ColorToken, dark? : Bool) -> Int32
+
+pub fn dp_to_px(Double, Double) -> Int32
+
+pub fn haptic_token_to_android_constant(StringView) -> Int32
+
+pub fn is_android_runtime() -> Bool
+
+pub fn measure_spec_make(Int32, Int32) -> Int32
+
+pub fn measure_spec_mode(Int32) -> Int32
+
+pub fn measure_spec_size(Int32) -> Int32
+
+pub fn mount_session(@AndroidApp.Activity, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (AndroidSurface) -> Unit) -> (AndroidSurface, @UiHost.UiHostSession[Int32])
+
+pub fn parse_alert_payload(StringView) -> (String, String)
+
+pub fn parse_selection_range(StringView) -> (Int32, Int32)?
+
+pub fn parse_share_payload(String) -> (String, String)
+
+pub fn px_to_dp(Int32, Double) -> Double
+
+pub fn sanitize_density(Double) -> Double
+
+pub fn sf_symbol_to_glyph(StringView) -> String
+
+pub fn surface_argb(@UiHostCore.SurfaceToken, dark? : Bool) -> Int32
+
+// Errors
+
+// Types and methods
+pub struct AndroidSurface {
+  // private fields
+}
+pub fn AndroidSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn AndroidSurface::close(Self) -> Unit
+pub fn AndroidSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn AndroidSurface::density(Self) -> Double
+pub fn AndroidSurface::handle_back_pressed(Self) -> Bool
+pub fn AndroidSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn AndroidSurface::is_dark(Self) -> Bool
+pub fn AndroidSurface::new(@AndroidApp.Activity, device_hub? : @UiHostCore.HostDeviceHub) -> Self
+pub fn AndroidSurface::node_by_testid(Self, String) -> Int32?
+pub fn AndroidSurface::on_pause(Self) -> Unit
+pub fn AndroidSurface::on_resume(Self) -> Unit
+pub fn AndroidSurface::on_stop(Self) -> Unit
+pub fn AndroidSurface::register_view(Self, @AndroidView.View) -> Int32
+pub fn AndroidSurface::root_id(Self) -> Int32
+pub fn AndroidSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
+pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?
+
+// Type aliases
+
+// Traits

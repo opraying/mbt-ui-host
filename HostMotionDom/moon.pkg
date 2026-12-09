@@ -1,0 +1,12 @@
+import {
+  "opraying/motion/MotionCurve",
+  "opraying/motion/MotionLower",
+  "opraying/motion/MotionWaapi",
+  "opraying/js/Dom",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDom",
+  "opraying/ui-host/HostMotionCommon",
+  "opraying/taffy/Taffy",
+}
+
+supported_targets = "js"

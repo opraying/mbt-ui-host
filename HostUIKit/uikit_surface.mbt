@@ -1,0 +1,691 @@
+///|
+/// Pure-MoonBit iOS / iPadOS / visionOS UIKit host backend (`UIKitSurface`)
+/// implementing `@UiHostCore.HostOps[Int32]` with pure frame-driven
+/// `opraying/taffy` layout (`engine_layout = true`), Light/Dark `UIUserInterfaceStyle`
+/// semantic tokens, SF Symbols, controlled `UITextField` IME guards, 60fps
+/// animation frames, gestures, haptics, `DeviceHub` integration, E2E helpers,
+/// and Retina PNG capture via `UIGraphicsImageRenderer`.
+
+///|
+priv struct UIKitNode {
+  id : Int32
+  kind : @UiHostCore.NativeKind
+  view : @UIKit.UIView
+  content_view : @UIKit.UIView
+  scroll_view : @UIKit.UIScrollView?
+  label : @UIKit.UILabel?
+  field : @UIKit.UITextField?
+  button : @UIKit.UIButton?
+  switch_ : @UIKit.UISwitch?
+  image_view : @UIKit.UIImageView?
+  segmented : @UIKit.UISegmentedControl?
+  slider : @UIKit.UISlider?
+  progress : @UIKit.UIProgressView?
+  spinner : @UIKit.UIActivityIndicatorView?
+  refresh : @UIKit.UIRefreshControl?
+  mut popover_overlay : @UIKit.UIView?
+  mut popover_backdrop : @UIKit.UIButton?
+  mut pan_recognizer_gr : @UIKit.UIPanGestureRecognizer?
+  mut pan_recognizer_sub : @Objc2Runtime.Subscription?
+  mut pan_enabled : Bool
+  mut pan_axis : @UiHostCore.PanAxis
+  mut pan_cancelable : Bool
+  mut pan_active : Bool
+  mut pan_last_loc : (Double, Double)
+  mut target_scroll_x : Double?
+  mut target_scroll_y : Double?
+  mut hover_enabled : Bool
+  mut is_hovered : Bool
+  mut tracked_states : UInt32
+  mut hover_recognizer_gr : @UIKit.UIHoverGestureRecognizer?
+  mut hover_recognizer_sub : @Objc2Runtime.Subscription?
+  mut surface_token : @UiHostCore.SurfaceToken
+  mut pressed_surface : @UiHostCore.SurfaceToken
+  mut pressed_opacity : Double
+  mut is_pressed : Bool
+  mut corner_radius : Double
+  mut has_border : Bool
+  mut insets : @UiHostCore.Insets
+  mut popover_width : Double
+  mut popover_height : Double
+  mut want_open : Bool
+  mut popover_shown : Bool
+  mut items : Array[(String, String)]
+  mut selected_id : String
+  mut text_role : @UiHostCore.TextRole
+  mut font_size : Double
+  mut font_weight : @UiHostCore.FontWeight?
+  mut color : @UiHostCore.ColorToken
+  mut button_variant : String
+  mut button_title : String
+  mut button_symbol : String
+  mut checked : Bool
+  mut disabled : Bool
+  mut last_text_value : String
+  mut slider_min : Double
+  mut slider_max : Double
+  mut slider_step : Double
+  mut num_value : Double
+  mut indeterminate : Bool
+  mut last_frame : @Taffy.Rect
+  mut opacity : Double
+  mut translate_x : Double
+  mut translate_y : Double
+  mut scale_x : Double
+  mut scale_y : Double
+  mut rotate_deg : Double
+  mut border_sides_spec : @TailwindTokens.BorderSides?
+  mut border_layers : FixedArray[@QuartzCore.CALayer?]?
+  mut image_intrinsic_w : Double
+  mut image_intrinsic_h : Double
+  mut parent_id : Int32
+  children : Array[Int32]
+  mut testid : String
+  props : Map[String, @UiHostCore.HostProp]
+  mut listener : ((@UiHostCore.HostEvent) -> Unit)?
+  applying : Ref[Bool]
+  subs : Array[@Objc2Runtime.Subscription]
+  mut visuals_applied : Bool
+  mut visuals_active : Bool
+}
+
+///|
+#derive(Eq, Hash)
+priv struct UIKitFontKey {
+  size_bits : Int64
+  weight : Int32
+  family : String
+  italic : Bool
+}
+
+///|
+/// Live iOS / iPadOS / visionOS UIKit host surface driving a `UIWindow` for
+/// `opraying/ui-native`.
+pub struct UIKitSurface {
+  priv window : @UIKit.UIWindow
+  priv root_view : @UIKit.UIView
+  priv nodes : Map[Int32, UIKitNode]
+  priv by_testid : Map[String, Int32]
+  priv next_node_id : Ref[Int32]
+  priv mut window_title : String
+  priv mut last_clipboard : String
+  priv mut last_shared : String
+  priv mut vibrate_count : Int32
+  priv mut status_bar_style : @UiHostCore.StatusBarStyle
+  priv mut appearance_override : Bool?
+  priv mut focused_node : Int32?
+  priv mut flush_cb : (() -> Unit)?
+  priv mut flush_waker : @Objc2Runtime.MainLoopWaker?
+  priv mut frame_cb : ((Double) -> Unit)?
+  priv mut frame_sub : @Objc2Runtime.Subscription?
+  priv font_cache : Map[UIKitFontKey, @UIKit.UIFont]
+  priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
+  priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  priv mut share_handler : ((String) -> Bool)?
+  priv mut device_hub : @UiHostCore.HostDeviceHub?
+  priv env_listeners : Array[(Bool, Bool, Bool, @UiHostCore.Insets) -> Unit]
+  priv mut style_sub_attached : Bool
+  priv window_subs : Array[@Objc2Runtime.Subscription]
+  priv mut closed : Bool
+}
+
+///|
+fn make_base_node(
+  id : Int32,
+  kind : @UiHostCore.NativeKind,
+  view : @UIKit.UIView,
+  content_view? : @UIKit.UIView,
+) -> UIKitNode {
+  {
+    id,
+    kind,
+    view,
+    content_view: content_view.unwrap_or(view),
+    scroll_view: None,
+    label: None,
+    field: None,
+    button: None,
+    switch_: None,
+    image_view: None,
+    segmented: None,
+    slider: None,
+    progress: None,
+    spinner: None,
+    refresh: None,
+    popover_overlay: None,
+    popover_backdrop: None,
+    pan_recognizer_gr: None,
+    pan_recognizer_sub: None,
+    pan_enabled: false,
+    pan_axis: Any,
+    pan_cancelable: true,
+    pan_active: false,
+    pan_last_loc: (0.0, 0.0),
+    target_scroll_x: None,
+    target_scroll_y: None,
+    hover_enabled: false,
+    is_hovered: false,
+    tracked_states: 0U,
+    hover_recognizer_gr: None,
+    hover_recognizer_sub: None,
+    surface_token: None,
+    pressed_surface: None,
+    pressed_opacity: 1.0,
+    is_pressed: false,
+    corner_radius: 0.0,
+    has_border: false,
+    insets: @UiHostCore.Insets::zero(),
+    popover_width: 290.0,
+    popover_height: 200.0,
+    want_open: false,
+    popover_shown: false,
+    items: [],
+    selected_id: "",
+    text_role: Body,
+    font_size: 0.0,
+    font_weight: None,
+    color: Primary,
+    button_variant: "",
+    button_title: "",
+    button_symbol: "",
+    checked: false,
+    disabled: false,
+    last_text_value: "",
+    slider_min: 0.0,
+    slider_max: 1.0,
+    slider_step: 0.0,
+    num_value: 0.0,
+    indeterminate: false,
+    last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0),
+    opacity: 1.0,
+    translate_x: 0.0,
+    translate_y: 0.0,
+    scale_x: 1.0,
+    scale_y: 1.0,
+    rotate_deg: 0.0,
+    border_sides_spec: None,
+    border_layers: None,
+    image_intrinsic_w: 0.0,
+    image_intrinsic_h: 0.0,
+    parent_id: -1,
+    children: [],
+    testid: "",
+    props: Map([]),
+    listener: None,
+    applying: { val: false, },
+    subs: [],
+    visuals_applied: false,
+    visuals_active: false,
+  }
+}
+
+///|
+/// Create a `UIWindow` configured with a root `UIViewController` and semantic
+/// `systemBackgroundColor` for hosting a `UIKitSurface`.
+pub fn make_uikit_window(
+  width~ : Double = 1024.0,
+  height~ : Double = 768.0,
+) -> @UIKit.UIWindow {
+  let frame = @CoreFoundation.CGRect::new(0.0, 0.0, width, height)
+  let win = @UIKit.UIWindow::new_with_frame(frame)
+  let vc = @UIKit.UIViewController::new()
+  let root_v = @UIKit.UIView::new_with_frame(frame)
+  root_v.set_background_color(Some(@UIKit.UIColor::system_background_color()))
+  vc.set_view(Some(root_v))
+  win.set_root_view_controller(Some(vc))
+  win
+  .as_uiview()
+  .set_background_color(Some(@UIKit.UIColor::system_background_color()))
+  win
+}
+
+///|
+/// Create a new `UIKitSurface` attached to `window`.
+pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
+  let win_view = window.as_uiview()
+  let bounds = win_view.bounds()
+  let host_view = match window.root_view_controller() {
+    Some(vc) =>
+      match vc.view() {
+        Some(v) => v
+        None => win_view
+      }
+    None => win_view
+  }
+  let root_view = @UIKit.UIView::new_with_frame(bounds)
+  root_view.set_background_color(
+    Some(@UIKit.UIColor::system_background_color()),
+  )
+  host_view.add_subview(root_view)
+  root_view.fill_superview()
+
+  let root_base = make_base_node(0, Root, root_view)
+  let root_node : UIKitNode = {
+    ..root_base,
+    last_frame: @Taffy.Rect::new(
+      x=bounds.origin.x,
+      y=bounds.origin.y,
+      w=bounds.size.width,
+      h=bounds.size.height,
+    ),
+    testid: "root",
+  }
+  let nodes : Map[Int32, UIKitNode] = Map([])
+  nodes[0] = root_node
+  let surface : UIKitSurface = {
+    window,
+    root_view,
+    nodes,
+    by_testid: Map([]),
+    next_node_id: { val: 1, },
+    window_title: "",
+    last_clipboard: "",
+    last_shared: "",
+    vibrate_count: 0,
+    status_bar_style: Default,
+    appearance_override: None,
+    focused_node: None,
+    flush_cb: None,
+    flush_waker: None,
+    frame_cb: None,
+    frame_sub: None,
+    font_cache: Map([]),
+    custom_views: Map([]),
+    motion_ops: None,
+    share_handler: None,
+    device_hub: None,
+    env_listeners: [],
+    style_sub_attached: false,
+    window_subs: [],
+    closed: false,
+  }
+  surface.ensure_env_observers()
+  surface
+}
+
+///|
+/// Attach an optional compositor/Core Animation `MotionOps[Int32]` backend to `self`
+/// (call inside `mount_window(..., setup=fn(surface) { ... })` before root mount).
+pub fn UIKitSurface::set_motion_ops(
+  self : UIKitSurface,
+  ops : @UiHostCore.HostMotionOps[Int32]?,
+) -> Unit {
+  self.motion_ops = ops
+}
+
+///|
+/// Return the surface target `UIView` (where background, corner radius, and border
+/// visuals are applied) for `id`, if it exists.
+pub fn UIKitSurface::surface_view_of(
+  self : UIKitSurface,
+  id : Int32,
+) -> @UIKit.UIView? {
+  match self.nodes.get(id) {
+    Some(n) => Some(UIKitSurface::surface_target_view(n))
+    None => None
+  }
+}
+
+///|
+/// Register a custom native view implementation (`define_view`) for
+/// `NativeKind::Custom(name)`.
+pub fn UIKitSurface::define_view(
+  self : UIKitSurface,
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Int32],
+) -> Unit {
+  self.custom_views[name] = spec
+}
+
+///|
+/// Register an externally constructed `UIView` with `self` and return its host
+/// node id (for use inside `CustomViewSpec::create` with `define_view`).
+pub fn UIKitSurface::register_view(
+  self : UIKitSurface,
+  view : @UIKit.UIView,
+) -> Int32 {
+  let id = self.next_node_id.val
+  self.next_node_id.val = id + 1
+  self.nodes[id] = make_base_node(id, Custom("external"), view)
+  id
+}
+
+///|
+/// Register an optional share callback for `share` host effects.
+pub fn UIKitSurface::set_share_handler(
+  self : UIKitSurface,
+  handler : ((String) -> Bool)?,
+) -> Unit {
+  self.share_handler = handler
+}
+
+///|
+/// Return the last payload passed to a `share` host effect.
+pub fn UIKitSurface::last_shared(self : UIKitSurface) -> String {
+  self.last_shared
+}
+
+///|
+/// Return the number of `vibrate` haptic host effects executed.
+pub fn UIKitSurface::vibrate_count(self : UIKitSurface) -> Int32 {
+  self.vibrate_count
+}
+
+///|
+/// Return the current logical window title recorded by `set_window_title`.
+pub fn UIKitSurface::window_title(self : UIKitSurface) -> String {
+  self.window_title
+}
+
+///|
+/// Return the last clipboard string copied through `copy_clipboard`.
+pub fn UIKitSurface::last_clipboard(self : UIKitSurface) -> String {
+  self.last_clipboard
+}
+
+///|
+/// Return the underlying `UIWindow` managed by `self`.
+pub fn UIKitSurface::window(self : UIKitSurface) -> @UIKit.UIWindow {
+  self.window
+}
+
+///|
+fn UIKitSurface::notify_env_change(self : UIKitSurface) -> Unit {
+  if self.closed {
+    return
+  }
+  let snap = self.root_view.trait_snapshot()
+  let dark = match self.appearance_override {
+    Some(d) => d
+    None => snap.is_dark
+  }
+  let reduce = @UIKit.is_reduce_motion_enabled()
+  let safe = insets_from_ui_edge_insets(
+    self.root_view.safe_area_insets_or_zero(),
+  )
+  for cb in self.env_listeners {
+    cb(dark, reduce, snap.is_rtl, safe)
+  }
+}
+
+///|
+fn UIKitSurface::ensure_env_observers(self : UIKitSurface) -> Unit {
+  if self.style_sub_attached || !is_uikit_available() {
+    return
+  }
+  self.style_sub_attached = true
+  self.window_subs.push(
+    self.root_view.on_trait_changes(fn(_v, _snap) {
+      if !self.closed {
+        self.refresh_all_chrome()
+        self.sync_device_hub()
+        self.notify_env_change()
+      }
+    }),
+  )
+  self.window_subs.push(
+    self.root_view.on_safe_area_change(fn(_edge) {
+      if !self.closed {
+        self.sync_device_hub()
+        self.notify_env_change()
+      }
+    }),
+  )
+  let center = @Foundation.NSNotificationCenter::default_center()
+  self.window_subs.push(
+    center.on_notification(
+      "UIAccessibilityReduceMotionStatusDidChangeNotification",
+      fn(_note) {
+        if !self.closed {
+          self.sync_device_hub()
+          self.notify_env_change()
+        }
+      },
+    ),
+  )
+}
+
+///|
+/// Override the window's `UIUserInterfaceStyle` (`None` = Unspecified/System,
+/// `Some(false)` = Light, `Some(true)` = Dark), refresh resolved `CALayer`
+/// borders, and synchronize any attached `DeviceHub` and mounted reconciler root.
+pub fn UIKitSurface::set_appearance(self : UIKitSurface, dark : Bool?) -> Unit {
+  self.appearance_override = dark
+  let style = match dark {
+    None => @UIKit.UIUserInterfaceStyle::unspecified()
+    Some(false) => @UIKit.UIUserInterfaceStyle::light()
+    Some(true) => @UIKit.UIUserInterfaceStyle::dark()
+  }
+  self.window.as_uiview().set_override_user_interface_style(style)
+  self.root_view.set_override_user_interface_style(style)
+  self.refresh_all_chrome()
+  self.sync_device_hub()
+  self.notify_env_change()
+}
+
+///|
+/// Attach a `@UiHostCore.HostDeviceHub` to `self` so appearance, safe-area insets,
+/// viewport dimensions, accessibility reduce-motion, and iOS software keyboard
+/// notifications stay synchronized automatically.
+pub fn UIKitSurface::attach_device_hub(
+  self : UIKitSurface,
+  hub : @UiHostCore.HostDeviceHub,
+) -> Unit {
+  self.device_hub = Some(hub)
+  self.sync_device_hub()
+  if !is_uikit_available() {
+    return
+  }
+  self.ensure_env_observers()
+  self.window_subs.push(
+    self.root_view.on_keyboard_frame_change(fn(ev) {
+      if !self.closed {
+        match self.device_hub {
+          Some(h) =>
+            h.set_keyboard({
+              visible: ev.height > 0.0,
+              height: ev.height,
+              animation_duration_ms: ev.duration * 1000.0,
+            })
+          None => ()
+        }
+      }
+    }),
+  )
+}
+
+///|
+fn UIKitSurface::is_dark_mode(self : UIKitSurface) -> Bool {
+  match self.appearance_override {
+    Some(d) => d
+    None => self.root_view.trait_snapshot().is_dark
+  }
+}
+
+///|
+fn UIKitSurface::sync_device_hub(self : UIKitSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  let (w, h, scale) = self.viewport_size()
+  let snap = self.root_view.trait_snapshot()
+  hub.set_dimensions({ width: w, height: h, scale, })
+  hub.set_safe_area(
+    insets_from_ui_edge_insets(self.root_view.safe_area_insets_or_zero()),
+  )
+  hub.set_color_scheme(if self.is_dark_mode() { Dark } else { Light })
+  hub.set_layout_direction(if snap.is_rtl { Rtl } else { Ltr })
+  hub.set_status_bar_style(self.status_bar_style)
+  hub.set_accessibility({
+    ..hub.state().accessibility,
+    reduce_motion: @UIKit.is_reduce_motion_enabled(),
+    high_contrast: snap.high_contrast,
+  })
+}
+
+///|
+fn UIKitSurface::sync_root_frame(self : UIKitSurface) -> Unit {
+  let b = self.window.as_uiview().bounds()
+  match self.window.root_view_controller() {
+    Some(vc) =>
+      match vc.view() {
+        Some(v) => v.set_frame(b)
+        None => ()
+      }
+    None => ()
+  }
+  self.root_view.set_frame(b)
+  match self.nodes.get(0) {
+    Some(root) =>
+      root.last_frame = @Taffy.Rect::new(
+        x=b.origin.x,
+        y=b.origin.y,
+        w=b.size.width,
+        h=b.size.height,
+      )
+    None => ()
+  }
+}
+
+///|
+fn UIKitSurface::emit_event(
+  self : UIKitSurface,
+  node_id : Int32,
+  ev : @UiHostCore.HostEvent,
+) -> Unit {
+  if self.closed {
+    return
+  }
+  match self.nodes.get(node_id) {
+    Some(node) =>
+      match node.listener {
+        Some(cb) => cb(ev)
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
+fn UIKitSurface::stop_display_frame(self : UIKitSurface) -> Unit {
+  self.frame_cb = None
+  match self.frame_sub {
+    Some(sub) => {
+      self.frame_sub = None
+      sub.cancel()
+    }
+    None => ()
+  }
+}
+
+///|
+fn UIKitSurface::schedule_frame(
+  self : UIKitSurface,
+  frame_cb : (Double) -> Unit,
+) -> Unit {
+  if self.closed {
+    return
+  }
+  self.frame_cb = Some(frame_cb)
+  match self.frame_sub {
+    Some(sub) if sub.is_active() => ()
+    _ => {
+      let range = @QuartzCore.CAFrameRateRange::new(60.0, 120.0, 120.0)
+      let sub = self.root_view.on_display_frame(
+        fn(ts_ms) {
+          if self.closed {
+            self.stop_display_frame()
+            return
+          }
+          match self.frame_cb {
+            Some(cb) => {
+              self.frame_cb = None
+              cb(ts_ms)
+              if self.frame_cb is None {
+                self.stop_display_frame()
+              }
+            }
+            None => self.stop_display_frame()
+          }
+        },
+        preferred_frame_rate_range=range,
+      )
+      if sub.is_active() {
+        self.frame_sub = Some(sub)
+      }
+    }
+  }
+}
+
+///|
+fn UIKitSurface::schedule_flush(
+  self : UIKitSurface,
+  flush_cb : () -> Unit,
+) -> Unit {
+  if self.closed {
+    return
+  }
+  self.flush_cb = Some(flush_cb)
+  let waker = match self.flush_waker {
+    Some(w) if w.is_active() => w
+    _ => {
+      let w = @Objc2Runtime.MainLoopWaker::new(fn() {
+        let pending = self.flush_cb
+        self.flush_cb = None
+        if !self.closed {
+          match pending {
+            Some(cb) => cb()
+            None => ()
+          }
+        }
+      })
+      self.flush_waker = Some(w)
+      w
+    }
+  }
+  waker.wake()
+}
+
+///|
+fn UIKitSurface::commit(self : UIKitSurface) -> Unit {
+  if self.closed {
+    return
+  }
+  for _, node in self.nodes {
+    if node.kind == Popover && node.want_open {
+      self.open_popover_overlay(node)
+    }
+  }
+}
+
+///|
+/// Tear down all live UIKit widgets, cancel subscriptions, and invalidate pending timers.
+pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
+  if self.closed {
+    return
+  }
+  self.closed = true
+  self.flush_cb = None
+  match self.flush_waker {
+    Some(w) => {
+      self.flush_waker = None
+      w.close()
+    }
+    None => ()
+  }
+  self.stop_display_frame()
+  self.font_cache.clear()
+  self.env_listeners.clear()
+  for sub in self.window_subs {
+    sub.cancel()
+  }
+  self.window_subs.clear()
+  let ids : Array[Int32] = []
+  for id, _ in self.nodes {
+    if id != 0 {
+      ids.push(id)
+    }
+  }
+  for id in ids {
+    self.destroy_node(id)
+  }
+  self.root_view.remove_from_superview()
+}

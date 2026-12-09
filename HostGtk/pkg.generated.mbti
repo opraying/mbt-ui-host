@@ -1,0 +1,39 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostGtk"
+
+import {
+  "opraying/linux/Gtk",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+pub fn bind_surface_lifecycle(GtkSurface, on_relayout~ : () -> Unit) -> Unit
+
+pub fn mount_box_session(@Gtk.Box, window? : @Gtk.Window, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (GtkSurface) -> Unit) -> (GtkSurface, @UiHost.UiHostSession[Int32])
+
+pub fn mount_window_session(@Gtk.Window, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (GtkSurface) -> Unit) -> (GtkSurface, @UiHost.UiHostSession[Int32])
+
+pub fn sf_symbol_to_icon_name(String) -> String
+
+// Errors
+
+// Types and methods
+pub struct GtkSurface {
+  // private fields
+}
+pub fn GtkSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn GtkSurface::close(Self) -> Unit
+pub fn GtkSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn GtkSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn GtkSurface::new(@Gtk.Box, window? : @Gtk.Window) -> Self
+pub fn GtkSurface::node_by_testid(Self, String) -> Int32?
+pub fn GtkSurface::root_id(Self) -> Int32
+pub fn GtkSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn GtkSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
+pub fn GtkSurface::widget_of(Self, Int32) -> @Gtk.Widget?
+
+// Type aliases
+
+// Traits

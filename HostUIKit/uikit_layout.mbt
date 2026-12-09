@@ -1,0 +1,549 @@
+///|
+fn UIKitSurface::viewport_size(self : UIKitSurface) -> (Double, Double, Double) {
+  self.sync_root_frame()
+  let b = self.window.as_uiview().bounds()
+  let w = if b.size.width > 0.0 { b.size.width } else { 393.0 }
+  let h = if b.size.height > 0.0 { b.size.height } else { 852.0 }
+  let raw_scale = self.window.as_uiview().backing_scale_factor()
+  let scale = if raw_scale > 0.0 { raw_scale } else { 2.0 }
+  (w, h, scale)
+}
+
+///|
+fn UIKitSurface::titlebar_safe_insets(
+  self : UIKitSurface,
+) -> @UiHostCore.Insets {
+  insets_from_ui_edge_insets(self.root_view.safe_area_insets_or_zero())
+}
+
+///|
+fn UIKitSurface::measure_leaf(
+  self : UIKitSurface,
+  node_id : Int32,
+  avail_w : Double?,
+  avail_h : Double?,
+) -> (Double, Double) {
+  guard self.nodes.get(node_id) is Some(node) else { return (0.0, 0.0) }
+  match node.kind {
+    Custom(name) =>
+      match self.custom_views.get(name) {
+        Some(spec) => return (spec.measure_leaf)(node_id, avail_w, avail_h)
+        None => return (0.0, 0.0)
+      }
+    _ => ()
+  }
+  let pad_w = node.insets.left + node.insets.right
+  let pad_h = node.insets.top + node.insets.bottom
+  let aw = avail_w.unwrap_or(10000.0)
+  let ah = avail_h.unwrap_or(10000.0)
+  match node.kind {
+    Label | Paragraph =>
+      match node.label {
+        Some(lbl) => {
+          let inner_avail_w = match avail_w {
+            Some(v) if v - pad_w > 1.0 => v - pad_w
+            _ => 10000.0
+          }
+          let sz = lbl
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(inner_avail_w, 10000.0))
+          (sz.width.ceil() + pad_w, sz.height.ceil() + pad_h)
+        }
+        None => (pad_w, pad_h)
+      }
+    Icon => {
+      let sz = if node.font_size > 0.0 { node.font_size } else { 16.0 }
+      (sz + pad_w, sz + pad_h)
+    }
+    Button | MenuButton | Popover | Checkbox =>
+      match node.button {
+        Some(btn) => {
+          let sz = btn
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+          let extra_w = if node.kind == Checkbox { 8.0 } else { 0.0 }
+          let w = if sz.width > 0.0 { sz.width.ceil() + extra_w } else { 28.0 }
+          let h = if sz.height > 0.0 { sz.height.ceil() } else { 28.0 }
+          (w, h)
+        }
+        None => (28.0, 28.0)
+      }
+    Switch =>
+      match node.switch_ {
+        Some(sw) => {
+          let sw_sz = sw
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+          let sw_w = if sw_sz.width > 0.0 { sw_sz.width.ceil() } else { 51.0 }
+          let sw_h = if sw_sz.height > 0.0 { sw_sz.height.ceil() } else { 31.0 }
+          match node.label {
+            Some(lbl) if !lbl.text().unwrap_or("").is_empty() => {
+              let lsz = lbl
+                .as_uiview()
+                .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+              (sw_w + 8.0 + lsz.width.ceil(), sw_h.max(lsz.height.ceil()))
+            }
+            _ => (sw_w, sw_h)
+          }
+        }
+        None => (51.0, 31.0)
+      }
+    Segmented =>
+      match node.segmented {
+        Some(seg) => {
+          let sz = seg
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+          let w = if sz.width > 0.0 { sz.width.ceil() } else { 120.0 }
+          let h = if sz.height > 0.0 { sz.height.ceil() } else { 32.0 }
+          (w, h)
+        }
+        None => (120.0, 32.0)
+      }
+    SearchField | TextField =>
+      match node.field {
+        Some(tf) => {
+          let sz = tf
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+          let min_w = match avail_w {
+            Some(v) => 120.0.min(v)
+            None => 120.0
+          }
+          let w = sz.width.ceil().max(min_w)
+          let h = sz.height.ceil().max(32.0)
+          (w, h)
+        }
+        None => (120.0, 32.0)
+      }
+    Slider =>
+      match node.slider {
+        Some(sl) => {
+          let sz = sl
+            .as_uiview()
+            .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
+          let min_w = match avail_w {
+            Some(v) => 120.0.min(v)
+            None => 120.0
+          }
+          let w = sz.width.ceil().max(min_w)
+          let h = sz.height.ceil().max(30.0)
+          (w, h)
+        }
+        None => (120.0, 30.0)
+      }
+    Progress =>
+      if node.indeterminate {
+        (24.0, 24.0)
+      } else {
+        let w = match avail_w {
+          Some(v) => 140.0.min(v)
+          None => 140.0
+        }
+        (w, 8.0)
+      }
+    Image => {
+      let w = if node.image_intrinsic_w > 0.0 {
+        node.image_intrinsic_w.ceil()
+      } else {
+        64.0
+      }
+      let h = if node.image_intrinsic_h > 0.0 {
+        node.image_intrinsic_h.ceil()
+      } else {
+        64.0
+      }
+      (w, h)
+    }
+    RefreshControl =>
+      if node.checked {
+        (avail_w.unwrap_or(140.0), 36.0)
+      } else {
+        (0.0, 0.0)
+      }
+    _ => (0.0, 0.0)
+  }
+}
+
+///|
+fn UIKitSurface::set_frame(
+  self : UIKitSurface,
+  node_id : Int32,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
+  if node.kind == Scroll {
+    let prev_applying = node.applying.val
+    node.applying.val = true
+    apply_node_transform(node)
+    node.applying.val = prev_applying
+  } else {
+    apply_node_transform(node)
+  }
+  if node.kind != Popover && node.border_sides_spec is Some(_) {
+    sync_uikit_border_layers(node)
+  }
+  if node.kind == RowButton {
+    match node.button {
+      Some(hit) =>
+        hit.as_uiview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+      None => ()
+    }
+  } else if node.kind == Label || node.kind == Paragraph {
+    layout_text_child(node, w, h)
+  } else if node.kind == Switch {
+    layout_switch_children(node, w, h)
+  } else if node.kind == Progress {
+    layout_progress_children(node, w, h)
+  } else if node.kind == Popover && node.popover_shown {
+    self.position_popover_overlay(node)
+  }
+}
+
+///|
+fn UIKitSurface::set_scroll_content_size(
+  self : UIKitSurface,
+  node_id : Int32,
+  doc_w : Double,
+  doc_h : Double,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.kind != Scroll {
+    return
+  }
+  node.content_view.set_frame(
+    @CoreFoundation.CGRect::new(0.0, 0.0, doc_w, doc_h),
+  )
+  guard node.scroll_view is Some(sv) else { return }
+  let prev_applying = node.applying.val
+  node.applying.val = true
+  sv.set_content_size(@CoreFoundation.CGSize::new(doc_w, doc_h))
+  let has_frame = node.last_frame.w > 0.0 || node.last_frame.h > 0.0
+  let max_x = if has_frame {
+    (doc_w - node.last_frame.w).max(0.0)
+  } else {
+    doc_w.max(0.0)
+  }
+  let max_y = if has_frame {
+    (doc_h - node.last_frame.h).max(0.0)
+  } else {
+    doc_h.max(0.0)
+  }
+  let cur = sv.content_offset()
+  let scale = self.window.as_uiview().backing_scale_factor().max(1.0)
+  let mut emit_clamped : (Double, Double)? = None
+  match (node.target_scroll_x, node.target_scroll_y) {
+    (Some(tx), Some(ty)) => {
+      let cx = tx.max(0.0).min(max_x)
+      let cy = ty.max(0.0).min(max_y)
+      if !@UiHostCore.native_scroll_landed(cur.x, cx, scale~) ||
+        !@UiHostCore.native_scroll_landed(cur.y, cy, scale~) {
+        sv.set_content_offset(@CoreFoundation.CGPoint::new(cx, cy))
+      }
+      let has_controlled = node.props.contains("scroll_offset_x") ||
+        node.props.contains("scroll_offset_y")
+      if has_frame &&
+        !has_controlled &&
+        (
+          !@UiHostCore.native_scroll_landed(tx, cx, scale~) ||
+          !@UiHostCore.native_scroll_landed(ty, cy, scale~)
+        ) {
+        node.target_scroll_x = Some(cx)
+        node.target_scroll_y = Some(cy)
+        emit_clamped = Some((cx, cy))
+      }
+    }
+    _ => ()
+  }
+  node.applying.val = prev_applying
+  match emit_clamped {
+    Some((cx, cy)) => self.emit_event(node_id, Scroll(cx, cy))
+    None => ()
+  }
+}
+
+///|
+fn UIKitSurface::set_scroll_offset(
+  self : UIKitSurface,
+  node_id : Int32,
+  x : Double,
+  y : Double,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.kind != Scroll {
+    return
+  }
+  guard node.scroll_view is Some(sv) else { return }
+  let tx = x.max(0.0)
+  let ty = y.max(0.0)
+  node.target_scroll_x = Some(tx)
+  node.target_scroll_y = Some(ty)
+  let cur = sv.content_offset()
+  let scale = self.window.as_uiview().backing_scale_factor().max(1.0)
+  if @UiHostCore.native_scroll_landed(cur.x, tx, scale~) &&
+    @UiHostCore.native_scroll_landed(cur.y, ty, scale~) {
+    return
+  }
+  let prev_applying = node.applying.val
+  node.applying.val = true
+  sv.set_content_offset(@CoreFoundation.CGPoint::new(tx, ty))
+  node.applying.val = prev_applying
+}
+
+///|
+fn UIKitSurface::bring_to_front(
+  self : UIKitSurface,
+  parent_id : Int32,
+  child_id : Int32,
+) -> Unit {
+  guard self.nodes.get(parent_id) is Some(parent) else { return }
+  guard self.nodes.get(child_id) is Some(child) else { return }
+  parent.content_view.bring_subview_to_front(child.view)
+}
+
+///|
+fn UIKitSurface::set_popover_frame(
+  self : UIKitSurface,
+  node_id : Int32,
+  pop_w : Double,
+  pop_h : Double,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.kind != Popover {
+    return
+  }
+  let w = if pop_w > 0.0 { pop_w } else { 1.0 }
+  let h = if pop_h > 0.0 { pop_h } else { 1.0 }
+  node.popover_width = w
+  node.popover_height = h
+  node.content_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+  if node.border_sides_spec is Some(_) {
+    sync_uikit_border_layers(node)
+  }
+  if node.popover_shown {
+    self.position_popover_overlay(node)
+  }
+}
+
+///|
+fn focusable_responder(node : UIKitNode) -> @UIKit.UIResponder {
+  match node.field {
+    Some(tf) if node.kind == TextField || node.kind == SearchField =>
+      tf.as_uiresponder()
+    _ =>
+      match node.button {
+        Some(btn) => btn.as_uiresponder()
+        None =>
+          match node.switch_ {
+            Some(sw) => sw.as_uiresponder()
+            None =>
+              match node.segmented {
+                Some(seg) => seg.as_uiresponder()
+                None =>
+                  match node.slider {
+                    Some(sl) => sl.as_uiresponder()
+                    None => node.view.as_uiresponder()
+                  }
+              }
+          }
+      }
+  }
+}
+
+///|
+fn UIKitSurface::set_window_title(self : UIKitSurface, title : String) -> Unit {
+  self.window_title = title
+}
+
+///|
+fn perform_uikit_haptic(arg : String) -> Unit {
+  let pattern = match arg {
+    "alignment" => "selection"
+    "impact" => "medium"
+    "level" | "level_change" => "light"
+    "generic" | "" => "soft"
+    other => other
+  }
+  if !@UIKit.perform_haptic(pattern) {
+    ignore(@UIKit.perform_haptic("soft"))
+  }
+}
+
+///|
+fn UIKitSurface::run_host_effect(
+  self : UIKitSurface,
+  kind : String,
+  target : Int32?,
+  arg : String,
+) -> String {
+  match kind {
+    "window_title" => {
+      self.set_window_title(arg)
+      "ok"
+    }
+    "copy_clipboard" => {
+      self.last_clipboard = arg
+      @UIKit.set_clipboard_text(arg)
+      "ok"
+    }
+    "native_focus" =>
+      match target {
+        Some(id) =>
+          match self.nodes.get(id) {
+            Some(node) => {
+              let ok = focusable_responder(node).become_first_responder()
+              if ok {
+                self.focused_node = Some(id)
+                "true"
+              } else {
+                "false"
+              }
+            }
+            None => "false"
+          }
+        None => "false"
+      }
+    "native_blur" =>
+      match target {
+        Some(id) =>
+          match self.nodes.get(id) {
+            Some(node) => {
+              let ok = focusable_responder(node).resign_first_responder()
+              if self.focused_node == Some(id) {
+                self.focused_node = None
+              }
+              if ok {
+                "true"
+              } else {
+                "false"
+              }
+            }
+            None => "false"
+          }
+        None => "false"
+      }
+    "set_selection" =>
+      match target {
+        Some(id) =>
+          match self.nodes.get(id) {
+            Some(node) =>
+              match node.field {
+                Some(tf) => {
+                  let parts : Array[StringView] = []
+                  for p in arg.split(",") {
+                    parts.push(p)
+                  }
+                  if parts.length() == 2 {
+                    match
+                      (
+                        @UiHostCore.parse_double_wire(parts[0]),
+                        @UiHostCore.parse_double_wire(parts[1]),
+                      ) {
+                      (Some(s), Some(e)) => {
+                        let start = s.to_int().max(0)
+                        let end = e.to_int().max(start)
+                        ignore(tf.as_uiresponder().become_first_responder())
+                        tf.set_selection_range(start, end - start)
+                        "true"
+                      }
+                      _ => "false"
+                    }
+                  } else {
+                    "false"
+                  }
+                }
+                None => "false"
+              }
+            None => "false"
+          }
+        None => "false"
+      }
+    "clear_text" =>
+      match target {
+        Some(id) =>
+          match self.nodes.get(id) {
+            Some(node) =>
+              match node.field {
+                Some(tf) => {
+                  node.applying.val = true
+                  node.last_text_value = ""
+                  tf.set_text(Some(@Foundation.NSString::of("")))
+                  node.applying.val = false
+                  self.emit_event(id, Edit(""))
+                  "true"
+                }
+                None => "false"
+              }
+            None => "false"
+          }
+        None => "false"
+      }
+    "dismiss_keyboard" => {
+      ignore(self.window.as_uiview().dismiss_keyboard())
+      self.focused_node = None
+      "true"
+    }
+    "open_url" =>
+      if arg.is_empty() || !is_uikit_available() {
+        "false"
+      } else {
+        match
+          (
+            @UIKit.UIApplication::shared_application(),
+            @Foundation.NSURL::url_with_string(arg),
+          ) {
+          (Some(app), Some(url)) => {
+            app.open_url_options(url, @Foundation.NSDictionary::new(), fn(_) {
+              ()
+            })
+            "true"
+          }
+          _ => "false"
+        }
+      }
+    "native_share" => {
+      self.last_shared = arg
+      match self.share_handler {
+        Some(cb) => if cb(arg) { "true" } else { "false" }
+        None => "true"
+      }
+    }
+    "native_vibrate" => {
+      self.vibrate_count += 1
+      perform_uikit_haptic(arg)
+      "true"
+    }
+    "status_bar_style" => {
+      match @UiHostCore.StatusBarStyle::from_token(arg) {
+        Some(s) => {
+          self.status_bar_style = s
+          match self.device_hub {
+            Some(h) => h.set_status_bar_style(s)
+            None => ()
+          }
+        }
+        None => ()
+      }
+      "true"
+    }
+    "accessibility_announce" => {
+      if is_uikit_available() &&
+        @UIKit.ui_accessibility_post_notification_available() {
+        // UIAccessibilityAnnouncementNotification = 1008
+        @UIKit.ui_accessibility_post_notification(
+          1008U,
+          Some(@Foundation.NSString::of(arg).as_object()),
+        ) catch {
+          _ => ()
+        }
+      }
+      "true"
+    }
+    "back_exit" => "true"
+    _ => ""
+  }
+}

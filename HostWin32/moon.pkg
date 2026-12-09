@@ -1,0 +1,18 @@
+import {
+  "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/fabric/FabricStyle",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/UiHost",
+  "opraying/win32/Commctrl",
+  "opraying/win32/Shellapi",
+  "opraying/win32/Win32Runtime",
+  "opraying/win32/Wingdi",
+  "opraying/win32/Winuser",
+}
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "win32_manifest.c" ],
+)

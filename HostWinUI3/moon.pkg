@@ -1,0 +1,21 @@
+import {
+  "opraying/tailwind/TailwindTokens",
+  "opraying/fabric/FabricStyle",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/HostWin32",
+  "opraying/win32/Win32Runtime",
+  "opraying/win32/Dwrite",
+  "opraying/win32/Roapi",
+  "opraying/win32/Windows_Foundation",
+  "opraying/win32/Microsoft_UI_Xaml",
+  "opraying/win32/Microsoft_UI_Xaml_Controls",
+  "opraying/win32/Microsoft_UI_Xaml_Controls_Primitives",
+  "opraying/win32/Microsoft_UI_Xaml_Media",
+}
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "winui3_brush.c" ],
+)

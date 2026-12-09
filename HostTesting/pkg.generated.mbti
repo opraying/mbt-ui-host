@@ -1,0 +1,98 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostTesting"
+
+import {
+  "moonbitlang/core/json",
+  "opraying/fabric/FabricStyle",
+  "opraying/taffy/Taffy",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct MockNativeHost {
+  // private fields
+}
+pub fn MockNativeHost::alloc_custom_node(Self, String) -> Int32
+pub fn MockNativeHost::back_exit_count(Self) -> Int32
+pub fn MockNativeHost::change_num(Self, Int32, Double) -> Unit
+pub fn MockNativeHost::children_of(Self, Int32) -> Array[Int32]
+pub fn MockNativeHost::click(Self, Int32) -> Unit
+pub fn MockNativeHost::clipboard_text(Self) -> String
+pub fn MockNativeHost::commit_count(Self) -> Int32
+pub fn MockNativeHost::created_count(Self) -> Int32
+pub fn MockNativeHost::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn MockNativeHost::destroyed_count(Self) -> Int32
+pub fn MockNativeHost::dismiss_popover(Self, Int32) -> Unit
+pub fn MockNativeHost::edit_text(Self, Int32, String) -> Unit
+pub fn MockNativeHost::focus(Self, Int32, Bool) -> Unit
+pub fn MockNativeHost::focused_node(Self) -> Int32?
+pub fn MockNativeHost::frame_of(Self, Int32) -> @Taffy.Rect?
+pub fn MockNativeHost::frame_updates_of(Self, Int32) -> Int32
+pub fn MockNativeHost::front_child_of(Self, Int32) -> Int32?
+pub fn MockNativeHost::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn MockNativeHost::host_ops_with(Self, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit) -> @UiHostCore.HostOps[Int32]
+pub fn MockNativeHost::hover(Self, Int32, Bool) -> Unit
+pub fn MockNativeHost::insert_count(Self) -> Int32
+pub fn MockNativeHost::kind_of(Self, Int32) -> @UiHostCore.NativeKind?
+pub fn MockNativeHost::last_announcement(Self) -> String
+pub fn MockNativeHost::last_opened_url(Self) -> String
+pub fn MockNativeHost::last_shared(Self) -> String
+pub fn MockNativeHost::last_status_bar(Self) -> String
+pub fn MockNativeHost::live_node_count(Self) -> Int32
+pub fn MockNativeHost::measure_count(Self) -> Int32
+pub fn MockNativeHost::new(echo_controlled? : Bool, viewport_w? : Double, viewport_h? : Double, scale? : Double, titlebar_safe_left? : Double) -> Self
+pub fn MockNativeHost::node_by_testid(Self, String) -> Int32?
+pub fn MockNativeHost::opacity_of(Self, Int32) -> Double
+pub fn MockNativeHost::pointer_cancel(Self, Int32) -> Unit
+pub fn MockNativeHost::pointer_down(Self, Int32, Double, Double, time_ms? : Double) -> Unit
+pub fn MockNativeHost::pointer_move(Self, Int32, Double, Double, time_ms? : Double) -> Unit
+pub fn MockNativeHost::pointer_up(Self, Int32, Double, Double, time_ms? : Double) -> Unit
+pub fn MockNativeHost::popover_size_of(Self, Int32) -> (Double, Double)?
+pub fn MockNativeHost::press_in(Self, Int32) -> Unit
+pub fn MockNativeHost::press_key(Self, Int32, String) -> Unit
+pub fn MockNativeHost::press_out(Self, Int32) -> Unit
+pub fn MockNativeHost::prop_of(Self, Int32, String) -> @UiHostCore.HostProp?
+pub fn MockNativeHost::reset_counters(Self) -> Unit
+pub fn MockNativeHost::root_id(Self) -> Int32
+pub fn MockNativeHost::scroll_content_size_of(Self, Int32) -> (Double, Double)?
+pub fn MockNativeHost::scroll_offset_of(Self, Int32) -> (Double, Double)
+pub fn MockNativeHost::scroll_to(Self, Int32, Double, Double) -> Unit
+pub fn MockNativeHost::select_item(Self, Int32, String) -> Unit
+pub fn MockNativeHost::selection_of(Self, Int32) -> (Int32, Int32)?
+pub fn MockNativeHost::set_frame_count(Self) -> Int32
+pub fn MockNativeHost::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn MockNativeHost::set_prop_count(Self) -> Int32
+pub fn MockNativeHost::set_viewport(Self, Double, Double, scale? : Double) -> Unit
+pub fn MockNativeHost::snapshot_json(Self) -> @json.Json
+pub fn MockNativeHost::text_of(Self, Int32) -> String
+pub fn MockNativeHost::toggle_bool(Self, Int32, Bool) -> Unit
+pub fn MockNativeHost::tracked_states_of(Self, Int32) -> UInt32
+pub fn MockNativeHost::transform_of(Self, Int32) -> (Double, Double, Double, Double)
+pub fn MockNativeHost::trigger_refresh(Self, Int32) -> Unit
+pub fn MockNativeHost::vibrate_count(Self) -> Int32
+pub fn MockNativeHost::visual_patch_count(Self) -> Int32
+pub fn MockNativeHost::visuals_of(Self, Int32) -> @FabricStyle.NodeVisuals?
+pub fn MockNativeHost::window_title(Self) -> String
+
+pub struct TestDevice {
+  // private fields
+}
+pub fn TestDevice::hub(Self) -> @UiHostCore.HostDeviceHub
+pub fn TestDevice::new(initial? : @UiHostCore.DeviceState) -> Self
+pub fn TestDevice::open_deep_link(Self, String) -> Unit
+pub fn TestDevice::press_back(Self) -> Bool
+pub fn TestDevice::set_accessibility(Self, reduce_motion? : Bool, screen_reader? : Bool, bold_text? : Bool, high_contrast? : Bool) -> Unit
+pub fn TestDevice::set_app_state(Self, @UiHostCore.AppLifecycleState) -> Unit
+pub fn TestDevice::set_color_scheme(Self, @UiHostCore.ColorScheme) -> Unit
+pub fn TestDevice::set_dimensions(Self, Double, Double, scale? : Double) -> Unit
+pub fn TestDevice::set_keyboard(Self, visible~ : Bool, height? : Double, animation_duration_ms? : Double) -> Unit
+pub fn TestDevice::set_layout_direction(Self, @UiHostCore.LayoutDirection) -> Unit
+pub fn TestDevice::set_status_bar_style(Self, @UiHostCore.StatusBarStyle) -> Unit
+
+// Type aliases
+
+// Traits

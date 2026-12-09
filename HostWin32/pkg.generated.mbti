@@ -1,0 +1,82 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostWin32"
+
+import {
+  "moonbitlang/core/json",
+  "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiHostCore",
+  "opraying/win32/Winuser",
+}
+
+// Values
+pub fn bind_window_lifecycle(Win32Surface, on_relayout~ : () -> Unit, on_dark_mode~ : (Bool) -> Unit, on_reduce_motion~ : (Bool) -> Unit) -> (Bool, Bool)
+
+pub fn clamp_scroll_offset(Double, Double, Double) -> Double
+
+pub fn compute_win32_frame_px(x~ : Double, y~ : Double, w~ : Double, h~ : Double, translate_x? : Double, translate_y? : Double, scale_x? : Double, scale_y? : Double, scroll_x? : Double, scroll_y? : Double, dpi_scale? : Double) -> (Int32, Int32, Int32, Int32)
+
+pub fn dpi_scale_px(Double, Double) -> Int32
+
+pub fn measure_text_fallback(String, Double, @UiHostCore.FontWeight, Double?, Bool) -> (Double, Double)
+
+pub fn mount_session(@Winuser.Window, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (Win32Surface) -> Unit) -> (Win32Surface, @UiHost.UiHostSession[Int32])
+
+pub fn normalize_win32_vk(UInt32) -> String
+
+pub fn parse_image_dimensions(Bytes) -> (Int32, Int32)?
+
+pub fn px_to_dp(Int32, Double) -> Double
+
+pub fn sf_symbol_to_segoe_glyph(String) -> String
+
+pub fn sf_symbol_to_segoe_pair(String) -> (String, String)
+
+pub fn sf_symbol_to_unicode_fallback(String) -> String
+
+pub fn win32_border_colorref(dark? : Bool) -> UInt32
+
+pub fn win32_color_token_colorref(@UiHostCore.ColorToken, dark? : Bool) -> UInt32
+
+pub fn win32_font_weight(@UiHostCore.FontWeight) -> Int32
+
+pub fn win32_surface_colorref(@UiHostCore.SurfaceToken, dark? : Bool) -> UInt32?
+
+// Errors
+
+// Types and methods
+pub struct Win32Surface {
+  // private fields
+}
+pub fn Win32Surface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn Win32Surface::click_testid(Self, String) -> Bool
+pub fn Win32Surface::close(Self) -> Unit
+pub fn Win32Surface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn Win32Surface::dismiss_testid(Self, String) -> Bool
+pub fn Win32Surface::edit_testid(Self, String, String) -> Bool
+pub fn Win32Surface::frame_by_testid(Self, String) -> @Taffy.Rect?
+pub fn Win32Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn Win32Surface::hwnd_of(Self, Int32) -> UInt64?
+pub fn Win32Surface::is_dark_mode(Self) -> Bool
+pub fn Win32Surface::last_clipboard(Self) -> String
+pub fn Win32Surface::last_shared(Self) -> String
+pub fn Win32Surface::new(@Winuser.Window, device_hub? : @UiHostCore.HostDeviceHub) -> Self
+pub fn Win32Surface::node_by_testid(Self, String) -> Int32?
+pub fn Win32Surface::node_clips_to_bounds(Self, Int32) -> Bool
+pub fn Win32Surface::root_id(Self) -> Int32
+pub fn Win32Surface::scroll_testid(Self, String, Double, Double) -> Bool
+pub fn Win32Surface::select_testid(Self, String, String) -> Bool
+pub fn Win32Surface::set_dark_mode(Self, Bool) -> Bool
+pub fn Win32Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn Win32Surface::set_num_testid(Self, String, Double) -> Bool
+pub fn Win32Surface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
+pub fn Win32Surface::snapshot_json(Self) -> @json.Json
+pub fn Win32Surface::text_by_testid(Self, String) -> String?
+pub fn Win32Surface::toggle_testid(Self, String, Bool) -> Bool
+pub fn Win32Surface::vibrate_count(Self) -> Int32
+pub fn Win32Surface::window(Self) -> @Winuser.Window
+
+// Type aliases
+
+// Traits

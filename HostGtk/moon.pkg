@@ -1,0 +1,13 @@
+import {
+  "opraying/linux/Gdk",
+  "opraying/linux/GLib",
+  "opraying/linux/Gtk",
+  "opraying/linux/LinuxRuntime",
+  "opraying/linux/Pango",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/fabric/FabricStyle",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/UiHost",
+}
+
+supported_targets = "native"

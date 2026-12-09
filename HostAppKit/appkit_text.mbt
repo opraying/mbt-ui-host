@@ -1,0 +1,778 @@
+///|
+/// CSS-faithful text pipeline for `Label` / `Paragraph` nodes.
+///
+/// `NSTextField` labels are driven through an `NSAttributedString` so that the CSS
+/// typography resolved by `FabricStyle` (`line-height`, `letter-spacing`,
+/// `text-decoration`, `line-clamp`) is honoured, and so that the measured box equals
+/// the CSS line box (`lines × line-height` tall, glyph-advance wide) instead of the
+/// AppKit cell box (natural font height, `+2pt` cell padding on each side).
+
+///|
+/// Horizontal padding `NSTextFieldCell` reserves on each side of its text
+/// (`NSTextContainer.lineFragmentPadding`). The field is outset by this amount so
+/// glyphs start exactly at the CSS content edge.
+let appkit_text_cell_pad : Double = 2.0
+
+///|
+fn appkit_node_has_class(node : AppKitNode) -> Bool {
+  match node.props.get("class") {
+    Some(ClassName(s)) => !s.is_empty()
+    _ => false
+  }
+}
+
+///|
+/// A label renders on a single truncating line unless it wraps (`Paragraph`,
+/// `wrap=Wrap`) or carries a multi-line clamp; `truncate` (`max_lines == 1`) always wins.
+fn appkit_label_single_line(node : AppKitNode) -> Bool {
+  if node.text_max_lines == 1 {
+    true
+  } else if node.text_max_lines > 1 {
+    false
+  } else {
+    node.kind == Label && node.wrap_mode != Wrap
+  }
+}
+
+///|
+/// Natural line height of `font` as laid out by TextKit (ascent + descent + leading).
+fn appkit_font_natural_line_height(font : @AppKit.NSFont) -> Double {
+  font.ascender() - font.descender() + font.leading()
+}
+
+///|
+/// Effective CSS `line-height` in points: the resolved (own or inherited) value,
+/// else CSS `line-height: normal` for class-styled text, else `0.0` (plain AppKit
+/// metrics for native-first labels without any Tailwind class).
+///
+/// `normal` follows the browser: ascent, descent and line gap are each rounded to
+/// whole pixels before being summed (11px system font -> 13px, 10px -> 12px).
+/// There is no implicit Tailwind-preflight `1.5`: an app that wants it puts
+/// `leading-normal` on its root and lets the ratio inherit, exactly like CSS.
+fn appkit_effective_line_height(
+  node : AppKitNode,
+  font : @AppKit.NSFont,
+) -> Double {
+  if node.text_line_height > 0.0 {
+    node.text_line_height
+  } else if appkit_node_has_class(node) {
+    font.ascender().round() +
+    (-font.descender()).round() +
+    font.leading().round()
+  } else {
+    0.0
+  }
+}
+
+///|
+fn ns_attr_key(name : String?, fallback : String) -> @Foundation.NSObject {
+  @Foundation.NSString::of(name.unwrap_or(fallback)).as_nsobject()
+}
+
+///|
+fn appkit_node_is_label(node : AppKitNode) -> Bool {
+  node.kind == Label || node.kind == Paragraph
+}
+
+///|
+/// Font of a `Label` / `Paragraph` (the node owns it; a selectable label's
+/// `NSTextField` mirrors it).
+fn appkit_label_font(node : AppKitNode) -> @AppKit.NSFont {
+  match node.label_font {
+    Some(f) => f
+    None => @AppKit.NSFont::system_font_of_size(13.0)
+  }
+}
+
+///|
+fn appkit_label_set_font(node : AppKitNode, font : @AppKit.NSFont) -> Unit {
+  node.label_font = Some(font)
+  match node.field {
+    Some(tf) => tf.as_nscontrol().set_font(Some(font))
+    None => ()
+  }
+}
+
+///|
+fn appkit_label_set_color(node : AppKitNode, color : @AppKit.NSColor) -> Unit {
+  node.label_color = Some(color)
+  match node.field {
+    Some(tf) => tf.set_text_color(Some(color))
+    None => ()
+  }
+}
+
+///|
+fn appkit_label_set_alignment(
+  node : AppKitNode,
+  align : @AppKit.NSTextAlignment,
+) -> Unit {
+  node.label_align = align
+  match node.field {
+    Some(tf) => tf.as_nscontrol().set_alignment(align)
+    None => ()
+  }
+}
+
+///|
+/// Labels whose attributed string is stale. Typography arrives as several
+/// independent props and style patches while a node is being built; the string
+/// is rebuilt once, when the label is next measured, laid out or committed.
+let pending_label_syncs : Array[AppKitNode] = []
+
+///|
+/// Mark the label's attributed string stale (font, colour, alignment, text or
+/// CSS typography changed). Cheap and idempotent; `flush_label_text` rebuilds.
+fn sync_label_text(node : AppKitNode) -> Unit {
+  if !appkit_node_is_label(node) {
+    return
+  }
+  if !node.label_dirty {
+    node.label_dirty = true
+    pending_label_syncs.push(node)
+  }
+}
+
+///|
+fn flush_label_text(node : AppKitNode) -> Unit {
+  if node.label_dirty {
+    node.label_dirty = false
+    rebuild_label_text(node)
+  }
+}
+
+///|
+fn flush_pending_label_syncs() -> Unit {
+  if pending_label_syncs.is_empty() {
+    return
+  }
+  let pending = pending_label_syncs.copy()
+  pending_label_syncs.clear()
+  for node in pending {
+    if node.label_dirty {
+      node.label_dirty = false
+      rebuild_label_text(node)
+      if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
+        layout_text_child(node, node.last_frame.w, node.last_frame.h)
+      }
+    }
+  }
+}
+
+///|
+/// Rebuild the label's attributed string from the node's font, colour, alignment
+/// and CSS typography state, and hand it to the display-only text view (or to
+/// the `NSTextField` of a selectable label).
+fn rebuild_label_text(node : AppKitNode) -> Unit {
+  let font = appkit_label_font(node)
+  let single = appkit_label_single_line(node)
+  let lh = appkit_effective_line_height(node, font)
+  node.text_eff_line_height = lh
+  node.label_measures.clear()
+  let break_mode = if single {
+    @AppKit.NSLineBreakMode::by_truncating_tail()
+  } else {
+    @AppKit.NSLineBreakMode::by_word_wrapping()
+  }
+  let ps = @AppKit.NSMutableParagraphStyle::new()
+  ps.set_alignment(node.label_align)
+  ps.set_line_break_mode(break_mode)
+  if lh > 0.0 {
+    ps.set_minimum_line_height(lh)
+    ps.set_maximum_line_height(lh)
+  }
+  let keys : Array[@Foundation.NSObject] = [
+    ns_attr_key(@AppKit.ns_font_attribute_name(), "NSFont"),
+    ns_attr_key(@AppKit.ns_paragraph_style_attribute_name(), "NSParagraphStyle"),
+    ns_attr_key(@AppKit.ns_foreground_color_attribute_name(), "NSColor"),
+  ]
+  let vals : Array[@Foundation.NSObject] = [
+    font.as_nsobject(),
+    ps.as_nsobject(),
+    (match node.label_color {
+      Some(c) => c
+      None => @AppKit.NSColor::label_color()
+    }).as_nsobject(),
+  ]
+  if lh > 0.0 {
+    // TextKit bottom-aligns glyphs inside a taller line fragment; CSS centres the
+    // content area (half-leading above and below). Shift the baseline to match.
+    let off = (lh - appkit_font_natural_line_height(font)) / 2.0
+    if off != 0.0 {
+      keys.push(
+        ns_attr_key(
+          @AppKit.ns_baseline_offset_attribute_name(),
+          "NSBaselineOffset",
+        ),
+      )
+      vals.push(@Foundation.NSNumber::number_with_double(off).as_nsobject())
+    }
+  }
+  if node.text_letter_spacing != 0.0 {
+    keys.push(ns_attr_key(@AppKit.ns_kern_attribute_name(), "NSKern"))
+    vals.push(
+      @Foundation.NSNumber::number_with_double(node.text_letter_spacing).as_nsobject(),
+    )
+  }
+  if node.text_decoration == 1 || node.text_decoration == 4 {
+    keys.push(
+      ns_attr_key(@AppKit.ns_underline_style_attribute_name(), "NSUnderline"),
+    )
+    vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+  }
+  if node.text_decoration == 2 || node.text_decoration == 4 {
+    keys.push(
+      ns_attr_key(
+        @AppKit.ns_strikethrough_style_attribute_name(),
+        "NSStrikethrough",
+      ),
+    )
+    vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+  }
+  if node.text_shadows.length() > 0 {
+    let s = node.text_shadows[0]
+    let sh = @AppKit.NSShadow::new()
+    // NSShadow offsets are in the base (y-up) space even inside flipped views.
+    sh.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, -s.dy))
+    sh.set_shadow_blur_radius(s.blur)
+    sh.set_shadow_color(Some(rgba_to_nscolor(s.color)))
+    keys.push(ns_attr_key(@AppKit.ns_shadow_attribute_name(), "NSShadow"))
+    vals.push(sh.as_nsobject())
+  }
+  sync_label_shadow_layer(node)
+  let attributed = if !node.rich_runs.is_empty() {
+    let out = @Foundation.NSMutableAttributedString::new_with_string("")
+    let shown_buf = StringBuilder()
+    let base_off = if lh > 0.0 {
+      (lh - appkit_font_natural_line_height(font)) / 2.0
+    } else {
+      0.0
+    }
+    let default_fg = match node.label_color {
+      Some(c) => c
+      None => @AppKit.NSColor::label_color()
+    }
+    for r in node.rich_runs {
+      let seg = appkit_apply_text_transform(r.text, r.text_transform)
+      shown_buf.write_string(seg)
+      let rkeys : Array[@Foundation.NSObject] = [
+        ns_attr_key(@AppKit.ns_font_attribute_name(), "NSFont"),
+        ns_attr_key(
+          @AppKit.ns_paragraph_style_attribute_name(),
+          "NSParagraphStyle",
+        ),
+        ns_attr_key(@AppKit.ns_foreground_color_attribute_name(), "NSColor"),
+      ]
+      let rvals : Array[@Foundation.NSObject] = [
+        r.font.as_nsobject(),
+        ps.as_nsobject(),
+        (match r.color {
+          Some(c) => c
+          None => default_fg
+        }).as_nsobject(),
+      ]
+      if base_off != 0.0 {
+        rkeys.push(
+          ns_attr_key(
+            @AppKit.ns_baseline_offset_attribute_name(),
+            "NSBaselineOffset",
+          ),
+        )
+        rvals.push(
+          @Foundation.NSNumber::number_with_double(base_off).as_nsobject(),
+        )
+      }
+      if r.letter_spacing != 0.0 {
+        rkeys.push(ns_attr_key(@AppKit.ns_kern_attribute_name(), "NSKern"))
+        rvals.push(
+          @Foundation.NSNumber::number_with_double(r.letter_spacing).as_nsobject(),
+        )
+      }
+      if r.decoration == 1 || r.decoration == 4 {
+        rkeys.push(
+          ns_attr_key(
+            @AppKit.ns_underline_style_attribute_name(),
+            "NSUnderline",
+          ),
+        )
+        rvals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+      }
+      if r.decoration == 2 || r.decoration == 4 {
+        rkeys.push(
+          ns_attr_key(
+            @AppKit.ns_strikethrough_style_attribute_name(),
+            "NSStrikethrough",
+          ),
+        )
+        rvals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+      }
+      match r.bg_color {
+        Some(bg) => {
+          rkeys.push(
+            ns_attr_key(
+              @AppKit.ns_background_color_attribute_name(),
+              "NSBackgroundColor",
+            ),
+          )
+          rvals.push(bg.as_nsobject())
+        }
+        None => ()
+      }
+      if node.text_shadows.length() > 0 {
+        let s = node.text_shadows[0]
+        let sh = @AppKit.NSShadow::new()
+        sh.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, -s.dy))
+        sh.set_shadow_blur_radius(s.blur)
+        sh.set_shadow_color(Some(rgba_to_nscolor(s.color)))
+        rkeys.push(ns_attr_key(@AppKit.ns_shadow_attribute_name(), "NSShadow"))
+        rvals.push(sh.as_nsobject())
+      }
+      let rattrs = @Foundation.NSDictionary::from_objects(rkeys, rvals)
+      out.append_attributed_string(
+        @Foundation.NSMutableAttributedString::new_with_string_attributes(
+          seg,
+          attrs=rattrs,
+        ).as_nsattributedstring(),
+      )
+    }
+    node.label_shown = shown_buf.to_string()
+    out.as_nsattributedstring()
+  } else {
+    let attrs = @Foundation.NSDictionary::from_objects(keys, vals)
+    // `text-transform` rewrites only the displayed copy; `label_text` keeps the source.
+    let shown = appkit_apply_text_transform(
+      node.label_text,
+      node.text_transform,
+    )
+    node.label_shown = shown
+    @Foundation.NSMutableAttributedString::new_with_string_attributes(
+      shown,
+      attrs~,
+    ).as_nsattributedstring()
+  }
+  match node.field {
+    Some(tf) => {
+      let ctl = tf.as_nscontrol()
+      tf.set_maximum_number_of_lines(
+        if single {
+          1L
+        } else if node.text_max_lines > 1 {
+          node.text_max_lines.to_int64()
+        } else {
+          0L
+        },
+      )
+      match ctl.cell() {
+        Some(cell) => {
+          cell.set_wraps(!single)
+          cell.set_truncates_last_visible_line(
+            !single && node.text_max_lines > 1,
+          )
+        }
+        None => ()
+      }
+      ctl.set_line_break_mode(break_mode)
+      ctl.set_attributed_string_value(attributed)
+      node.label_attr = None
+    }
+    None => node.label_attr = Some(attributed)
+  }
+}
+
+///|
+/// Swap a display-only label for a selectable `NSTextField` hosted inside the
+/// same view (`selectable=true`); the text view stops drawing.
+fn upgrade_label_to_field(node : AppKitNode) -> Unit {
+  if node.field is Some(_) || !appkit_node_is_label(node) {
+    return
+  }
+  let tf = if node.kind == Paragraph {
+    @AppKit.NSTextField::wrapping_label_with_string("")
+  } else {
+    @AppKit.NSTextField::label("")
+  }
+  tf.as_nscontrol().set_font(Some(appkit_label_font(node)))
+  match node.label_color {
+    Some(c) => tf.set_text_color(Some(c))
+    None => ()
+  }
+  tf.as_nscontrol().set_alignment(node.label_align)
+  node.view.set_static_text(
+    None,
+    @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
+  )
+  node.view.add_subview(tf.as_nsview())
+  node.field = Some(tf)
+  node.label_attr = None
+  sync_label_text(node)
+  flush_label_text(node)
+  if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
+    layout_text_child(node, node.last_frame.w, node.last_frame.h)
+  }
+}
+
+///|
+/// Place a display-only label's text inside its border box: the content box
+/// for wrapping text, a vertically centred line box for single-line text.
+fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
+  flush_label_text(node)
+  let pad = node.insets
+  let inner_w = (w - pad.left - pad.right).max(0.0)
+  let inner_h = (h - pad.top - pad.bottom).max(0.0)
+  let lh = node.text_eff_line_height
+  if appkit_label_single_line(node) {
+    let fit_h = if lh > 0.0 {
+      lh
+    } else {
+      appkit_font_natural_line_height(appkit_label_font(node)).ceil()
+    }
+    let y_off = pad.top + ((inner_h - fit_h) / 2.0).max(0.0)
+    node.view.set_static_text(
+      node.label_attr,
+      @CoreFoundation.CGRect::new(pad.left, y_off, inner_w, fit_h + 0.5),
+    )
+  } else {
+    let clamped = node.text_max_lines > 1
+    // Unclamped text may overflow its box (CSS `overflow: visible`): let one more
+    // line start so a partially visible last line still paints.
+    let text_h = if clamped { inner_h + 0.5 } else { inner_h + lh.max(16.0) }
+    node.view.set_static_text(
+      node.label_attr,
+      @CoreFoundation.CGRect::new(pad.left, pad.top, inner_w, text_h),
+      truncates_last_line=clamped,
+    )
+  }
+}
+
+///|
+/// Measure a display-only `Label` / `Paragraph` as a CSS box: glyph-advance
+/// width and `lines × line-height` height. `inner_avail_w` is the content-box
+/// width constraint (`None` = max-content). Memoized per constraint until the
+/// attributed string changes: one layout pass asks for the same box several
+/// times (min-content, max-content, final).
+fn measure_static_label(
+  node : AppKitNode,
+  inner_avail_w : Double?,
+) -> (Double, Double) {
+  flush_label_text(node)
+  let single = appkit_label_single_line(node)
+  let key = if single {
+    -1.0
+  } else {
+    match inner_avail_w {
+      Some(v) => v.max(1.0)
+      None => -1.0
+    }
+  }
+  for e in node.label_measures {
+    if e.0 == key {
+      return (e.1, e.2)
+    }
+  }
+  let lh = node.text_eff_line_height
+  let (raw_w, raw_h) = match node.label_attr {
+    Some(attr) if !node.label_shown.is_empty() => {
+      let sz = if key > 0.0 {
+        @AppKit.static_text_size(attr, width=key)
+      } else {
+        @AppKit.static_text_size(attr)
+      }
+      (sz.width, sz.height)
+    }
+    _ => (0.0, 0.0)
+  }
+  let w = raw_w.ceil()
+  let h = if lh > 0.0 {
+    let mut lines = (raw_h / lh).round().max(1.0)
+    if !single && node.text_max_lines > 1 {
+      lines = lines.min(node.text_max_lines.to_double())
+    }
+    if single {
+      lines = 1.0
+    }
+    lines * lh
+  } else if raw_h > 0.0 {
+    raw_h.ceil()
+  } else {
+    appkit_font_natural_line_height(appkit_label_font(node)).ceil()
+  }
+  if node.label_measures.length() >= 8 {
+    node.label_measures.clear()
+  }
+  node.label_measures.push((key, w, h))
+  (w, h)
+}
+
+///|
+/// Measure a selectable `Label` / `Paragraph` (`NSTextField`) as a CSS box: glyph-advance width (cell padding
+/// removed) and `lines × line-height` height. `inner_avail_w` is the content-box width
+/// constraint (`None` = max-content).
+fn measure_label_text(
+  node : AppKitNode,
+  tf : @AppKit.NSTextField,
+  inner_avail_w : Double?,
+) -> (Double, Double) {
+  flush_label_text(node)
+  let cell_pad = appkit_text_cell_pad * 2.0
+  let single = appkit_label_single_line(node)
+  let constraint = match inner_avail_w {
+    Some(v) => v.max(1.0) + cell_pad
+    None => 10000.0
+  }
+  tf.set_preferred_max_layout_width(
+    if !single && inner_avail_w is Some(_) {
+      constraint
+    } else {
+      0.0
+    },
+  )
+  let sz = tf
+    .as_nscontrol()
+    .size_that_fits(
+      @CoreFoundation.CGSize::new(
+        if single {
+          10000.0
+        } else {
+          constraint
+        },
+        10000.0,
+      ),
+    )
+  let w = (sz.width - cell_pad).max(0.0).ceil()
+  let lh = node.text_eff_line_height
+  let h = if lh > 0.0 {
+    let mut lines = (sz.height / lh).round().max(1.0)
+    if !single && node.text_max_lines > 1 {
+      lines = lines.min(node.text_max_lines.to_double())
+    }
+    if single {
+      lines = 1.0
+    }
+    lines * lh
+  } else {
+    sz.height.ceil()
+  }
+  (w, h)
+}
+
+///|
+/// Apply the Tailwind `placeholder:` colour (or a 50% tint of the field's own text
+/// colour for class-styled inputs) so placeholders stay legible on design-system
+/// surfaces instead of following the window's system appearance.
+fn sync_field_placeholder(node : AppKitNode) -> Unit {
+  if node.kind != TextField && node.kind != SearchField {
+    return
+  }
+  guard node.field is Some(tf) else { return }
+  if node.placeholder_text.is_empty() {
+    tf.set_placeholder_attributed_string(None)
+    tf.set_placeholder_string(None)
+    return
+  }
+  let color : @AppKit.NSColor? = match node.placeholder_color {
+    Some(c) => Some(rgba_to_nscolor(c))
+    None =>
+      if appkit_node_has_class(node) {
+        match tf.text_color() {
+          Some(c) => Some(c.color_with_alpha_component(0.5))
+          None => None
+        }
+      } else {
+        None
+      }
+  }
+  match color {
+    Some(c) => {
+      let keys : Array[@Foundation.NSObject] = [
+        ns_attr_key(@AppKit.ns_foreground_color_attribute_name(), "NSColor"),
+      ]
+      let vals : Array[@Foundation.NSObject] = [c.as_nsobject()]
+      match tf.as_nscontrol().font() {
+        Some(f) => {
+          keys.push(ns_attr_key(@AppKit.ns_font_attribute_name(), "NSFont"))
+          vals.push(f.as_nsobject())
+        }
+        None => ()
+      }
+      let attributed = @Foundation.NSMutableAttributedString::new_with_string_attributes(
+        node.placeholder_text,
+        attrs=@Foundation.NSDictionary::from_objects(keys, vals),
+      )
+      tf.set_placeholder_attributed_string(
+        Some(attributed.as_nsattributedstring()),
+      )
+    }
+    None => {
+      tf.set_placeholder_attributed_string(None)
+      tf.set_placeholder_string(
+        Some(@Foundation.NSString::of(node.placeholder_text)),
+      )
+    }
+  }
+}
+
+///|
+/// Rounded system UI font (`ui-rounded` / SF Rounded).
+fn appkit_rounded_system_font(size : Double, weight : Double) -> @AppKit.NSFont {
+  let base = @AppKit.NSFont::system_font_of_size_weight(size, weight)
+  match
+    base
+    .font_descriptor()
+    .font_descriptor_with_design("NSCTFontUIFontDesignRounded") {
+    Some(d) =>
+      @AppKit.NSFont::font_with_descriptor_size(d, size).unwrap_or(base)
+    None => base
+  }
+}
+
+///|
+/// An installed font `family` at the requested CSS weight, or `None` when the
+/// family is not installed (AppKit would silently substitute another face).
+fn appkit_installed_family_font(
+  family : String,
+  size : Double,
+  weight : Double,
+  italic : Bool,
+) -> @AppKit.NSFont? {
+  let fam_desc = @AppKit.NSFontDescriptor::font_descriptor_with_font_attributes(
+    None,
+  ).font_descriptor_with_family(family)
+  let want = family.to_lower()
+  let is_family = fn(f : @AppKit.NSFont) {
+    f.family_name().map(fn(n) { n.to_lower() }) == Some(want)
+  }
+  guard @AppKit.NSFont::font_with_descriptor_size(fam_desc, size) is Some(plain) &&
+    is_family(plain) else {
+    return None
+  }
+  let traits = @Foundation.NSDictionary::from_objects(
+    [@Foundation.NSString::of("NSCTFontWeightTrait").as_nsobject()],
+    [@Foundation.NSNumber::number_with_double(weight).as_nsobject()],
+  )
+  let mut desc = fam_desc.font_descriptor_by_adding_attributes(
+    @Foundation.NSDictionary::from_objects(
+      [@Foundation.NSString::of("NSCTFontTraitsAttribute").as_nsobject()],
+      [traits.as_nsobject()],
+    ),
+  )
+  if italic {
+    desc = desc.font_descriptor_with_symbolic_traits(
+      desc.symbolic_traits() |
+      @AppKit.NSFontDescriptorSymbolicTraits::trait_italic(),
+    )
+  }
+  match @AppKit.NSFont::font_with_descriptor_size(desc, size) {
+    Some(f) if is_family(f) => Some(f)
+    _ => Some(plain)
+  }
+}
+
+///|
+/// Resolve a normalized font-family value (see
+/// `@TailwindTokens.normalize_font_family_stack`): a canonical token (`sans`,
+/// `mono`, `serif`, `rounded`), one custom family, or a comma-separated candidate
+/// list walked in CSS priority order — the first installed family wins, the
+/// trailing generic token is the fallback.
+fn appkit_resolve_font_stack(
+  size : Double,
+  weight : Double,
+  family : String?,
+  italic : Bool,
+) -> @AppKit.NSFont {
+  guard family is Some(stack) && stack != "" else {
+    return @AppKit.NSFont::resolve_styled(size~, weight~, italic~)
+  }
+  let mut last = ""
+  for part in stack.split(",") {
+    let name = part.trim().to_owned()
+    if name == "" {
+      continue
+    }
+    last = name
+    match name {
+      "sans" | "system" | "mono" | "serif" | "rounded" => break
+      _ => ()
+    }
+    match appkit_installed_family_font(name, size, weight, italic) {
+      Some(f) => return f
+      None => ()
+    }
+  }
+  if last == "rounded" {
+    return appkit_rounded_system_font(size, weight)
+  }
+  @AppKit.NSFont::resolve_styled(size~, weight~, family=last, italic~)
+}
+
+///|
+/// First-line baseline of a label, measured from the top of its border box:
+/// top padding + half-leading + ascender (CSS inline formatting model).
+fn appkit_label_first_baseline(node : AppKitNode) -> Double? {
+  if node.kind != Label && node.kind != Paragraph {
+    return None
+  }
+  let font = appkit_label_font(node)
+  let natural = appkit_font_natural_line_height(font)
+  let lh = appkit_effective_line_height(node, font)
+  let half_leading = if lh > 0.0 { (lh - natural) * 0.5 } else { 0.0 }
+  Some(node.insets.top + half_leading + font.ascender())
+}
+
+///|
+/// CSS `text-transform` (`1` uppercase, `2` lowercase, `3` capitalize) with full
+/// Unicode case mapping. `capitalize` upper-cases the first letter of each word and
+/// leaves the rest untouched, like CSS (unlike `-[NSString capitalizedString]`).
+fn appkit_apply_text_transform(text : String, mode : Int32) -> String {
+  match mode {
+    1 => @Foundation.NSString::of(text).uppercase_string()
+    2 => @Foundation.NSString::of(text).lowercase_string()
+    3 => {
+      let buf = StringBuilder()
+      let mut at_word_start = true
+      for c in text {
+        let is_space = c == ' ' ||
+          c == '\t' ||
+          c == '\n' ||
+          c == '\r' ||
+          c == '\u{a0}'
+        if at_word_start && !is_space {
+          buf.write_string(
+            @Foundation.NSString::of(c.to_string()).uppercase_string(),
+          )
+        } else {
+          buf.write_char(c)
+        }
+        at_word_start = is_space
+      }
+      buf.to_string()
+    }
+    _ => text
+  }
+}
+
+///|
+/// Second `text-shadow` layer: the label's own layer shadow, which follows the
+/// alpha of the drawn glyphs.
+fn sync_label_shadow_layer(node : AppKitNode) -> Unit {
+  guard node.view.layer() is Some(layer) else { return }
+  if node.text_shadows.length() > 1 {
+    let s = node.text_shadows[1]
+    let c = s.color
+    node.view.set_clips_to_bounds(false)
+    layer.set_masks_to_bounds(false)
+    layer.set_shadow(
+      r=c.r().to_double() / 255.0,
+      g=c.g().to_double() / 255.0,
+      b=c.b().to_double() / 255.0,
+      a=1.0,
+      opacity=c.a().to_double() / 255.0,
+      offset_x=s.dx,
+      offset_y=s.dy,
+      radius=(s.blur * 0.5).max(0.0),
+    )
+    node.label_layer_shadow = true
+  } else if node.label_layer_shadow {
+    layer.set_shadow_opacity(0.0)
+    node.label_layer_shadow = false
+  }
+}

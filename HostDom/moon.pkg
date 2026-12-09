@@ -1,0 +1,11 @@
+import {
+  "opraying/js/Dom",
+  "opraying/js/JsRuntime",
+  "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/fabric/FabricStyle",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/UiHost",
+}
+
+supported_targets = "js"

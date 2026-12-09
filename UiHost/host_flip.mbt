@@ -1,0 +1,258 @@
+///|
+priv struct HostFlipState {
+  matched_exits : Map[String, @Taffy.Rect]
+  entered_nodes : Map[Int32, Bool]
+  mut pending_layout_anim : @UiHostCore.LayoutAnimationConfig?
+}
+
+///|
+fn HostFlipState::new() -> HostFlipState {
+  { matched_exits: Map([]), entered_nodes: Map([]), pending_layout_anim: None, }
+}
+
+///|
+fn HostFlipState::clear(self : HostFlipState) -> Unit {
+  self.matched_exits.clear()
+  self.entered_nodes.clear()
+  self.pending_layout_anim = None
+}
+
+///|
+fn has_active_host_tx_anim(
+  pending_tx_anim : @UiHostCore.AnimTransition?,
+  pending_layout_anim : @UiHostCore.LayoutAnimationConfig?,
+) -> Bool {
+  match pending_tx_anim {
+    Some(Immediate) => false
+    Some(_) => true
+    None =>
+      match pending_layout_anim {
+        Some(cfg) if cfg.duration_ms > 0.0 => true
+        _ => false
+      }
+  }
+}
+
+///|
+fn rect_changed_gt_half_px(a : @Taffy.Rect, b : @Taffy.Rect) -> Bool {
+  (b.x - a.x).abs() > 0.5 ||
+  (b.y - a.y).abs() > 0.5 ||
+  (b.w - a.w).abs() > 0.5 ||
+  (b.h - a.h).abs() > 0.5
+}
+
+///|
+fn[Node] resolve_host_frame_transition(
+  reduce_motion : Bool,
+  active_pan_id : Int32?,
+  live : HostNode[Node],
+  pending_tx_anim : @UiHostCore.AnimTransition?,
+  layout_anim : @UiHostCore.LayoutAnimationConfig?,
+) -> @UiHostCore.AnimTransition? {
+  if reduce_motion || active_pan_id == Some(live.id) {
+    return None
+  }
+  let (view_tr, view_layout) = node_view_motion_transition(live.props)
+  match view_tr {
+    Some(Immediate) => None
+    Some(tr) if view_layout => Some(tr)
+    _ => {
+      match live.committed_visuals {
+        Some(vis) if vis.transition_layout =>
+          match tailwind_visuals_transition(vis) {
+            Some(Immediate) => return None
+            Some(tr) => return Some(tr)
+            None => ()
+          }
+        _ => ()
+      }
+      match pending_tx_anim {
+        Some(Immediate) => None
+        Some(tr) => Some(tr)
+        None =>
+          match layout_anim {
+            Some(cfg) if cfg.duration_ms > 0.0 => Some(cfg.to_transition())
+            _ => None
+          }
+      }
+    }
+  }
+}
+
+///|
+/// Recursively record screen rects for any `with_matched_geometry` nodes being
+/// unmounted while `engine_layout == false` (before host detach).
+fn[Node] record_host_matched_exits(
+  m : @UiHostCore.HostMotionOps[Node],
+  hf : HostFlipState,
+  live : HostNode[Node],
+) -> Unit {
+  hf.entered_nodes.remove(live.id)
+  match node_matched_geometry_spec(live.props) {
+    Some((gid, _)) => {
+      let rect_opt = match (m.presentation_frame)(live.node) {
+        Some(rect) => Some(rect)
+        None => live.last_frame
+      }
+      match rect_opt {
+        Some(rect) => hf.matched_exits[gid] = rect
+        None => ()
+      }
+    }
+    None => ()
+  }
+  for child in live.children {
+    record_host_matched_exits(m, hf, child)
+  }
+}
+
+///|
+/// FLIP "First" pass before reconcile/style mutations when `engine_layout == false`.
+/// Only queries `presentation_frame` for nodes participating in layout motion or
+/// when a transaction/layout animation is pending.
+fn[Node] capture_host_flip_first(
+  m : @UiHostCore.HostMotionOps[Node],
+  nodes : Array[HostNode[Node]],
+  has_tx_or_layout_anim : Bool,
+) -> Unit {
+  for live in nodes {
+    if !live.disposed {
+      let (view_tr, view_layout) = node_view_motion_transition(live.props)
+      let should_capture = match view_tr {
+        Some(Immediate) => false
+        Some(_) if view_layout => true
+        _ => has_tx_or_layout_anim
+      }
+      if should_capture {
+        match (m.presentation_frame)(live.node) {
+          Some(rect) => live.last_frame = Some(rect)
+          None => ()
+        }
+      }
+      if !live.children.is_empty() {
+        capture_host_flip_first(m, live.children, has_tx_or_layout_anim)
+      }
+    }
+  }
+}
+
+///|
+/// FLIP "Last + Invert + Play" pass after DOM reconcile, `apply_visuals`, and
+/// `apply_layout` complete when `engine_layout == false`.
+fn[Node] run_host_layout_flip_pass(
+  m : @UiHostCore.HostMotionOps[Node],
+  hf : HostFlipState,
+  nodes : Array[HostNode[Node]],
+  reduce_motion : Bool,
+  active_pan_id : Int32?,
+  pending_tx_anim : @UiHostCore.AnimTransition?,
+) -> Unit {
+  let layout_anim = hf.pending_layout_anim
+  hf.pending_layout_anim = None
+  if !reduce_motion {
+    walk_host_layout_flip(
+      m, hf, nodes, active_pan_id, pending_tx_anim, layout_anim,
+    )
+  }
+  hf.matched_exits.clear()
+}
+
+///|
+fn[Node] walk_host_layout_flip(
+  m : @UiHostCore.HostMotionOps[Node],
+  hf : HostFlipState,
+  nodes : Array[HostNode[Node]],
+  active_pan_id : Int32?,
+  pending_tx_anim : @UiHostCore.AnimTransition?,
+  layout_anim : @UiHostCore.LayoutAnimationConfig?,
+) -> Unit {
+  for live in nodes {
+    if !live.disposed {
+      let matched_spec = node_matched_geometry_spec(live.props)
+      let eff_tr = resolve_host_frame_transition(
+        false, active_pan_id, live, pending_tx_anim, layout_anim,
+      )
+      let mut handled_matched = false
+      if matched_spec is Some(_) || eff_tr is Some(_) {
+        match (m.presentation_frame)(live.node) {
+          Some(next_rect) => {
+            let is_first_mount = live.last_frame is None
+            if is_first_mount {
+              match matched_spec {
+                Some((gid, mtr_opt)) =>
+                  match hf.matched_exits.get(gid) {
+                    Some(from_rect) => {
+                      hf.matched_exits.remove(gid)
+                      handled_matched = true
+                      let tr = mtr_opt.unwrap_or(
+                        eff_tr.unwrap_or(
+                          @UiHostCore.anim_timing(
+                            duration_ms=200.0,
+                            easing=EaseOut,
+                          ),
+                        ),
+                      )
+                      match tr {
+                        Immediate => ()
+                        _ =>
+                          if rect_changed_gt_half_px(from_rect, next_rect) {
+                            (m.animate_frame)(
+                              live.node,
+                              from_rect,
+                              next_rect,
+                              tr,
+                            )
+                          }
+                      }
+                    }
+                    None => ()
+                  }
+                None => ()
+              }
+            }
+            if !handled_matched {
+              match (live.last_frame, eff_tr) {
+                (Some(prev_rect), Some(tr)) =>
+                  if rect_changed_gt_half_px(prev_rect, next_rect) {
+                    (m.animate_frame)(live.node, prev_rect, next_rect, tr)
+                  }
+                _ => ()
+              }
+            }
+            live.last_frame = Some(next_rect)
+          }
+          None => ()
+        }
+      }
+      if !hf.entered_nodes.contains(live.id) {
+        match node_presence_enter_spec(live.props) {
+          Some((fx, ptr_opt)) => {
+            hf.entered_nodes[live.id] = true
+            if !handled_matched {
+              let enter_tr = ptr_opt.unwrap_or(
+                eff_tr.unwrap_or(
+                  @UiHostCore.anim_timing(duration_ms=200.0, easing=EaseOut),
+                ),
+              )
+              match enter_tr {
+                Immediate => ()
+                _ => (m.animate_presence_enter)(live.node, fx, enter_tr)
+              }
+            }
+          }
+          None => ()
+        }
+      }
+      if !live.children.is_empty() {
+        walk_host_layout_flip(
+          m,
+          hf,
+          live.children,
+          active_pan_id,
+          pending_tx_anim,
+          layout_anim,
+        )
+      }
+    }
+  }
+}

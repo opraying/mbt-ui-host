@@ -1,0 +1,12 @@
+import {
+  "opraying/motion/MotionCurve",
+  "opraying/motion/MotionLower",
+  "opraying/motion/MotionCa",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostAppKit",
+  "opraying/ui-host/HostMotionCommon",
+  "opraying/taffy/Taffy",
+  "opraying/objc2/QuartzCore",
+}
+
+supported_targets = "native"

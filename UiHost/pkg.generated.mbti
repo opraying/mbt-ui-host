@@ -1,0 +1,120 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/UiHost"
+
+import {
+  "opraying/fabric/Fabric",
+  "opraying/fabric/FabricStyle",
+  "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+pub fn is_controlled_prop_key(@UiHostCore.NativeKind, String) -> Bool
+
+// Errors
+
+// Types and methods
+pub struct HostNode[Node] {
+  id : Int32
+  node : Node
+  kind : @UiHostCore.NativeKind
+  props : Map[String, @UiHostCore.HostProp]
+  mut parent : HostNode[Node]?
+  children : Array[HostNode[Node]]
+  mut has_events : Bool
+  mut has_controlled_prop : Bool
+  mut listening : Bool
+  mut disposed : Bool
+  mut last_edit_val : String?
+  mut layout_id : @Taffy.NodeId?
+  mut sub_layout_id : @Taffy.NodeId?
+  mut style_dirty : Bool
+  mut content_dirty : Bool
+  mut last_frame : @Taffy.Rect?
+  mut natural_frame : @Taffy.Rect?
+  mut last_reported_layout : @Taffy.Rect?
+  mut scroll_offset_x : Double
+  mut scroll_offset_y : Double
+  mut last_scroll_size : (Double, Double)?
+  mut last_popover_size : (Double, Double)?
+  mut pan_recognizer : @UiHostCore.PanRecognizer?
+  mut class_name : String
+  mut chrome_override : @FabricStyle.ChromeMode?
+  mut theme_scope : String?
+  mut data_state : String
+  mut hovered : Bool
+  mut pressed : Bool
+  mut focused : Bool
+  mut focus_visible : Bool
+  mut tracked_states : UInt32
+  mut resolved_layout : @Taffy.LayoutStyle?
+  mut committed_visuals : @FabricStyle.NodeVisuals?
+  mut last_node_inherited : @FabricStyle.InheritedContext?
+  mut last_child_inherited : @FabricStyle.InheritedContext?
+  mut last_pos_mask : UInt32
+  mut last_scope : String?
+  mut last_rich_resolved : String
+  mut event_listener : ((@UiHostCore.HostEvent) -> Unit)?
+  mut layout_listener : ((@Taffy.Rect) -> Unit)?
+}
+pub impl[Node] Eq for HostNode[Node]
+
+pub struct UiHostSession[Node] {
+  // private fields
+}
+pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool
+pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::blur_host_node(Self[Node], HostNode[Node]) -> Unit
+pub fn[Node] UiHostSession::class_lists(Self[Node]) -> Array[String]
+pub fn[Node] UiHostSession::configure_next_animation(Self[Node], @UiHostCore.AnimTransition) -> Unit
+pub fn[Node] UiHostSession::configure_next_layout_animation(Self[Node], @UiHostCore.LayoutAnimationConfig) -> Unit
+pub fn[Node] UiHostSession::create_host_node(Self[Node], @UiHostCore.NativeKind) -> HostNode[Node]
+pub fn[Node] UiHostSession::create_node(Self[Node], @UiHostCore.NativeKind) -> Int32
+pub fn[Node] UiHostSession::destroy_host_node(Self[Node], HostNode[Node]) -> Unit
+pub fn[Node] UiHostSession::destroy_node(Self[Node], Int32) -> Unit
+pub fn[Node] UiHostSession::detach_node(Self[Node], Int32) -> Unit
+pub fn[Node] UiHostSession::dispose(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::end_batch(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::flush(Self[Node]) -> Unit
+pub fn[Node : Eq] UiHostSession::frame_of(Self[Node], Node) -> @Taffy.Rect?
+pub fn[Node] UiHostSession::frame_of_id(Self[Node], Int32) -> @Taffy.Rect?
+pub fn[Node] UiHostSession::frame_profiler(Self[Node]) -> @Fabric.FrameProfiler
+pub fn[Node] UiHostSession::get_node(Self[Node], Int32) -> HostNode[Node]?
+pub fn[Node] UiHostSession::has_active_animations(Self[Node]) -> Bool
+pub fn[Node] UiHostSession::host_node_of(Self[Node], Int32) -> Node?
+pub fn[Node] UiHostSession::insert_before(Self[Node], Int32, Int32, before_id? : Int32) -> Unit
+pub fn[Node] UiHostSession::insert_before_nodes(Self[Node], HostNode[Node], HostNode[Node], HostNode[Node]?) -> Unit
+pub fn[Node] UiHostSession::layout_pass_count(Self[Node]) -> Int32
+pub fn[Node] UiHostSession::mark_flush_start(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::measure_content_size(Self[Node], max_width~ : Double, max_height? : Double) -> (Double, Double)
+pub fn[Node] UiHostSession::new(@UiHostCore.HostOps[Node], use_engine_layout? : Bool, device? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64) -> Self[Node]
+pub fn[Node] UiHostSession::node_count(Self[Node]) -> Int32
+pub fn[Node] UiHostSession::relayout(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::remove_child_nodes(Self[Node], HostNode[Node], HostNode[Node]) -> Unit
+pub fn[Node] UiHostSession::remove_prop(Self[Node], Int32, String) -> Unit
+pub fn[Node] UiHostSession::remove_prop_on_node(Self[Node], HostNode[Node], String) -> Unit
+pub fn[Node] UiHostSession::restyle_and_commit(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::root_node(Self[Node]) -> HostNode[Node]
+pub fn[Node] UiHostSession::run_host_effect(Self[Node], String, target_id? : Int32, String) -> String
+pub fn[Node] UiHostSession::run_host_effect_on_live(Self[Node], String, HostNode[Node]?, String) -> String
+pub fn[Node] UiHostSession::set_class(Self[Node], Int32, String) -> Unit
+pub fn[Node] UiHostSession::set_dark_mode(Self[Node], Bool) -> Unit
+pub fn[Node] UiHostSession::set_design_system(Self[Node], @TailwindTokens.DesignSystemSpec) -> Unit
+pub fn[Node] UiHostSession::set_event_listener(Self[Node], Int32, has_events? : Bool, ((@UiHostCore.HostEvent) -> Unit)?) -> Unit
+pub fn[Node] UiHostSession::set_host_node_events(Self[Node], HostNode[Node], Bool) -> Unit
+pub fn[Node] UiHostSession::set_layout_listener(Self[Node], Int32, ((@Taffy.Rect) -> Unit)?) -> Unit
+pub fn[Node] UiHostSession::set_prop(Self[Node], Int32, @UiHostCore.HostProp) -> Unit
+pub fn[Node] UiHostSession::set_prop_on_node(Self[Node], HostNode[Node], String, @UiHostCore.HostProp) -> Unit
+pub fn[Node] UiHostSession::set_raw_prop(Self[Node], Int32, String, @UiHostCore.HostPropValue) -> Unit
+pub fn[Node] UiHostSession::set_reduce_motion(Self[Node], Bool) -> Unit
+pub fn[Node] UiHostSession::set_rtl(Self[Node], Bool) -> Unit
+pub fn[Node] UiHostSession::set_runtime_hooks(Self[Node], on_before_input? : () -> Unit, on_after_input? : () -> Unit, on_async_style_dirty? : (() -> Unit)?) -> Unit
+pub fn[Node] UiHostSession::set_safe_area(Self[Node], @UiHostCore.Insets) -> Unit
+pub fn[Node] UiHostSession::set_scoped_design_system(Self[Node], String, @TailwindTokens.DesignSystemSpec, dark? : Bool) -> Unit
+pub fn[Node] UiHostSession::set_window_active(Self[Node], Bool) -> Unit
+pub fn[Node] UiHostSession::will_retire_host_node(Self[Node], HostNode[Node]) -> Bool
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,661 @@
+///|
+priv enum GtkWidgetKind {
+  WFixed(@Gtk.Fixed)
+  WScroll(@Gtk.ScrolledWindow, @Gtk.Fixed)
+  WSeparator(@Gtk.Separator)
+  WPopover(@Gtk.Button, @Gtk.Popover, @Gtk.Fixed)
+  WLabel(@Gtk.Label)
+  WImage(@Gtk.Image)
+  WPicture(@Gtk.Picture)
+  WButton(@Gtk.Button)
+  WRowButton(@Gtk.Button, @Gtk.Fixed)
+  WCheckbox(@Gtk.CheckButton)
+  WSwitch(@Gtk.Box, @Gtk.Switch, @Gtk.Label)
+  WSegmented(@Gtk.Box, Array[(String, @Gtk.ToggleButton)])
+  WMenuButton(@Gtk.MenuButton, @Gtk.Popover, @Gtk.Box)
+  WSearchField(@Gtk.SearchEntry)
+  WTextField(@Gtk.Entry)
+  WSlider(@Gtk.Scale)
+  WProgress(@Gtk.ProgressBar)
+  WRefresh(@Gtk.Spinner)
+}
+
+///|
+priv struct GtkNode {
+  widget : GtkWidgetKind
+  mut parent_id : Int32?
+  children : Array[Int32]
+  mut listener : ((@UiHostCore.HostEvent) -> Unit)?
+  subs : Array[@LinuxRuntime.Subscription]
+  item_subs : Array[@LinuxRuntime.Subscription]
+  mut syncing : Bool
+  mut disposed : Bool
+  // Layout frame tracking for @Gtk.Fixed
+  mut frame_x : Double
+  mut frame_y : Double
+  mut frame_w : Double
+  mut frame_h : Double
+  mut translate_x : Double
+  mut translate_y : Double
+  mut scale_x : Double
+  mut scale_y : Double
+  mut leaf_pad_w : Double
+  mut leaf_pad_h : Double
+  // Cached composite prop state
+  mut title : String
+  mut symbol : String
+  mut selected : String
+  mut min_val : Double
+  mut max_val : Double
+  mut step_val : Double
+  mut num_val : Double
+  mut indeterminate : Bool
+  mut pulse_active : Ref[Bool]?
+  mut surface_class : String?
+  mut radius_class : String?
+  mut role_class : String?
+  mut weight_class : String?
+  mut color_class : String?
+  mut visual_css_class : String?
+  mut node_css_provider : @Gtk.CssProvider?
+  mut last_visual_css : String
+  mut hover_enabled : Bool
+  mut pan_enabled : Bool
+  mut pan_threshold : Double
+  mut pan_capture : Bool
+  mut press_cancelled : Bool
+  mut tracked_states : UInt32
+  mut motion_ctrl : @Gtk.EventControllerMotion?
+  motion_subs : Array[@LinuxRuntime.Subscription]
+  mut focus_ctrl : @Gtk.EventControllerFocus?
+  focus_subs : Array[@LinuxRuntime.Subscription]
+  mut click_ctrl : @Gtk.GestureClick?
+  click_subs : Array[@LinuxRuntime.Subscription]
+  mut drag_ctrl : @Gtk.GestureDrag?
+  drag_subs : Array[@LinuxRuntime.Subscription]
+  variant_classes : Array[String]
+  mut testid : String
+}
+
+///|
+/// Native Linux GTK4 host surface for `opraying/ui-native`.
+///
+/// Maps all 22 `@UiHostCore.NativeKind` widgets and all `NativeProp`s onto real
+/// GTK4 widgets positioned by `UiNativeReconciler`'s `@Taffy.LayoutTree`
+/// engine (`engine_layout = true`) inside `@Gtk.Fixed` containers, batches
+/// dirty flushes onto the `@GLib.MainContext` idle loop, and exposes
+/// `HostOps[Int32]` for `UiNativeReconciler`.
+pub struct GtkSurface {
+  priv root_box : @Gtk.Box
+  priv root_fixed : @Gtk.Fixed
+  priv window : @Gtk.Window?
+  priv mut next_id : Int32
+  priv nodes : Map[Int32, GtkNode]
+  priv testids : Map[String, Int32]
+  priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
+  priv mut share_handler : ((String) -> Bool)?
+  priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  priv mut device_hub : @UiHostCore.HostDeviceHub?
+  priv resize_subs : Array[@LinuxRuntime.Subscription]
+  priv mut closed : Bool
+}
+
+///|
+/// Register a custom native view implementation (`define_view`) for `NativeKind::Custom(name)`.
+pub fn GtkSurface::define_view(
+  self : GtkSurface,
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Int32],
+) -> Unit {
+  self.custom_views[name] = spec
+}
+
+///|
+/// Register an optional share callback for `share` host effects on Linux.
+pub fn GtkSurface::set_share_handler(
+  self : GtkSurface,
+  handler : ((String) -> Bool)?,
+) -> Unit {
+  self.share_handler = handler
+}
+
+///|
+/// Install or clear an optional `@UiHostCore.HostMotionOps[Int32]` capability
+/// table (call inside `mount_window(..., setup=fn(surface) { ... })` before mount).
+pub fn GtkSurface::set_motion_ops(
+  self : GtkSurface,
+  motion : @UiHostCore.HostMotionOps[Int32]?,
+) -> Unit {
+  self.motion_ops = motion
+}
+
+///|
+fn GtkNode::outer_widget(self : GtkNode) -> @Gtk.Widget {
+  match self.widget {
+    WFixed(f) => f.as_gtk_widget()
+    WScroll(sw, _) => sw.as_gtk_widget()
+    WSeparator(sep) => sep.as_gtk_widget()
+    WPopover(btn, _, _) => btn.as_gtk_widget()
+    WLabel(lbl) => lbl.as_gtk_widget()
+    WImage(img) => img.as_gtk_widget()
+    WPicture(pic) => pic.as_gtk_widget()
+    WButton(btn) => btn.as_gtk_widget()
+    WRowButton(btn, _) => btn.as_gtk_widget()
+    WCheckbox(cb) => cb.as_gtk_widget()
+    WSwitch(b, _, _) => b.as_gtk_widget()
+    WSegmented(b, _) => b.as_gtk_widget()
+    WMenuButton(mb, _, _) => mb.as_gtk_widget()
+    WSearchField(se) => se.as_gtk_widget()
+    WTextField(e) => e.as_gtk_widget()
+    WSlider(s) => s.as_gtk_widget()
+    WProgress(p) => p.as_gtk_widget()
+    WRefresh(sp) => sp.as_gtk_widget()
+  }
+}
+
+///|
+fn GtkNode::focus_widget(self : GtkNode) -> @Gtk.Widget {
+  match self.widget {
+    WSwitch(_, sw, _) => sw.as_gtk_widget()
+    _ => self.outer_widget()
+  }
+}
+
+///|
+fn GtkNode::emit(self : GtkNode, ev : @UiHostCore.HostEvent) -> Unit {
+  if self.disposed || self.syncing {
+    return
+  }
+  match self.listener {
+    Some(cb) => cb(ev)
+    None => ()
+  }
+}
+
+///|
+fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
+  {
+    widget,
+    parent_id: None,
+    children: [],
+    listener: None,
+    subs: [],
+    item_subs: [],
+    syncing: false,
+    disposed: false,
+    frame_x: 0.0,
+    frame_y: 0.0,
+    frame_w: 0.0,
+    frame_h: 0.0,
+    translate_x: 0.0,
+    translate_y: 0.0,
+    scale_x: 1.0,
+    scale_y: 1.0,
+    leaf_pad_w: 0.0,
+    leaf_pad_h: 0.0,
+    title: "",
+    symbol: "",
+    selected: "",
+    min_val: 0.0,
+    max_val: 1.0,
+    step_val: 0.01,
+    num_val: 0.0,
+    indeterminate: false,
+    pulse_active: None,
+    surface_class: None,
+    radius_class: None,
+    role_class: None,
+    weight_class: None,
+    color_class: None,
+    visual_css_class: None,
+    node_css_provider: None,
+    last_visual_css: "",
+    hover_enabled: false,
+    pan_enabled: false,
+    pan_threshold: 10.0,
+    pan_capture: false,
+    press_cancelled: false,
+    tracked_states: 0U,
+    motion_ctrl: None,
+    motion_subs: [],
+    focus_ctrl: None,
+    focus_subs: [],
+    click_ctrl: None,
+    click_subs: [],
+    drag_ctrl: None,
+    drag_subs: [],
+    variant_classes: [],
+    testid: "",
+  }
+}
+
+///|
+let gtk_gdk_key_names : ReadOnlyArray[(String, String)] = [
+  ("Up", "ArrowUp"),
+  ("End", "End"),
+  ("Tab", "Tab"),
+  ("Down", "ArrowDown"),
+  ("Home", "Home"),
+  ("Left", "ArrowLeft"),
+  ("KP_Up", "ArrowUp"),
+  ("Right", "ArrowRight"),
+  ("space", " "),
+  ("Delete", "Delete"),
+  ("Escape", "Escape"),
+  ("KP_End", "End"),
+  ("Return", "Enter"),
+  ("KP_Down", "ArrowDown"),
+  ("KP_Home", "Home"),
+  ("KP_Left", "ArrowLeft"),
+  ("Page_Up", "PageUp"),
+  ("KP_Enter", "Enter"),
+  ("KP_Right", "ArrowRight"),
+  ("BackSpace", "Backspace"),
+  ("ISO_Enter", "Enter"),
+  ("KP_Delete", "Delete"),
+  ("Page_Down", "PageDown"),
+  ("ISO_Left_Tab", "Tab"),
+]
+
+///|
+fn normalize_gdk_key_name(keyval : UInt32) -> String {
+  match @Gdk.keyval_name(keyval) {
+    None => ""
+    Some(name) => {
+      let mut lo = 0
+      let mut hi = gtk_gdk_key_names.length()
+      while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let (k, v) = gtk_gdk_key_names[mid]
+        let cmp = name.compare(k)
+        if cmp == 0 {
+          return v
+        } else if cmp < 0 {
+          hi = mid
+        } else {
+          lo = mid + 1
+        }
+      }
+      name
+    }
+  }
+}
+
+///|
+fn replace_css_class(
+  widget : @Gtk.Widget,
+  prev : String?,
+  next : String?,
+) -> String? {
+  match prev {
+    Some(old_cls) if next != Some(old_cls) => widget.remove_css_class(old_cls)
+    _ => ()
+  }
+  match next {
+    Some(new_cls) if prev != Some(new_cls) => widget.add_css_class(new_cls)
+    _ => ()
+  }
+  next
+}
+
+///|
+fn surface_css_class(tok : @UiHostCore.SurfaceToken) -> String? {
+  match tok {
+    None => Option::None
+    Window => Some("uin-surface-window")
+    Sidebar => Some("uin-surface-sidebar")
+    Toolbar => Some("uin-surface-toolbar")
+    Card => Some("uin-surface-card")
+    SelectedRow => Some("uin-surface-selected-row")
+    SubtleCard => Some("uin-surface-subtle-card")
+    Banner => Some("uin-surface-banner")
+    Popover => Some("uin-surface-popover")
+  }
+}
+
+///|
+fn radius_css_class(r : Double) -> String? {
+  if r <= 0.0 {
+    None
+  } else if r >= 99.0 {
+    Some("uin-radius-pill")
+  } else if r >= 12.0 {
+    Some("uin-radius-lg")
+  } else if r >= 8.0 {
+    Some("uin-radius-md")
+  } else {
+    Some("uin-radius-sm")
+  }
+}
+
+///|
+fn text_role_css_class(role : @UiHostCore.TextRole) -> String {
+  match role {
+    HeroTitle => "uin-role-hero-title"
+    Title => "uin-role-title"
+    SectionHeader => "uin-role-section-header"
+    Body => "uin-role-body"
+    Caption => "uin-role-caption"
+    Mono => "uin-role-mono"
+  }
+}
+
+///|
+fn font_weight_css_class(weight : @UiHostCore.FontWeight) -> String {
+  match weight {
+    Regular => "uin-weight-regular"
+    Medium => "uin-weight-medium"
+    Semibold => "uin-weight-semibold"
+    Bold => "uin-weight-bold"
+  }
+}
+
+///|
+fn color_token_css_class(color : @UiHostCore.ColorToken) -> String {
+  match color {
+    Primary => "uin-color-primary"
+    Secondary => "uin-color-secondary"
+    Tertiary => "uin-color-tertiary"
+    Accent => "uin-color-accent"
+    Blue => "uin-color-blue"
+    Green => "uin-color-green"
+    Orange => "uin-color-orange"
+    Teal => "uin-color-teal"
+    Purple => "uin-color-purple"
+    Pink => "uin-color-pink"
+    Danger => "uin-color-danger"
+  }
+}
+
+///|
+fn sync_button_chrome(
+  btn : @Gtk.Button,
+  title : String,
+  symbol : String,
+) -> Unit {
+  let icon_name = sf_symbol_to_icon_name(symbol)
+  if !icon_name.is_empty() && !title.is_empty() {
+    let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
+    row.set_halign(@Gtk.Align::Center)
+    let img = @Gtk.Image::new_from_icon_name(icon_name)
+    let lbl = @Gtk.Label::new(title)
+    row.append(img)
+    row.append(lbl)
+    btn.set_child(Some(row))
+  } else if !icon_name.is_empty() {
+    btn.set_child(None)
+    btn.set_icon_name(icon_name)
+  } else {
+    btn.set_child(None)
+    btn.set_label(title)
+  }
+}
+
+///|
+fn sync_menu_button_chrome(
+  mb : @Gtk.MenuButton,
+  title : String,
+  symbol : String,
+) -> Unit {
+  let icon_name = sf_symbol_to_icon_name(symbol)
+  if !icon_name.is_empty() && !title.is_empty() {
+    let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
+    let img = @Gtk.Image::new_from_icon_name(icon_name)
+    let lbl = @Gtk.Label::new(title)
+    row.append(img)
+    row.append(lbl)
+    mb.set_child(Some(row))
+  } else if !icon_name.is_empty() {
+    mb.set_child(None)
+    mb.set_icon_name(icon_name)
+  } else {
+    let lbl = @Gtk.Label::new(title)
+    lbl.set_halign(@Gtk.Align::Center)
+    mb.set_child(Some(lbl))
+  }
+}
+
+///|
+fn apply_button_variant(
+  node : GtkNode,
+  widget : @Gtk.Widget,
+  variant : String,
+) -> Unit {
+  for cls in node.variant_classes {
+    widget.remove_css_class(cls)
+  }
+  node.variant_classes.clear()
+  match variant {
+    "accent" | "primary" | "suggested" => {
+      widget.add_css_class("suggested-action")
+      node.variant_classes.push("suggested-action")
+    }
+    "danger" | "destructive" => {
+      widget.add_css_class("destructive-action")
+      node.variant_classes.push("destructive-action")
+    }
+    "plain" | "ghost" | "flat" | "borderless" => {
+      widget.add_css_class("flat")
+      node.variant_classes.push("flat")
+    }
+    "pill" => {
+      widget.add_css_class("pill")
+      node.variant_classes.push("pill")
+    }
+    "toolbar" => {
+      widget.add_css_class("uin-toolbar-button")
+      node.variant_classes.push("uin-toolbar-button")
+    }
+    _ => ()
+  }
+}
+
+///|
+fn clamp_double(v : Double, lo : Double, hi : Double) -> Double {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+///|
+fn sync_progress_fraction(node : GtkNode, pb : @Gtk.ProgressBar) -> Unit {
+  if node.indeterminate {
+    return
+  }
+  let span = node.max_val - node.min_val
+  let frac = if span <= 0.0 {
+    0.0
+  } else {
+    clamp_double((node.num_val - node.min_val) / span, 0.0, 1.0)
+  }
+  pb.set_fraction(frac)
+}
+
+///|
+fn stop_progress_pulse(node : GtkNode) -> Unit {
+  match node.pulse_active {
+    Some(flag) => {
+      flag.val = false
+      node.pulse_active = None
+    }
+    None => ()
+  }
+}
+
+///|
+fn start_progress_pulse(node : GtkNode, pb : @Gtk.ProgressBar) -> Unit {
+  stop_progress_pulse(node)
+  let flag : Ref[Bool] = Ref(true)
+  node.pulse_active = Some(flag)
+  pb.pulse()
+  ignore(
+    @GLib.timeout_add_full(@GLib.PRIORITY_DEFAULT_IDLE, 120U, fn() {
+      if !flag.val || node.disposed {
+        return false
+      }
+      pb.pulse()
+      true
+    }),
+  )
+}
+
+///|
+fn sync_scale_range(node : GtkNode, scale : @Gtk.Scale) -> Unit {
+  let prev = node.syncing
+  node.syncing = true
+  let hi = if node.max_val > node.min_val {
+    node.max_val
+  } else {
+    node.min_val + 1.0
+  }
+  scale.set_range(node.min_val, hi)
+  let step = if node.step_val > 0.0 {
+    node.step_val
+  } else {
+    (hi - node.min_val) / 100.0
+  }
+  scale.set_increments(step, step * 10.0)
+  scale.set_value(clamp_double(node.num_val, node.min_val, hi))
+  node.syncing = prev
+}
+
+///|
+fn clear_box_children(b : @Gtk.Box) -> Unit {
+  while true {
+    match b.first_child() {
+      Some(child) => b.remove(child)
+      None => break
+    }
+  }
+}
+
+///|
+fn attach_key_controller(node : GtkNode, widget : @Gtk.Widget) -> Unit {
+  let key_ctrl = @Gtk.EventControllerKey::new()
+  let sub = key_ctrl
+    .connect_key_pressed(fn(_ctrl, keyval, _keycode, _state) {
+      let name = normalize_gdk_key_name(keyval)
+      if !name.is_empty() {
+        node.emit(KeyDown(name))
+      }
+      false
+    })
+    .to_subscription(key_ctrl)
+  node.subs.push(sub)
+  widget.add_controller(key_ctrl)
+}
+
+///|
+/// Create a new `GtkSurface` bound to an existing root `@Gtk.Box`.
+///
+/// Installs the semantic `UiNative` GTK4 CSS stylesheet on `root_box.display()`.
+/// Pass `window~` if you want `set_window_title` to target a specific
+/// `@Gtk.Window` before the box is realized.
+pub fn GtkSurface::new(
+  root_box : @Gtk.Box,
+  window? : @Gtk.Window,
+) -> GtkSurface {
+  let provider = @Gtk.CssProvider::new()
+  provider.load_from_string(GTK_THEME_CSS)
+  @Gtk.StyleContext::add_provider_for_display(
+    root_box.display(),
+    provider,
+    @Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION.reinterpret_as_uint(),
+  )
+  let root_fixed = @Gtk.Fixed::new()
+  root_fixed.set_hexpand(true)
+  root_fixed.set_vexpand(true)
+  root_box.append(root_fixed)
+  let root_node = new_gtk_node(WFixed(root_fixed))
+  let nodes : Map[Int32, GtkNode] = Map([])
+  nodes[0] = root_node
+  {
+    root_box,
+    root_fixed,
+    window,
+    next_id: 1,
+    nodes,
+    testids: Map([]),
+    custom_views: Map([]),
+    share_handler: None,
+    motion_ops: None,
+    device_hub: None,
+    resize_subs: [],
+    closed: false,
+  }
+}
+
+///|
+/// Attach a `@UiHostCore.HostDeviceHub` to this GTK4 surface so viewport dimensions
+/// and desktop safe-area insets (`Insets::zero()`) stay synchronized.
+pub fn GtkSurface::attach_device_hub(
+  self : GtkSurface,
+  hub : @UiHostCore.HostDeviceHub,
+) -> Unit {
+  self.device_hub = Some(hub)
+  self.sync_device_hub()
+}
+
+///|
+fn GtkSurface::sync_device_hub(self : GtkSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  let (w, h, scale) = self.viewport_size()
+  hub.set_dimensions({ width: w, height: h, scale, })
+  hub.set_safe_area(@UiHostCore.Insets::zero())
+}
+
+///|
+/// Return the root node handle (`0`).
+pub fn GtkSurface::root_id(self : GtkSurface) -> Int32 {
+  ignore(self)
+  0
+}
+
+///|
+/// Look up the underlying `@Gtk.Widget` for a live node handle.
+pub fn GtkSurface::widget_of(self : GtkSurface, id : Int32) -> @Gtk.Widget? {
+  self.nodes.get(id).map(fn(n) { n.outer_widget() })
+}
+
+///|
+/// Look up a live node handle by its `testid` prop.
+pub fn GtkSurface::node_by_testid(self : GtkSurface, testid : String) -> Int32? {
+  self.testids.get(testid)
+}
+
+///|
+/// Disconnect all GTK4 signal handlers and timers owned by this surface.
+pub fn GtkSurface::close(self : GtkSurface) -> Unit {
+  if self.closed {
+    return
+  }
+  self.closed = true
+  for sub in self.resize_subs {
+    sub.cancel()
+  }
+  self.resize_subs.clear()
+  for _, node in self.nodes {
+    node.disposed = true
+    node.listener = None
+    stop_progress_pulse(node)
+    for sub in node.subs {
+      sub.cancel()
+    }
+    node.subs.clear()
+    for sub in node.item_subs {
+      sub.cancel()
+    }
+    node.item_subs.clear()
+    cleanup_gtk_node_tracked_and_css(node)
+    match node.widget {
+      WPopover(_, pop, _) => pop.unparent()
+      _ => ()
+    }
+  }
+  self.nodes.clear()
+  self.testids.clear()
+}
