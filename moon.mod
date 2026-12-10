@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.16"
+version = "0.1.17"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 
@@ -40,7 +40,7 @@ import {
   "opraying/tailwind@0.5.11",
   "opraying/fabric@0.5.21",
   "opraying/motion@0.3.7",
-  "opraying/objc2@0.9.5",
+  "opraying/objc2@0.9.6",
   "opraying/linux@0.1.11",
   "opraying/jni@0.1.12",
   "opraying/win32@0.1.18",

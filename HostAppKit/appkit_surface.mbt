@@ -82,6 +82,14 @@ priv struct AppKitNode {
   mut shadows_spec : Array[@TailwindTokens.BoxShadowSpec]
   mut inset_shadow_layer : @QuartzCore.CALayer?
   mut outer_shadow_layer : @QuartzCore.CALayer?
+  mut shadow_bg_cover_layer : @QuartzCore.CALayer?
+  mut bg_alpha : Int32
+  mut bg_r : Double
+  mut bg_g : Double
+  mut bg_b : Double
+  mut bg_opaque : Bool
+  mut shadow_ver : Int32
+  mut shadow_sig : (Double, Double, Double, Bool, Int32, Double)?
   mut outline_spec : @TailwindTokens.OutlineSpec?
   mut outline_layer : @QuartzCore.CAShapeLayer?
   mut border_dash_layer : @QuartzCore.CAShapeLayer?
@@ -96,7 +104,16 @@ priv struct AppKitNode {
   mut focus_ring_rad_set : Bool
   mut tab_index_override : Bool
   mut tab_index_focusable : Bool
+  mut tab_index_val : Int32?
+  mut aria_role : String
+  mut aria_label : String
+  mut aria_checked : String
+  mut aria_selected : String
+  mut derived_ax_label : String
   mut user_scrolling : Bool
+  mut has_last_scroll : Bool
+  mut last_scroll_x : Double
+  mut last_scroll_y : Double
   mut pan_enabled : Bool
   mut has_backdrop_blur : Bool
   /// `(blur px, saturate)` the current `backdrop_view` was built with.
@@ -105,6 +122,7 @@ priv struct AppKitNode {
   mut image_intrinsic_h : Double
   mut parent_id : Int32
   children : Array[Int32]
+  logical_children : Array[Int32]
   mut testid : String
   props : Map[String, @UiHostCore.HostProp]
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
@@ -212,8 +230,15 @@ pub struct AppKitSurface {
   priv mut flush_cb : (() -> Unit)?
   priv mut flush_waker : @Objc2Runtime.MainLoopWaker?
   priv mut frame_cb : ((Double) -> Unit)?
+  priv mut resize_frame_cb : (() -> Unit)?
   priv mut frame_sub : @Objc2Runtime.Subscription?
   priv mut occluded : Bool
+  priv mut active_live_scrolls : Int32
+  priv hovered_nodes : Map[Int32, Bool]
+  priv mut key_view_loop_dirty : Bool
+  priv key_view_loop_members : Array[Int32]
+  priv dirty_ax_buttons : Array[Int32]
+  priv mut last_hub_dims : (Double, Double, Double)?
   priv font_cache : Map[AppKitFontKey, @AppKit.NSFont]
   priv mut text_measure_hot : Map[AppKitTextMeasureKey, (Double, Double)]
   priv mut text_measure_warm : Map[AppKitTextMeasureKey, (Double, Double)]
@@ -308,6 +333,14 @@ fn make_base_node(
     shadows_spec: [],
     inset_shadow_layer: None,
     outer_shadow_layer: None,
+    shadow_bg_cover_layer: None,
+    bg_alpha: 0,
+    bg_r: 0.0,
+    bg_g: 0.0,
+    bg_b: 0.0,
+    bg_opaque: false,
+    shadow_ver: 0,
+    shadow_sig: None,
     outline_spec: None,
     outline_layer: None,
     border_dash_layer: None,
@@ -322,7 +355,16 @@ fn make_base_node(
     focus_ring_rad_set: false,
     tab_index_override: false,
     tab_index_focusable: false,
+    tab_index_val: None,
+    aria_role: "",
+    aria_label: "",
+    aria_checked: "",
+    aria_selected: "",
+    derived_ax_label: "",
     user_scrolling: false,
+    has_last_scroll: false,
+    last_scroll_x: 0.0,
+    last_scroll_y: 0.0,
     pan_enabled: false,
     has_backdrop_blur: false,
     backdrop_amounts: (0.0, 1.0),
@@ -330,6 +372,7 @@ fn make_base_node(
     image_intrinsic_h: 0.0,
     parent_id: -1,
     children: [],
+    logical_children: [],
     testid: "",
     props: Map([]),
     listener: None,
@@ -391,6 +434,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   // container refuses first responder, so nothing is focused until the user
   // or the app asks, like a web page.
   window.set_initial_first_responder(Some(root_view))
+  window.set_autorecalculates_key_view_loop(true)
   let b = content.bounds()
 
   let win_scale = {
@@ -432,8 +476,15 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     flush_cb: None,
     flush_waker: None,
     frame_cb: None,
+    resize_frame_cb: None,
     frame_sub: None,
     occluded: false,
+    active_live_scrolls: 0,
+    hovered_nodes: Map([]),
+    key_view_loop_dirty: false,
+    key_view_loop_members: [],
+    dirty_ax_buttons: [],
+    last_hub_dims: None,
     font_cache: Map([]),
     text_measure_hot: Map([]),
     text_measure_warm: Map([]),
@@ -489,8 +540,15 @@ pub fn AppKitSurface::new_headless(
     flush_cb: None,
     flush_waker: None,
     frame_cb: None,
+    resize_frame_cb: None,
     frame_sub: None,
     occluded: false,
+    active_live_scrolls: 0,
+    hovered_nodes: Map([]),
+    key_view_loop_dirty: false,
+    key_view_loop_members: [],
+    dirty_ax_buttons: [],
+    last_hub_dims: None,
     font_cache: Map([]),
     text_measure_hot: Map([]),
     text_measure_warm: Map([]),
@@ -581,9 +639,34 @@ pub fn AppKitSurface::register_view(
       let pt = v.convert_layer_point_from_view(ev.location_in_window())
       self.emit_event(id, PointerMove(pt.x, pt.y, ev.timestamp() * 1000.0))
     },
-    on_entered=fn(_) { self.emit_event(id, Hover(true)) },
-    on_exited=fn(_) { self.emit_event(id, Hover(false)) },
-    occlusion_guard=true,
+    on_entered=fn(ev) {
+      if self.active_live_scrolls > 0 {
+        return
+      }
+      guard weak_view.get() is Some(v) else { return }
+      if !v.is_hit_at_window_point(ev.location_in_window()) {
+        return
+      }
+      match self.nodes.get(id) {
+        Some(n) => {
+          n.is_hovered = true
+          self.hovered_nodes[id] = true
+          self.emit_event(id, Hover(true))
+        }
+        None => ()
+      }
+    },
+    on_exited=fn(_) {
+      match self.nodes.get(id) {
+        Some(n) if n.is_hovered => {
+          n.is_hovered = false
+          self.hovered_nodes.remove(id)
+          self.emit_event(id, Hover(false))
+        }
+        _ => ()
+      }
+    },
+    occlusion_guard=false,
   )
   node.subs.push(track_sub)
   self.nodes[id] = node
@@ -602,7 +685,25 @@ pub fn AppKitSurface::create_custom_view(
   let id = self.next_node_id.val
   self.next_node_id.val = id + 1
   let (view, sub) = make_interactive_flipped_view(fn(ev) {
-    self.emit_event(id, ev)
+    match ev {
+      Hover(entered) =>
+        match self.nodes.get(id) {
+          Some(n) =>
+            if entered {
+              if self.active_live_scrolls == 0 && !n.disabled && !n.is_hovered {
+                n.is_hovered = true
+                self.hovered_nodes[id] = true
+                self.emit_event(id, Hover(true))
+              }
+            } else if n.is_hovered {
+              n.is_hovered = false
+              self.hovered_nodes.remove(id)
+              self.emit_event(id, Hover(false))
+            }
+          None => ()
+        }
+      _ => self.emit_event(id, ev)
+    }
   })
   let node = make_base_node(
     id,
@@ -798,6 +899,13 @@ fn AppKitSurface::sync_root_frame(self : AppKitSurface) -> Unit {
   match (win.content_view(), self.nodes.get(0)) {
     (Some(cv), Some(root_node)) => {
       let b = cv.bounds()
+      let lf = root_node.last_frame
+      if lf.x == b.origin.x &&
+        lf.y == b.origin.y &&
+        lf.w == b.size.width &&
+        lf.h == b.size.height {
+        return
+      }
       root_node.view.set_frame(b)
       root_node.last_frame = @Taffy.Rect::new(
         x=b.origin.x,
@@ -879,9 +987,21 @@ pub fn AppKitSurface::attach_device_hub(
 }
 
 ///|
+fn AppKitSurface::sync_device_hub_dimensions_only(self : AppKitSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  let dims = self.viewport_size()
+  if self.last_hub_dims == Some(dims) {
+    return
+  }
+  self.last_hub_dims = Some(dims)
+  hub.set_dimensions({ width: dims.0, height: dims.1, scale: dims.2, })
+}
+
+///|
 fn AppKitSurface::sync_device_hub(self : AppKitSurface) -> Unit {
   guard self.device_hub is Some(hub) else { return }
   let (w, h, scale) = self.viewport_size()
+  self.last_hub_dims = Some((w, h, scale))
   hub.set_dimensions({ width: w, height: h, scale, })
   hub.set_safe_area(@UiHostCore.Insets::zero())
   hub.set_color_scheme(if self.is_dark_mode() { Dark } else { Light })
@@ -910,7 +1030,60 @@ fn AppKitSurface::pause_display_link_keeping_cb(self : AppKitSurface) -> Unit {
 ///|
 fn AppKitSurface::stop_display_frame(self : AppKitSurface) -> Unit {
   self.frame_cb = None
+  self.resize_frame_cb = None
   self.pause_display_link_keeping_cb()
+}
+
+///|
+fn AppKitSurface::ensure_display_link(self : AppKitSurface) -> Bool {
+  if self.closed {
+    return false
+  }
+  let miniaturized = match self.window {
+    Some(win) => win.is_miniaturized()
+    None => false
+  }
+  if self.occluded || miniaturized {
+    return false
+  }
+  match self.frame_sub {
+    Some(sub) if sub.is_active() => true
+    _ => {
+      let range = @QuartzCore.CAFrameRateRange::new(60.0, 120.0, 120.0)
+      let sub = self.root_view.on_display_frame(
+        fn(ts_ms) {
+          if self.closed {
+            self.stop_display_frame()
+            return
+          }
+          match self.resize_frame_cb {
+            Some(rcb) => {
+              self.resize_frame_cb = None
+              rcb()
+            }
+            None => ()
+          }
+          match self.frame_cb {
+            Some(cb) => {
+              self.frame_cb = None
+              cb(ts_ms)
+            }
+            None => ()
+          }
+          if self.frame_cb is None && self.resize_frame_cb is None {
+            self.stop_display_frame()
+          }
+        },
+        preferred_frame_rate_range=range,
+      )
+      if sub.is_active() {
+        self.frame_sub = Some(sub)
+        true
+      } else {
+        false
+      }
+    }
+  }
 }
 
 ///|
@@ -927,9 +1100,8 @@ fn AppKitSurface::apply_occlusion(
     self.trim_caches()
   } else if self.occluded {
     self.occluded = false
-    match self.frame_cb {
-      Some(cb) => self.schedule_frame(cb)
-      None => ()
+    if self.frame_cb is Some(_) || self.resize_frame_cb is Some(_) {
+      ignore(self.ensure_display_link())
     }
   }
 }
@@ -953,40 +1125,35 @@ fn AppKitSurface::schedule_frame(
     return
   }
   self.frame_cb = Some(frame_cb)
-  let miniaturized = match self.window {
-    Some(win) => win.is_miniaturized()
-    None => false
-  }
-  if self.occluded || miniaturized {
+  ignore(self.ensure_display_link())
+}
+
+///|
+fn AppKitSurface::schedule_resize_frame(
+  self : AppKitSurface,
+  resize_cb : () -> Unit,
+) -> Unit {
+  if self.closed {
     return
   }
-  match self.frame_sub {
-    Some(sub) if sub.is_active() => ()
-    _ => {
-      let range = @QuartzCore.CAFrameRateRange::new(60.0, 120.0, 120.0)
-      let sub = self.root_view.on_display_frame(
-        fn(ts_ms) {
-          if self.closed {
-            self.stop_display_frame()
-            return
-          }
-          match self.frame_cb {
-            Some(cb) => {
-              self.frame_cb = None
-              cb(ts_ms)
-              if self.frame_cb is None {
-                self.stop_display_frame()
-              }
-            }
-            None => self.stop_display_frame()
-          }
-        },
-        preferred_frame_rate_range=range,
-      )
-      if sub.is_active() {
-        self.frame_sub = Some(sub)
+  self.resize_frame_cb = Some(resize_cb)
+  if !self.ensure_display_link() {
+    // Headless / offscreen fallback: flush synchronously when no display link is active.
+    match self.resize_frame_cb {
+      Some(cb) => {
+        self.resize_frame_cb = None
+        cb()
       }
+      None => ()
     }
+  }
+}
+
+///|
+fn AppKitSurface::cancel_resize_frame(self : AppKitSurface) -> Unit {
+  self.resize_frame_cb = None
+  if self.frame_cb is None {
+    self.pause_display_link_keeping_cb()
   }
 }
 
@@ -1027,6 +1194,10 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
   flush_pending_label_syncs()
   self.flush_pending_attaches()
   self.flush_pending_scrolls()
+  self.flush_dirty_ax_buttons()
+  if self.key_view_loop_dirty {
+    self.rebuild_key_view_loop()
+  }
   // Open any popovers requested open after layout_popover_subpass has sized them.
   for _, node in self.nodes {
     if node.kind == Popover && node.want_open {
@@ -1139,6 +1310,31 @@ fn AppKitSurface::attach_field_focus_notifications(
 }
 
 ///|
+fn AppKitSurface::clear_all_hovered_nodes(self : AppKitSurface) -> Unit {
+  if self.hovered_nodes.is_empty() {
+    return
+  }
+  let ids : Array[Int32] = []
+  for id, _ in self.hovered_nodes {
+    ids.push(id)
+  }
+  self.hovered_nodes.clear()
+  for nid in ids {
+    match self.nodes.get(nid) {
+      Some(n) =>
+        if n.is_hovered {
+          n.is_hovered = false
+          if !n.visuals_applied && n.hover_surface != None {
+            apply_surface_and_chrome(n)
+          }
+          self.emit_event(nid, Hover(false))
+        }
+      None => ()
+    }
+  }
+}
+
+///|
 fn AppKitSurface::sync_hover_tracking(
   self : AppKitSurface,
   node : AppKitNode,
@@ -1156,6 +1352,7 @@ fn AppKitSurface::sync_hover_tracking(
     }
     if node.is_hovered {
       node.is_hovered = false
+      self.hovered_nodes.remove(node.id)
       if !node.visuals_applied && node.hover_surface != None {
         apply_surface_and_chrome(node)
       }
@@ -1167,10 +1364,17 @@ fn AppKitSurface::sync_hover_tracking(
   }
   let node_id = node.id
   let sub = node.view.on_mouse_tracking(
-    on_entered=fn(_) {
+    on_entered=fn(ev) {
+      if self.active_live_scrolls > 0 {
+        return
+      }
       match self.nodes.get(node_id) {
         Some(n) if !n.disabled => {
+          if !n.view.is_hit_at_window_point(ev.location_in_window()) {
+            return
+          }
           n.is_hovered = true
+          self.hovered_nodes[node_id] = true
           if n.hover_surface != None && !n.visuals_applied {
             apply_surface_and_chrome(n)
           }
@@ -1184,15 +1388,18 @@ fn AppKitSurface::sync_hover_tracking(
         Some(n) => {
           let was = n.is_hovered
           n.is_hovered = false
+          self.hovered_nodes.remove(node_id)
           if was && n.hover_surface != None && !n.visuals_applied {
             apply_surface_and_chrome(n)
           }
-          self.emit_event(node_id, Hover(false))
+          if was {
+            self.emit_event(node_id, Hover(false))
+          }
         }
         None => ()
       }
     },
-    occlusion_guard=true,
+    occlusion_guard=false,
   )
   node.hover_sub = Some(sub)
 }
@@ -1259,10 +1466,16 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   match self.nodes.get(0) {
     Some(root) => {
       root.children.clear()
+      root.logical_children.clear()
       root.view.remove_from_superview()
     }
     None => ()
   }
+  self.hovered_nodes.clear()
+  self.key_view_loop_members.clear()
+  self.dirty_ax_buttons.clear()
+  self.active_live_scrolls = 0
+  self.key_view_loop_dirty = false
   self.by_testid.clear()
   self.focused_node = None
 }

@@ -12,15 +12,60 @@
 ///   above the background / gradient and below child views.
 
 ///|
+fn node_can_elide_shadow_mask(kind : @UiHostCore.NativeKind) -> Bool {
+  match kind {
+    Root
+    | VStack
+    | HStack
+    | ZStack
+    | Grid
+    | RowButton
+    | TextField
+    | Switch
+    | Image => true
+    _ => false
+  }
+}
+
+///|
+fn node_compute_bg_opaque(node : AppKitNode) -> Bool {
+  node_can_elide_shadow_mask(node.kind) &&
+  node.bg_alpha >= 255 &&
+  node.opacity >= 1.0 &&
+  !node.has_backdrop_blur &&
+  node.backdrop_view is None &&
+  node.gradient_spec is None &&
+  node.paint_spec is None
+}
+
+///|
+fn clear_appkit_shadow_bg_cover(node : AppKitNode) -> Unit {
+  match node.shadow_bg_cover_layer {
+    Some(l) => {
+      l.remove_from_superlayer()
+      node.shadow_bg_cover_layer = None
+    }
+    None => ()
+  }
+}
+
+///|
 fn clear_appkit_outer_shadow(node : AppKitNode) -> Unit {
+  node.shadow_sig = None
   match node.outer_shadow_layer {
     Some(l) => {
       @QuartzCore.CATransaction::without_actions(fn() {
         l.remove_from_superlayer()
+        clear_appkit_shadow_bg_cover(node)
       })
       node.outer_shadow_layer = None
     }
-    None => ()
+    None =>
+      if node.shadow_bg_cover_layer is Some(_) {
+        @QuartzCore.CATransaction::without_actions(fn() {
+          clear_appkit_shadow_bg_cover(node)
+        })
+      }
   }
 }
 
@@ -133,7 +178,9 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
   if !has_outer &&
     !has_inset &&
     node.inset_shadow_layer is None &&
-    node.outer_shadow_layer is None {
+    node.outer_shadow_layer is None &&
+    node.shadow_bg_cover_layer is None {
+    node.shadow_sig = None
     return
   }
   let target = surface_target_view(node)
@@ -150,6 +197,26 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
   }
   let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
   let scale = node_effective_scale(node, target)
+  let sig = (fw, fh, eff_rad, node.bg_opaque, node.shadow_ver, scale)
+  if node.shadow_sig == Some(sig) &&
+    (!has_outer || node.outer_shadow_layer is Some(_)) &&
+    (!has_inset || node.inset_shadow_layer is Some(_)) {
+    // Even on geometry cache hit, keep cover-layer color in sync if solid bg changed color.
+    if has_outer && node.bg_opaque {
+      match node.shadow_bg_cover_layer {
+        Some(cov) =>
+          @QuartzCore.CATransaction::without_actions(fn() {
+            cov.set_background_rgba(node.bg_r, node.bg_g, node.bg_b, 1.0)
+            cov.set_masked_corners(node.corner_mask)
+            apply_appkit_corner_curve(cov, node.corner_curve)
+            cov.set_hidden(target.is_hidden())
+          })
+        None => ()
+      }
+    }
+    return
+  }
+  node.shadow_sig = Some(sig)
   // Sublayers share the view's coordinate system: y grows downwards when flipped.
   let y_sign = if target.is_flipped() { 1.0 } else { -1.0 }
   @QuartzCore.CATransaction::without_actions(fn() {
@@ -165,36 +232,69 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
       host.set_z_position(-3.0)
       host.set_hidden(target.is_hidden())
       host.set_frame_rect(0.0, 0.0, fw, fh)
-      let mut margin = 8.0
-      for s in node.shadows_spec {
-        if !s.inset && s.is_visible() {
-          margin = margin.max(shadow_extent(s) + 8.0)
+      if node.bg_opaque {
+        // Opaque solid container: skip the expensive offscreen CAShapeLayer
+        // knockout mask entirely and occlude the shadow interior with a plain
+        // opaque rounded-rect CALayer at z = -2.0 (above outer shadow at -3.0,
+        // below inset shadow at -1.0 and child view layers at 0.0).
+        host.set_mask(None)
+        let cov = match node.shadow_bg_cover_layer {
+          Some(existing) => {
+            if existing.superlayer() != Some(layer) {
+              layer.add_sublayer(existing)
+            }
+            existing.set_contents_scale(scale)
+            existing
+          }
+          None => {
+            let fresh = @QuartzCore.CALayer::layer()
+            configure_decoration_layer(fresh, scale)
+            fresh.set_z_position(-2.0)
+            layer.add_sublayer(fresh)
+            node.shadow_bg_cover_layer = Some(fresh)
+            fresh
+          }
         }
+        cov.set_z_position(-2.0)
+        cov.set_hidden(target.is_hidden())
+        cov.set_frame_rect(0.0, 0.0, fw, fh)
+        cov.set_corner_radius(eff_rad)
+        cov.set_masked_corners(node.corner_mask)
+        apply_appkit_corner_curve(cov, node.corner_curve)
+        cov.set_background_rgba(node.bg_r, node.bg_g, node.bg_b, 1.0)
+      } else {
+        clear_appkit_shadow_bg_cover(node)
+        let mut margin = 8.0
+        for s in node.shadows_spec {
+          if !s.inset && s.is_visible() {
+            margin = margin.max(shadow_extent(s) + 8.0)
+          }
+        }
+        let mask = @QuartzCore.CAShapeLayer::layer()
+        configure_decoration_layer(mask.as_calayer(), scale)
+        mask.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
+        mask.set_fill_rule(
+          @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
+        )
+        match
+          knockout_cg_path(
+            @CoreFoundation.CGRect::new(
+              -margin,
+              -margin,
+              fw + margin * 2.0,
+              fh + margin * 2.0,
+            ),
+            0.0,
+            0.0,
+            fw,
+            fh,
+            eff_rad,
+          ) {
+          Some(p) => p.with_raw(fn(raw) { mask.set_path(Some(raw)) })
+          None => ()
+        }
+        host.set_mask(Some(mask.as_calayer()))
       }
-      let mask = @QuartzCore.CAShapeLayer::layer()
-      configure_decoration_layer(mask.as_calayer(), scale)
-      mask.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-      mask.set_fill_rule(
-        @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
-      )
-      match
-        knockout_cg_path(
-          @CoreFoundation.CGRect::new(
-            -margin,
-            -margin,
-            fw + margin * 2.0,
-            fh + margin * 2.0,
-          ),
-          0.0,
-          0.0,
-          fw,
-          fh,
-          eff_rad,
-        ) {
-        Some(p) => p.with_raw(fn(raw) { mask.set_path(Some(raw)) })
-        None => ()
-      }
-      host.set_mask(Some(mask.as_calayer()))
       // CSS paints the first listed shadow on top: add in reverse order.
       let n = node.shadows_spec.length()
       for i in 0..<n {
@@ -264,6 +364,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         }
         None => ()
       }
+      clear_appkit_shadow_bg_cover(node)
     }
     if has_inset {
       let host = ensure_shadow_host(layer, node.inset_shadow_layer, -1.0, scale)

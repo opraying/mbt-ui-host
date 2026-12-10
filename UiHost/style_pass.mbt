@@ -261,6 +261,307 @@ fn[Node] node_z_index(live : HostNode[Node]) -> Int32 {
 }
 
 ///|
+fn[Node] node_creates_stacking_context(live : HostNode[Node]) -> Bool {
+  match live.kind {
+    Root | Scroll => return true
+    _ => ()
+  }
+  if node_z_index(live) != 0 {
+    return true
+  }
+  match live.committed_visuals {
+    Some(vis) => {
+      let v = vis.view
+      if v.opacity < 1.0 ||
+        v.clips ||
+        v.backdrop_filter is Some(_) ||
+        v.filter is Some(_) ||
+        !v.transform_ops.is_empty() {
+        return true
+      }
+      let tr = v.transform
+      tr.tx != 0.0 ||
+      tr.ty != 0.0 ||
+      tr.sx != 1.0 ||
+      tr.sy != 1.0 ||
+      tr.rotate_deg != 0.0
+    }
+    None =>
+      match live.props.get("opacity") {
+        Some(Opacity(op)) => op < 1.0
+        _ => false
+      }
+  }
+}
+
+///|
+fn[Node] effective_z_index(live : HostNode[Node]) -> Int32 {
+  let own = node_z_index(live)
+  if own != 0 {
+    own
+  } else if node_creates_stacking_context(live) {
+    0
+  } else {
+    live.propagated_z_index
+  }
+}
+
+///|
+fn[Node] compute_propagated_z_index(node : HostNode[Node]) -> Int32 {
+  if node_creates_stacking_context(node) {
+    return 0
+  }
+  let mut has_pos = false
+  let mut max_pos = 0
+  let mut has_neg = false
+  let mut min_neg = 0
+  for c in node.children {
+    if c.disposed {
+      continue
+    }
+    let ez = effective_z_index(c)
+    if ez > 0 {
+      if !has_pos || ez > max_pos {
+        max_pos = ez
+        has_pos = true
+      }
+    } else if ez < 0 {
+      if !has_neg || ez < min_neg {
+        min_neg = ez
+        has_neg = true
+      }
+    }
+  }
+  if has_pos {
+    max_pos
+  } else if has_neg {
+    min_neg
+  } else {
+    0
+  }
+}
+
+///|
+fn[Node] propagate_z_index_upward(
+  style_state : StyleState[Node],
+  start_parent : HostNode[Node],
+) -> Unit {
+  let mut cur : HostNode[Node]? = Some(start_parent)
+  while cur is Some(node) {
+    if node.disposed {
+      break
+    }
+    let prev_eff = effective_z_index(node)
+    let next_prop = compute_propagated_z_index(node)
+    node.propagated_z_index = next_prop
+    let next_eff = effective_z_index(node)
+    if prev_eff == next_eff {
+      break
+    }
+    match node.parent {
+      Some(p) => {
+        mark_z_order_dirty(style_state, p)
+        cur = Some(p)
+      }
+      None => break
+    }
+  }
+}
+
+///|
+fn[Node] sync_node_z_after_change(
+  style_state : StyleState[Node],
+  live : HostNode[Node],
+  prev_eff : Int32,
+  prev_sc : Bool,
+) -> Unit {
+  if node_creates_stacking_context(live) != prev_sc {
+    live.propagated_z_index = compute_propagated_z_index(live)
+  }
+  let next_eff = effective_z_index(live)
+  if prev_eff != next_eff || next_eff != 0 {
+    match live.parent {
+      Some(p) => {
+        if prev_eff != next_eff || !p.has_custom_z_order {
+          mark_z_order_dirty(style_state, p)
+        }
+        if prev_eff != next_eff {
+          propagate_z_index_upward(style_state, p)
+        }
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+const VP_DEP_NONE : Int32 = 0
+
+///|
+const VP_DEP_STD_BREAKPOINTS : Int32 = 1
+
+///|
+const VP_DEP_ARBITRARY_OR_UNIT : Int32 = 2
+
+///|
+fn std_breakpoint_bucket(vw : Double) -> Int32 {
+  if vw < 640.0 {
+    0
+  } else if vw < 768.0 {
+    1
+  } else if vw < 1024.0 {
+    2
+  } else if vw < 1280.0 {
+    3
+  } else if vw < 1536.0 {
+    4
+  } else {
+    5
+  }
+}
+
+///|
+fn utility_has_viewport_unit(util : StringView) -> Bool {
+  if util.has_suffix("-screen") ||
+    util.has_suffix("-dvw") ||
+    util.has_suffix("-svw") ||
+    util.has_suffix("-lvw") ||
+    util.has_suffix("-dvh") ||
+    util.has_suffix("-svh") ||
+    util.has_suffix("-lvh") ||
+    util.has_suffix("-vw") ||
+    util.has_suffix("-vh") ||
+    util.has_suffix("-vmin") ||
+    util.has_suffix("-vmax") {
+    return true
+  }
+  if util.contains("[") {
+    return util.contains("vw") ||
+      util.contains("vh") ||
+      util.contains("vmin") ||
+      util.contains("vmax")
+  }
+  false
+}
+
+///|
+fn classify_token_viewport_dep(tok : StringView) -> Int32 {
+  let len = tok.length()
+  if len == 0 {
+    return VP_DEP_NONE
+  }
+  let mut dep = VP_DEP_NONE
+  let mut seg_start = 0
+  let mut bracket_depth = 0
+  for i in 0..<len {
+    let ch = tok.code_unit_at(i)
+    if ch == '['.to_int().to_uint16() {
+      bracket_depth += 1
+    } else if ch == ']'.to_int().to_uint16() {
+      if bracket_depth > 0 {
+        bracket_depth -= 1
+      }
+    } else if ch == ':'.to_int().to_uint16() && bracket_depth == 0 {
+      let seg = tok.clamped_view(start=seg_start, end=i)
+      if seg.has_prefix("min-[") ||
+        seg.has_prefix("max-[") ||
+        seg.has_prefix("@") {
+        return VP_DEP_ARBITRARY_OR_UNIT
+      }
+      match seg {
+        "sm"
+        | "md"
+        | "lg"
+        | "xl"
+        | "2xl"
+        | "max-sm"
+        | "max-md"
+        | "max-lg"
+        | "max-xl"
+        | "max-2xl" => dep = VP_DEP_STD_BREAKPOINTS
+        _ => ()
+      }
+      seg_start = i + 1
+    }
+  }
+  let util = tok.clamped_view(start=seg_start, end=len)
+  if utility_has_viewport_unit(util) {
+    return VP_DEP_ARBITRARY_OR_UNIT
+  }
+  dep
+}
+
+///|
+fn classify_class_viewport_dep(class_str : String) -> Int32 {
+  let len = class_str.length()
+  if len == 0 {
+    return VP_DEP_NONE
+  }
+  let mut dep = VP_DEP_NONE
+  let mut i = 0
+  while i < len {
+    while i < len {
+      let ch = class_str.code_unit_at(i)
+      if ch == ' '.to_int().to_uint16() ||
+        ch == '\t'.to_int().to_uint16() ||
+        ch == '\n'.to_int().to_uint16() ||
+        ch == '\r'.to_int().to_uint16() {
+        i += 1
+      } else {
+        break
+      }
+    }
+    if i >= len {
+      break
+    }
+    let start = i
+    while i < len {
+      let ch = class_str.code_unit_at(i)
+      if ch == ' '.to_int().to_uint16() ||
+        ch == '\t'.to_int().to_uint16() ||
+        ch == '\n'.to_int().to_uint16() ||
+        ch == '\r'.to_int().to_uint16() {
+        break
+      }
+      i += 1
+    }
+    let tok = class_str.clamped_view(start~, end=i)
+    let td = classify_token_viewport_dep(tok)
+    if td == VP_DEP_ARBITRARY_OR_UNIT {
+      return VP_DEP_ARBITRARY_OR_UNIT
+    }
+    if td > dep {
+      dep = td
+    }
+  }
+  dep
+}
+
+///|
+fn[Node] update_node_vp_dep(
+  style_state : StyleState[Node],
+  live : HostNode[Node],
+  next_dep : Int32,
+) -> Unit {
+  let prev = live.vp_dep
+  if prev == next_dep {
+    return
+  }
+  if prev == VP_DEP_STD_BREAKPOINTS && style_state.vp_breakpoint_node_count > 0 {
+    style_state.vp_breakpoint_node_count -= 1
+  } else if prev == VP_DEP_ARBITRARY_OR_UNIT &&
+    style_state.vp_unit_node_count > 0 {
+    style_state.vp_unit_node_count -= 1
+  }
+  if next_dep == VP_DEP_STD_BREAKPOINTS {
+    style_state.vp_breakpoint_node_count += 1
+  } else if next_dep == VP_DEP_ARBITRARY_OR_UNIT {
+    style_state.vp_unit_node_count += 1
+  }
+  live.vp_dep = next_dep
+}
+
+///|
 priv struct StyleState[Node] {
   engine : @FabricStyle.StyleEngine
   scoped_engines : Map[String, (@FabricStyle.StyleEngine, Bool?)]
@@ -286,6 +587,9 @@ priv struct StyleState[Node] {
   mut safe_area : (Double, Double, Double, Double)
   mut last_vw : Double
   mut last_vh : Double
+  mut last_vp_bucket : Int32
+  mut vp_breakpoint_node_count : Int32
+  mut vp_unit_node_count : Int32
   mut dirty : Bool
   mut full_dirty : Bool
   mut style_epoch : UInt64
@@ -320,6 +624,9 @@ fn[Node] StyleState::new(
     safe_area,
     last_vw: -1.0,
     last_vh: -1.0,
+    last_vp_bucket: -1,
+    vp_breakpoint_node_count: 0,
+    vp_unit_node_count: 0,
     dirty: false,
     full_dirty: true,
     style_epoch: 1UL,
@@ -420,7 +727,7 @@ fn[Node] sync_z_order_parents(
     let n = parent.children.length()
     if n <= 1 {
       if n == 1 {
-        let single_z = node_z_index(parent.children[0])
+        let single_z = effective_z_index(parent.children[0])
         if single_z != 0 {
           parent.has_custom_z_order = true
           parent.native_child_order.clear()
@@ -437,7 +744,7 @@ fn[Node] sync_z_order_parents(
     }
     let mut any_nonzero = false
     for c in parent.children {
-      if node_z_index(c) != 0 {
+      if effective_z_index(c) != 0 {
         any_nonzero = true
         break
       }
@@ -452,16 +759,16 @@ fn[Node] sync_z_order_parents(
       }
       parent.has_custom_z_order = true
     }
-    // Stable insertion sort ascending by z_index (preserves DOM order for ties).
+    // Stable insertion sort ascending by effective_z_index (preserves DOM order for ties).
     let desired : Array[HostNode[Node]] = Array(capacity=n)
     for c in parent.children {
       desired.push(c)
     }
     for i in 1..<n {
       let cur = desired[i]
-      let cur_z = node_z_index(cur)
+      let cur_z = effective_z_index(cur)
       let mut j = i
-      while j > 0 && node_z_index(desired[j - 1]) > cur_z {
+      while j > 0 && effective_z_index(desired[j - 1]) > cur_z {
         desired[j] = desired[j - 1]
         j -= 1
       }
@@ -1025,6 +1332,8 @@ fn[Node] resolve_single_styled_node(
       }
     }
   }
+  let prev_eff_z = effective_z_index(live)
+  let prev_sc = node_creates_stacking_context(live)
   if vchanged {
     live.committed_visuals = Some(effective_visuals)
     style_state.patches_applied += 1
@@ -1048,20 +1357,6 @@ fn[Node] resolve_single_styled_node(
   } else {
     None
   }
-  let prev_z = node_z_index(live)
-  let next_z = match next_layout {
-    Some(rl) => rl.z_index
-    None => 0
-  }
-  if prev_z != next_z || next_z != 0 {
-    match live.parent {
-      Some(p) =>
-        if prev_z != next_z || !p.has_custom_z_order {
-          mark_z_order_dirty(style_state, p)
-        }
-      None => ()
-    }
-  }
   let geom_changed = if live.resolved_layout != next_layout {
     let gc = !taffy_geometry_equal(live.resolved_layout, next_layout)
     live.resolved_layout = next_layout
@@ -1072,6 +1367,7 @@ fn[Node] resolve_single_styled_node(
   } else {
     false
   }
+  sync_node_z_after_change(style_state, live, prev_eff_z, prev_sc)
   if geom_changed || !visual_only {
     live.style_dirty = true
     if !visual_only {
@@ -1281,6 +1577,8 @@ fn[Node] resolve_style_subtree(
       live.last_passthrough_inherited = Some(node_inherited)
       live.last_pos_mask = pos_mask
       live.last_scope = node_scope
+      let prev_eff_z = effective_z_index(live)
+      let prev_sc = node_creates_stacking_context(live)
       let mut reset_affects_layout = false
       if live.committed_visuals is Some(prev_vis) {
         style_state.transitions.remove_node(live.id)
@@ -1309,13 +1607,7 @@ fn[Node] resolve_style_subtree(
         }
         live.committed_visuals = None
       }
-      if live.resolved_layout is Some(prev_rl) {
-        if prev_rl.z_index != 0 {
-          match live.parent {
-            Some(p) => mark_z_order_dirty(style_state, p)
-            None => ()
-          }
-        }
+      if live.resolved_layout is Some(_) {
         live.resolved_layout = None
         (host.apply_layout)(live.node, None)
         if !host.engine_layout {
@@ -1345,6 +1637,7 @@ fn[Node] resolve_style_subtree(
           None => ()
         }
       }
+      sync_node_z_after_change(style_state, live, prev_eff_z, prev_sc)
       update_node_tracked_states(host, style_state, ensure_listener, live, 0U)
       let child_force = force_subtree ||
         epoch_stale ||
@@ -1496,9 +1789,17 @@ fn[Node] run_style_pass(
   let (vw, vh, _scale) = (host.viewport_size)()
   let viewport_changed = style_state.last_vw != vw || style_state.last_vh != vh
   if viewport_changed {
+    let prev_bucket = style_state.last_vp_bucket
+    let next_bucket = std_breakpoint_bucket(vw)
+    let first_vp = style_state.last_vw < 0.0
     style_state.last_vw = vw
     style_state.last_vh = vh
-    mark_full_style_dirty(style_state)
+    style_state.last_vp_bucket = next_bucket
+    if first_vp ||
+      style_state.vp_unit_node_count > 0 ||
+      (next_bucket != prev_bucket && style_state.vp_breakpoint_node_count > 0) {
+      mark_full_style_dirty(style_state)
+    }
   }
   if !style_state.dirty &&
     !style_state.full_dirty &&

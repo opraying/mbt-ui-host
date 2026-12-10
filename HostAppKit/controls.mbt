@@ -15,10 +15,14 @@ priv struct InteractiveMouseState {
   mut active : Bool
   mut inside_press_rect : Bool
   mut cancelled : Bool
+  mut cleared_hover : Bool
 }
 
 ///|
 let interactive_view_handlers : Map[Int64, InteractiveMouseState] = Map([])
+
+///|
+let active_interactive_press_count : Ref[Int32] = { val: 0, }
 
 ///|
 priv struct PanContainerMouseState {
@@ -30,11 +34,21 @@ priv struct PanContainerMouseState {
 let pan_container_handlers : Map[Int64, PanContainerMouseState] = Map([])
 
 ///|
+let active_pan_container_count : Ref[Int32] = { val: 0, }
+
+///|
 fn set_view_pan_handler(
   view : @AppKit.NSView,
   handler : ((@UiHostCore.HostEvent) -> Unit)?,
 ) -> Unit {
   let key = view.as_object().raw_ptr().addr()
+  match pan_container_handlers.get(key) {
+    Some(prev) if prev.active =>
+      if active_pan_container_count.val > 0 {
+        active_pan_container_count.val -= 1
+      }
+    _ => ()
+  }
   match handler {
     Some(cb) => pan_container_handlers[key] = { handler: cb, active: false, }
     None => pan_container_handlers.remove(key)
@@ -48,8 +62,12 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
     Some(st) if st.active && !st.cancelled => {
       st.cancelled = true
       st.active = false
+      if active_interactive_press_count.val > 0 {
+        active_interactive_press_count.val -= 1
+      }
       let was_in = st.inside_press_rect
       st.inside_press_rect = false
+      st.cleared_hover = false
       if was_in {
         (st.handler)(PressOut)
       }
@@ -60,6 +78,9 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
   match pan_container_handlers.get(key) {
     Some(st) if st.active => {
       st.active = false
+      if active_pan_container_count.val > 0 {
+        active_pan_container_count.val -= 1
+      }
       (st.handler)(PointerCancel)
     }
     _ => ()
@@ -68,38 +89,62 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
 
 ///|
 fn cancel_all_interactive_presses() -> Unit {
-  for _, st in interactive_view_handlers {
-    if st.active && !st.cancelled {
-      st.cancelled = true
-      st.active = false
-      let was_in = st.inside_press_rect
-      st.inside_press_rect = false
-      if was_in {
-        (st.handler)(PressOut)
-      }
-      (st.handler)(PointerCancel)
-    }
+  if active_interactive_press_count.val <= 0 &&
+    active_pan_container_count.val <= 0 {
+    return
   }
-  for _, st in pan_container_handlers {
-    if st.active {
-      st.active = false
-      (st.handler)(PointerCancel)
+  if active_interactive_press_count.val > 0 {
+    for _, st in interactive_view_handlers {
+      if st.active && !st.cancelled {
+        st.cancelled = true
+        st.active = false
+        let was_in = st.inside_press_rect
+        st.inside_press_rect = false
+        st.cleared_hover = false
+        if was_in {
+          (st.handler)(PressOut)
+        }
+        (st.handler)(PointerCancel)
+      }
     }
+    active_interactive_press_count.val = 0
+  }
+  if active_pan_container_count.val > 0 {
+    for _, st in pan_container_handlers {
+      if st.active {
+        st.active = false
+        (st.handler)(PointerCancel)
+      }
+    }
+    active_pan_container_count.val = 0
   }
 }
 
 ///|
-/// RN `Pressability` `PressRect`: view bounds expanded by retention insets
-/// (`left=20, top=20, right=20, bottom=30`).
+/// Desktop mouse `PressRect`: view bounds expanded by symmetric retention slop
+/// (`left=14, top=14, right=14, bottom=14`), absorbing small pointer jitter while
+/// releasing crisply when dragging downward off a button.
 fn point_in_press_rect(
   view : @AppKit.NSView,
   pt : @CoreFoundation.CGPoint,
 ) -> Bool {
   let b = view.bounds()
-  pt.x >= b.origin.x - 20.0 &&
-  pt.x <= b.origin.x + b.size.width + 20.0 &&
-  pt.y >= b.origin.y - 20.0 &&
-  pt.y <= b.origin.y + b.size.height + 30.0
+  pt.x >= b.origin.x - 14.0 &&
+  pt.x <= b.origin.x + b.size.width + 14.0 &&
+  pt.y >= b.origin.y - 14.0 &&
+  pt.y <= b.origin.y + b.size.height + 14.0
+}
+
+///|
+fn point_in_view_bounds(
+  view : @AppKit.NSView,
+  pt : @CoreFoundation.CGPoint,
+) -> Bool {
+  let b = view.bounds()
+  pt.x >= b.origin.x &&
+  pt.x <= b.origin.x + b.size.width &&
+  pt.y >= b.origin.y &&
+  pt.y <= b.origin.y + b.size.height
 }
 
 ///|
@@ -114,9 +159,13 @@ fn dispatch_interactive_mouse(
   let t = ev.timestamp() * 1000.0
   match phase {
     0 => {
-      st.active = true
+      if !st.active {
+        st.active = true
+        active_interactive_press_count.val += 1
+      }
       st.inside_press_rect = true
       st.cancelled = false
+      st.cleared_hover = false
       (st.handler)(PressIn)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
@@ -125,9 +174,17 @@ fn dispatch_interactive_mouse(
         let now_in = point_in_press_rect(view, pt)
         if st.inside_press_rect && !now_in {
           st.inside_press_rect = false
+          st.cleared_hover = true
+          // Clear hover BEFORE PressOut so the button transitions directly from
+          // active to neutral idle instead of lifting into hover and dropping on mouseUp.
+          (st.handler)(Hover(false))
           (st.handler)(PressOut)
         } else if !st.inside_press_rect && now_in {
           st.inside_press_rect = true
+          if st.cleared_hover && point_in_view_bounds(view, pt) {
+            st.cleared_hover = false
+            (st.handler)(Hover(true))
+          }
           (st.handler)(PressIn)
         }
       }
@@ -137,18 +194,30 @@ fn dispatch_interactive_mouse(
       let was_active = st.active
       let was_in = st.inside_press_rect
       let was_cancelled = st.cancelled
-      st.active = false
+      if st.active {
+        st.active = false
+        if active_interactive_press_count.val > 0 {
+          active_interactive_press_count.val -= 1
+        }
+      }
       st.inside_press_rect = false
       st.cancelled = false
+      st.cleared_hover = false
       (st.handler)(PointerUp(pt.x, pt.y, t))
+      let in_bounds = point_in_view_bounds(view, pt)
       if was_active && !was_cancelled {
         let release_in = point_in_press_rect(view, pt)
+        if !in_bounds {
+          (st.handler)(Hover(false))
+        }
         if was_in {
           (st.handler)(PressOut)
         }
         if release_in {
           (st.handler)(Press)
         }
+      } else if !in_bounds {
+        (st.handler)(Hover(false))
       }
     }
   }
@@ -167,7 +236,10 @@ fn dispatch_container_pan_mouse(
   let t = ev.timestamp() * 1000.0
   match phase {
     0 => {
-      st.active = true
+      if !st.active {
+        st.active = true
+        active_pan_container_count.val += 1
+      }
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
@@ -181,10 +253,62 @@ fn dispatch_container_pan_mouse(
         return false
       }
       st.active = false
+      if active_pan_container_count.val > 0 {
+        active_pan_container_count.val -= 1
+      }
       (st.handler)(PointerUp(pt.x, pt.y, t))
     }
   }
   true
+}
+
+///|
+/// CSS `overflow: visible` hit-testing for flipped AppKit containers and
+/// interactive views. Default `-[NSView hitTest:]` rejects points outside
+/// `self.frame` before recursing into subviews, which breaks clicks on
+/// `absolute` dropdown menus and popovers extending past their parent's box.
+/// When `Obc2ViewOverlay` is installed (non-Auto `PointerEvents` or active
+/// `CALayer.transform`), its C `hitTest:` handles the view directly and only
+/// delegates to `super` for untransformed `Auto` views.
+fn container_overflow_hit_test(
+  view : @AppKit.NSView,
+  point : @CoreFoundation.CGPoint,
+) -> @AppKit.NSView? {
+  if view.is_hidden() {
+    return None
+  }
+  let local_pt = view.convert_point_from_view(point, view?=view.superview())
+  let b = view.bounds()
+  let in_bounds = local_pt.x >= b.origin.x &&
+    local_pt.x <= b.origin.x + b.size.width &&
+    local_pt.y >= b.origin.y &&
+    local_pt.y <= b.origin.y + b.size.height
+  let clips = view.clips_to_bounds() ||
+    (match view.layer() {
+      Some(l) => l.masks_to_bounds()
+      None => false
+    })
+  if clips && !in_bounds {
+    return None
+  }
+  let subs = view.subviews()
+  let count = subs.len()
+  for i = count - 1; i >= 0; i = i - 1 {
+    let opt_sub : @AppKit.NSView? = subs.get_as(i)
+    match opt_sub {
+      Some(sub) =>
+        match sub.hit_test(local_pt) {
+          Some(hit) => return Some(hit)
+          None => ()
+        }
+      None => ()
+    }
+  }
+  if in_bounds {
+    Some(view)
+  } else {
+    None
+  }
 }
 
 ///|
@@ -202,6 +326,9 @@ fn make_interactive_flipped_view(
         )
         .with_const_bool("isFlipped", true)
         .with_const_bool("mouseDownCanMoveWindow", false)
+        |> @AppKit.NSView::on_hit_test(fn(v, pt) {
+          container_overflow_hit_test(v, pt)
+        })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           if !dispatch_interactive_mouse(
               @AppKit.NSView::from_object(r.as_object()),
@@ -263,6 +390,7 @@ fn make_interactive_flipped_view(
     active: false,
     inside_press_rect: false,
     cancelled: false,
+    cleared_hover: false,
   }
   if role_button {
     let ax = @AppKit.NSAccessibility::from_object(view.as_object())
@@ -298,6 +426,13 @@ fn make_interactive_flipped_view(
     if !cleaned.val {
       cleaned.val = true
       track_sub.cancel()
+      match interactive_view_handlers.get(key) {
+        Some(st) if st.active =>
+          if active_interactive_press_count.val > 0 {
+            active_interactive_press_count.val -= 1
+          }
+        _ => ()
+      }
       interactive_view_handlers.remove(key)
       match dealloc_slot.val {
         Some(d) => {
@@ -371,6 +506,9 @@ fn make_flipped_container_view() -> @AppKit.NSView {
           "MbtUiAppKitContainerView_\{@Objc2Runtime.image_id()}",
           @AppKit.NSView::static_class(),
         ).with_const_bool("isFlipped", true)
+        |> @AppKit.NSView::on_hit_test(fn(v, pt) {
+          container_overflow_hit_test(v, pt)
+        })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
           if !handle_window_drag_event(view, ev) &&

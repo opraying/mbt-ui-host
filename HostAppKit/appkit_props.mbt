@@ -215,6 +215,21 @@ fn AppKitSurface::swap_text_field_secure(
   node.field = Some(new_tf)
   self.attach_text_field_callbacks(node.id, node, new_tf)
   sync_field_placeholder(node)
+  ignore(
+    new_tf
+    .as_nsview()
+    .set_can_become_key_view(
+      if node.disabled {
+        Some(false)
+      } else if node.tab_index_override {
+        Some(node.tab_index_focusable)
+      } else {
+        None
+      },
+    ),
+  )
+  self.sync_node_accessibility(node)
+  self.key_view_loop_dirty = true
   let (fw, fh) = node_layout_size(node)
   sync_appkit_focus_ring_radius(
     node,
@@ -545,6 +560,7 @@ fn AppKitSurface::set_prop_on_node(
           if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
             layout_text_child(node, node.last_frame.w, node.last_frame.h)
           }
+          self.mark_ancestor_row_button_ax_dirty(node_id)
         }
       } else {
         match node.field {
@@ -833,11 +849,31 @@ fn AppKitSurface::set_prop_on_node(
         _ => ()
       }
       sync_node_alpha(node)
+      ignore(
+        focusable_view(node).set_can_become_key_view(
+          if d {
+            Some(false)
+          } else if node.tab_index_override {
+            Some(node.tab_index_focusable)
+          } else {
+            None
+          },
+        ),
+      )
+      self.sync_node_accessibility(node)
+      self.key_view_loop_dirty = true
     }
     Opacity(op) => {
       let clamped = if op < 0.0 { 0.0 } else if op > 1.0 { 1.0 } else { op }
       node.opacity = clamped
       sync_node_alpha(node)
+      let next_opaque = node_compute_bg_opaque(node)
+      if next_opaque != node.bg_opaque {
+        node.bg_opaque = next_opaque
+        if !node.shadows_spec.is_empty() {
+          sync_appkit_shadows(node)
+        }
+      }
     }
     TranslateX(tx) => {
       node.translate_x = tx
@@ -1039,12 +1075,45 @@ fn AppKitSurface::set_prop_on_node(
           }
         }
         sync_label_text(node)
+      } else if ck == "role" {
+        if node.aria_role != raw {
+          node.aria_role = raw
+          self.sync_node_accessibility(node)
+        }
+      } else if ck == "aria-label" || ck == "aria_label" {
+        if node.aria_label != raw {
+          node.aria_label = raw
+          self.sync_node_accessibility(node)
+          self.mark_ancestor_row_button_ax_dirty(node_id)
+        }
+      } else if ck == "aria-checked" || ck == "aria_checked" {
+        if node.aria_checked != raw {
+          node.aria_checked = raw
+          self.sync_node_accessibility(node)
+        }
+      } else if ck == "aria-selected" || ck == "aria_selected" {
+        if node.aria_selected != raw {
+          node.aria_selected = raw
+          self.sync_node_accessibility(node)
+        }
       }
     CustomProp(ck, Bool(b)) =>
       if ck == "__window_drag" {
         set_view_window_drag(node.view, b)
       } else if ck == "__secure" {
         self.swap_text_field_secure(node, b)
+      } else if ck == "aria-checked" || ck == "aria_checked" {
+        let s = if b { "true" } else { "false" }
+        if node.aria_checked != s {
+          node.aria_checked = s
+          self.sync_node_accessibility(node)
+        }
+      } else if ck == "aria-selected" || ck == "aria_selected" {
+        let s = if b { "true" } else { "false" }
+        if node.aria_selected != s {
+          node.aria_selected = s
+          self.sync_node_accessibility(node)
+        }
       }
     CustomProp(_, _) => ()
   }

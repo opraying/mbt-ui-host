@@ -74,6 +74,10 @@ fn sync_node_decoration_scales(
     Some(l) => sync_layer_tree_scale(l, s)
     None => ()
   }
+  match node.shadow_bg_cover_layer {
+    Some(l) => l.set_contents_scale(s)
+    None => ()
+  }
   match node.inset_shadow_layer {
     Some(l) => sync_layer_tree_scale(l, s)
     None => ()
@@ -611,7 +615,10 @@ fn all_ca_corners() -> @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask] {
 
 ///|
 fn clear_appkit_inset_shadow(node : AppKitNode) -> Unit {
-  if node.inset_shadow_layer is None && node.outer_shadow_layer is None {
+  node.shadow_sig = None
+  if node.inset_shadow_layer is None &&
+    node.outer_shadow_layer is None &&
+    node.shadow_bg_cover_layer is None {
     return
   }
   @QuartzCore.CATransaction::without_actions(fn() {
@@ -629,6 +636,7 @@ fn clear_appkit_inset_shadow(node : AppKitNode) -> Unit {
       }
       None => ()
     }
+    clear_appkit_shadow_bg_cover(node)
   })
 }
 
@@ -1334,11 +1342,23 @@ fn AppKitSurface::apply_visuals_on_node(
   node.visuals_applied = true
   let target = surface_target_view(node)
   if full || !(patch.hidden is Keep) {
+    let was_hidden = node.view.is_hidden()
     node.view.set_hidden(visuals.view.hidden)
+    if was_hidden != visuals.view.hidden {
+      self.key_view_loop_dirty = true
+      self.mark_ancestor_row_button_ax_dirty(node.id)
+    }
     match node.outer_shadow_layer {
       Some(host) =>
         @QuartzCore.CATransaction::without_actions(fn() {
           host.set_hidden(visuals.view.hidden)
+        })
+      None => ()
+    }
+    match node.shadow_bg_cover_layer {
+      Some(cov) =>
+        @QuartzCore.CATransaction::without_actions(fn() {
+          cov.set_hidden(visuals.view.hidden)
         })
       None => ()
     }
@@ -1366,21 +1386,42 @@ fn AppKitSurface::apply_visuals_on_node(
   }
   if full || !(patch.tab_index is Keep) {
     let prev_focusable = node.tab_index_focusable
+    let prev_val = node.tab_index_val
     match visuals.view.tab_index {
       Some(ti) => {
         let focusable = ti >= 0
         node.tab_index_override = true
         node.tab_index_focusable = focusable
+        node.tab_index_val = Some(ti)
         ignore(node.view.set_accepts_first_responder(Some(focusable)))
         ignore(node.view.set_needs_panel_to_become_key(Some(false)))
+        ignore(
+          focusable_view(node).set_can_become_key_view(
+            Some(focusable && !node.disabled),
+          ),
+        )
       }
       None =>
         if node.tab_index_override {
           node.tab_index_override = false
           node.tab_index_focusable = false
+          node.tab_index_val = None
           ignore(node.view.set_accepts_first_responder(None))
           ignore(node.view.set_needs_panel_to_become_key(None))
+          ignore(
+            focusable_view(node).set_can_become_key_view(
+              if node.disabled {
+                Some(false)
+              } else {
+                None
+              },
+            ),
+          )
         }
+    }
+    if node.tab_index_val != prev_val ||
+      node.tab_index_focusable != prev_focusable {
+      self.key_view_loop_dirty = true
     }
     if node.tab_index_focusable != prev_focusable {
       let (fw, fh) = node_layout_size(node)
@@ -1452,12 +1493,15 @@ fn AppKitSurface::apply_visuals_on_node(
       }
       if full || !(patch.background is Keep) {
         let bg = visuals.view.background
-        target.set_background_rgba(
-          bg.r().to_double() / 255.0,
-          bg.g().to_double() / 255.0,
-          bg.b().to_double() / 255.0,
-          bg.a().to_double() / 255.0,
-        )
+        let br = bg.r().to_double() / 255.0
+        let bg_g = bg.g().to_double() / 255.0
+        let bb = bg.b().to_double() / 255.0
+        let ba = bg.a().to_double() / 255.0
+        node.bg_alpha = bg.a()
+        node.bg_r = br
+        node.bg_g = bg_g
+        node.bg_b = bb
+        target.set_background_rgba(br, bg_g, bb, ba)
         // NSScrollView owns its layer's fill: a plain layer background is
         // dropped, so `bg-*` on a scroll container goes through the scroll
         // view's own background (painted behind the clip view, padding included).
@@ -1470,7 +1514,10 @@ fn AppKitSurface::apply_visuals_on_node(
         }
       }
       if full || !(patch.shadows is Keep) {
-        node.shadows_spec = visuals.view.shadows.copy()
+        if node.shadows_spec != visuals.view.shadows {
+          node.shadows_spec = visuals.view.shadows.copy()
+          node.shadow_ver += 1
+        }
       }
       if full || !(patch.outline is Keep) {
         node.outline_spec = visuals.view.outline
@@ -1558,7 +1605,11 @@ fn AppKitSurface::apply_visuals_on_node(
         }
         apply_appkit_border_sides(node, visuals.view.border_sides)
       }
+      let next_bg_opaque = node_compute_bg_opaque(node)
+      let opaque_changed = next_bg_opaque != node.bg_opaque
+      node.bg_opaque = next_bg_opaque
       if full ||
+        opaque_changed ||
         !(patch.shadows is Keep) ||
         !(patch.corner_radii is Keep) ||
         !(patch.background is Keep) {
@@ -1683,6 +1734,8 @@ fn AppKitSurface::apply_visuals_on_node(
     System(_) => {
       if full {
         // Suppress conflicting outer box fills & borders so OS controls never get double bezels.
+        node.bg_alpha = 0
+        node.bg_opaque = false
         target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
         match node.field {
           Some(tf) if node.kind == TextField || node.kind == SearchField => {

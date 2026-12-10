@@ -56,7 +56,11 @@ pub struct HostNode[Node] {
   priv mut last_ancestor_styled : Bool
   priv mut z_order_dirty : Bool
   priv mut has_custom_z_order : Bool
+  priv mut propagated_z_index : Int32
   priv native_child_order : Array[Int32]
+  priv mut sticky_child_count : Int32
+  priv mut refresh_child_count : Int32
+  priv mut vp_dep : Int32
   priv mut host_view_alive : Bool
   priv mut last_style_epoch : UInt64
   priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
@@ -385,7 +389,11 @@ pub fn[Node] UiHostSession::new(
     last_ancestor_styled: false,
     z_order_dirty: false,
     has_custom_z_order: false,
+    propagated_z_index: 0,
     native_child_order: [],
+    sticky_child_count: 0,
+    refresh_child_count: 0,
+    vp_dep: 0,
     host_view_alive: true,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
@@ -912,6 +920,19 @@ pub fn[Node] UiHostSession::relayout(self : UiHostSession[Node]) -> Unit {
     self.needs_resume_flush = true
     return
   }
+  let t_sty0 = (self.now_us)()
+  ignore(
+    run_style_pass(
+      self.host,
+      self.style_state,
+      self.mark_needs_layout,
+      fn(n) { self.ensure_node_listener(n) },
+      self.root_live,
+      self.active_focused.val,
+    ),
+  )
+  sync_z_order_parents(self.host, self.style_state)
+  let t_sty1 = (self.now_us)()
   match self.layout_driver {
     Some(d) => {
       let prev_passes = (d.layout_pass_count)()
@@ -919,19 +940,24 @@ pub fn[Node] UiHostSession::relayout(self : UiHostSession[Node]) -> Unit {
       if (d.run_relayout)(self.root_live) {
         self.schedule_anim_tick()
       }
+      finalize_pending_visuals(self.host, self.style_state)
       let layout_ran = (d.layout_pass_count)() != prev_passes
       let t_lay1 = if layout_ran { (self.now_us)() } else { t_lay0 }
       self.dispatch_layout_reports()
       (self.host.commit)()
       let t_com1 = (self.now_us)()
       self.frame_profiler.record(
+        style_us=elapsed_us(t_sty0, t_sty1),
         layout_us=elapsed_us(t_lay0, t_lay1),
         commit_us=elapsed_us(t_lay1, t_com1),
-        total_us=elapsed_us(t_lay0, t_com1),
+        total_us=elapsed_us(t_sty0, t_com1),
         layout_skipped=!layout_ran,
       )
     }
-    None => ()
+    None => {
+      finalize_pending_visuals(self.host, self.style_state)
+      (self.host.commit)()
+    }
   }
 }
 
@@ -1505,7 +1531,7 @@ fn[Node] UiHostSession::ensure_node_listener(
           }
           cancel_active_press()
           cancel_active_pan()
-          if y <= -40.0 {
+          if y <= -40.0 && live.refresh_child_count > 0 {
             for child in live.children {
               if child.kind == RefreshControl {
                 let already = match child.props.get("checked") {
@@ -1853,8 +1879,15 @@ fn[Node] UiHostSession::set_animated_override(
   if matched {
     self.style_state.animated_overrides[live.id] = ov
     match live.committed_visuals {
-      Some(vis) =>
+      Some(vis) => {
+        let prev_eff = effective_z_index(live)
+        let prev_sc = node_creates_stacking_context(live)
         live.committed_visuals = Some(apply_animated_overrides(vis, ov))
+        sync_node_z_after_change(self.style_state, live, prev_eff, prev_sc)
+        if !self.style_state.z_dirty_parents.is_empty() {
+          sync_z_order_parents(self.host, self.style_state)
+        }
+      }
       None => ()
     }
   }
@@ -1970,7 +2003,11 @@ pub fn[Node] UiHostSession::create_host_node(
     last_ancestor_styled: false,
     z_order_dirty: false,
     has_custom_z_order: false,
+    propagated_z_index: 0,
     native_child_order: [],
+    sticky_child_count: 0,
+    refresh_child_count: 0,
+    vp_dep: 0,
     host_view_alive: materialize,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
@@ -2042,6 +2079,12 @@ pub fn[Node] UiHostSession::insert_before_nodes(
     None => parent.children.push(child)
   }
   child.parent = Some(parent)
+  if child.props.get("sticky") is Some(Sticky(true)) {
+    parent.sticky_child_count += 1
+  }
+  if child.kind == RefreshControl {
+    parent.refresh_child_count += 1
+  }
   if parent.host_view_alive && child.host_view_alive {
     (self.host.insert_before)(
       parent.node,
@@ -2074,9 +2117,10 @@ pub fn[Node] UiHostSession::insert_before_nodes(
       None => ord.push(child.id)
     }
     mark_z_order_dirty(self.style_state, parent)
-  } else if node_z_index(child) != 0 {
+  } else if effective_z_index(child) != 0 {
     mark_z_order_dirty(self.style_state, parent)
   }
+  propagate_z_index_upward(self.style_state, parent)
   parent.children_pos_dirty = true
   parent.layout_children_dirty = true
   child.style_dirty = true
@@ -2122,6 +2166,13 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     }
   }
   child.parent = None
+  if child.props.get("sticky") is Some(Sticky(true)) &&
+    parent.sticky_child_count > 0 {
+    parent.sticky_child_count -= 1
+  }
+  if child.kind == RefreshControl && parent.refresh_child_count > 0 {
+    parent.refresh_child_count -= 1
+  }
   if parent.has_custom_z_order {
     let ord = parent.native_child_order
     for i = 0; i < ord.length(); i = i + 1 {
@@ -2132,6 +2183,7 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     }
     mark_z_order_dirty(self.style_state, parent)
   }
+  propagate_z_index_upward(self.style_state, parent)
   if child.host_view_alive && !self.style_state.reduce_motion {
     match (self.host.motion, self.layout_driver, self.host_flip) {
       (Some(m), Some(d), _) =>
@@ -2211,6 +2263,13 @@ pub fn[Node] UiHostSession::will_retire_host_node(
         }
       }
       live.parent = None
+      if live.props.get("sticky") is Some(Sticky(true)) &&
+        parent.sticky_child_count > 0 {
+        parent.sticky_child_count -= 1
+      }
+      if live.kind == RefreshControl && parent.refresh_child_count > 0 {
+        parent.refresh_child_count -= 1
+      }
       if parent.has_custom_z_order {
         let ord = parent.native_child_order
         for i = 0; i < ord.length(); i = i + 1 {
@@ -2221,6 +2280,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
         }
         mark_z_order_dirty(self.style_state, parent)
       }
+      propagate_z_index_upward(self.style_state, parent)
       parent.children_pos_dirty = true
       parent.layout_children_dirty = true
       parent.descendant_layout_dirty = true
@@ -2251,6 +2311,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
       self.style_state.focus_within_tracked_count -= 1
     }
     cur.tracked_states = 0U
+    update_node_vp_dep(self.style_state, cur, VP_DEP_NONE)
     self.style_state.animated_overrides.remove(cur.id)
     match (self.layout_driver, self.host_flip) {
       (Some(d), _) =>
@@ -2361,6 +2422,7 @@ pub fn[Node] UiHostSession::destroy_host_node(
     self.style_state.focus_within_tracked_count -= 1
   }
   live.tracked_states = 0U
+  update_node_vp_dep(self.style_state, live, VP_DEP_NONE)
   self.nodes_by_id.remove(live.id)
   self.style_state.transitions.remove_node(live.id)
   self.style_state.animated_overrides.remove(live.id)
@@ -2477,8 +2539,24 @@ pub fn[Node] UiHostSession::set_prop_on_node(
   key : String,
   prop : @UiHostCore.HostProp,
 ) -> Unit {
+  let was_sticky = live.props.get("sticky") is Some(Sticky(true))
   self.batch_nodes_patched.val += 1
   live.props[key] = prop
+  match prop {
+    Sticky(next_sticky) =>
+      if was_sticky != next_sticky {
+        match live.parent {
+          Some(p) =>
+            if next_sticky {
+              p.sticky_child_count += 1
+            } else if p.sticky_child_count > 0 {
+              p.sticky_child_count -= 1
+            }
+          None => ()
+        }
+      }
+    _ => ()
+  }
   // B-P1-16: direct-prop bypass for animated visual channels. Write straight to
   // the host view and record an override so `run_style_pass` never clobbers it,
   // without dirtying `style_state` or triggering a full cascade/layout pass.
@@ -2499,6 +2577,7 @@ pub fn[Node] UiHostSession::set_prop_on_node(
   match prop {
     ClassName(s) => {
       live.class_name = s
+      update_node_vp_dep(self.style_state, live, classify_class_viewport_dep(s))
       mark_node_style_dirty(live)
       self.style_state.dirty = true
     }
@@ -2672,6 +2751,12 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   key : String,
 ) -> Unit {
   self.batch_nodes_patched.val += 1
+  if key == "sticky" && live.props.get("sticky") is Some(Sticky(true)) {
+    match live.parent {
+      Some(p) if p.sticky_child_count > 0 => p.sticky_child_count -= 1
+      _ => ()
+    }
+  }
   live.props.remove(key)
   let raw_key = if key.has_prefix("custom:") {
     key[7:].to_owned()
@@ -2682,6 +2767,7 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   let cleared_anim = self.clear_animated_override(live, key)
   if key == "class" {
     live.class_name = ""
+    update_node_vp_dep(self.style_state, live, VP_DEP_NONE)
     mark_node_style_dirty(live)
     self.style_state.dirty = true
   } else if key == "chrome" {

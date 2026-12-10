@@ -223,7 +223,22 @@ fn AppKitSurface::create_node(
           if !applying.val {
             cancel_all_interactive_presses()
             let b = s.content_view().as_nsview().bounds()
-            self.emit_event(id, Scroll(b.origin.x, b.origin.y))
+            let sx = b.origin.x
+            let sy = b.origin.y
+            match self.nodes.get(id) {
+              Some(n) => {
+                if n.has_last_scroll &&
+                  n.last_scroll_x == sx &&
+                  n.last_scroll_y == sy {
+                  return
+                }
+                n.has_last_scroll = true
+                n.last_scroll_x = sx
+                n.last_scroll_y = sy
+              }
+              None => ()
+            }
+            self.emit_event(id, Scroll(sx, sy))
           }
         }),
       )
@@ -254,9 +269,14 @@ fn AppKitSurface::create_node(
           object=sv.as_nsobject(),
           fn(_) {
             match self.nodes.get(id) {
-              Some(n) => n.user_scrolling = true
+              Some(n) =>
+                if !n.user_scrolling {
+                  n.user_scrolling = true
+                  self.active_live_scrolls += 1
+                }
               None => ()
             }
+            self.clear_all_hovered_nodes()
             cancel_all_interactive_presses()
             self.emit_event(id, Custom("scroll_begin", []))
           },
@@ -271,7 +291,13 @@ fn AppKitSurface::create_node(
           object=sv.as_nsobject(),
           fn(_) {
             match self.nodes.get(id) {
-              Some(n) => n.user_scrolling = false
+              Some(n) =>
+                if n.user_scrolling {
+                  n.user_scrolling = false
+                  if self.active_live_scrolls > 0 {
+                    self.active_live_scrolls -= 1
+                  }
+                }
               None => ()
             }
             self.emit_event(id, Custom("scroll_end", []))
@@ -410,6 +436,27 @@ fn AppKitSurface::create_node(
                     self.emit_event(id, ev)
                   }
                 PointerUp(_, _, _) => self.emit_event(id, ev)
+                Hover(entered) =>
+                  if !entered {
+                    if n.is_hovered {
+                      n.is_hovered = false
+                      self.hovered_nodes.remove(id)
+                      if !n.visuals_applied && n.hover_surface != None {
+                        apply_surface_and_chrome(n)
+                      }
+                      self.emit_event(id, Hover(false))
+                    }
+                  } else if !n.disabled &&
+                    self.active_live_scrolls == 0 &&
+                    !n.is_hovered &&
+                    n.hover_sub is Some(_) {
+                    n.is_hovered = true
+                    self.hovered_nodes[id] = true
+                    if !n.visuals_applied && n.hover_surface != None {
+                      apply_surface_and_chrome(n)
+                    }
+                    self.emit_event(id, Hover(true))
+                  }
                 _ => ()
               }
             None => ()
@@ -443,6 +490,9 @@ fn AppKitSurface::create_node(
     }
     Switch => {
       let host = make_flipped_container_view()
+      @AppKit.NSAccessibility::from_object(host.as_object()).set_accessibility_element(
+        false,
+      )
       let sw = @AppKit.NSSwitch::new()
       ignore(
         sw
@@ -602,6 +652,9 @@ fn AppKitSurface::create_node(
     }
     TextField => {
       let host = make_flipped_container_view()
+      @AppKit.NSAccessibility::from_object(host.as_object()).set_accessibility_element(
+        false,
+      )
       let tf = @AppKit.NSTextField::text_field_with_string("")
       ignore(
         tf
@@ -670,6 +723,9 @@ fn AppKitSurface::create_node(
     }
     Image => {
       let host = make_flipped_container_view()
+      @AppKit.NSAccessibility::from_object(host.as_object()).set_accessibility_element(
+        false,
+      )
       let iv = @AppKit.NSImageView::new()
       iv.set_image_scaling(
         @AppKit.NSImageScaling::scale_proportionally_up_or_down(),
@@ -697,7 +753,27 @@ fn AppKitSurface::create_node(
     }
     Custom(_) => {
       let (view, sub) = make_interactive_flipped_view(fn(ev) {
-        self.emit_event(id, ev)
+        match ev {
+          Hover(entered) =>
+            match self.nodes.get(id) {
+              Some(n) =>
+                if entered {
+                  if self.active_live_scrolls == 0 &&
+                    !n.disabled &&
+                    !n.is_hovered {
+                    n.is_hovered = true
+                    self.hovered_nodes[id] = true
+                    self.emit_event(id, Hover(true))
+                  }
+                } else if n.is_hovered {
+                  n.is_hovered = false
+                  self.hovered_nodes.remove(id)
+                  self.emit_event(id, Hover(false))
+                }
+              None => ()
+            }
+          _ => self.emit_event(id, ev)
+        }
       })
       let base = make_base_node(id, kind, view, backing_scale~)
       base.subs.push(sub)
@@ -735,13 +811,20 @@ fn AppKitSurface::detach_node_inner(
   node_id : Int32,
   node : AppKitNode,
 ) -> Unit {
-  if node.parent_id >= 0 {
-    match self.nodes.get(node.parent_id) {
-      Some(parent) => remove_child_from_node(parent, node_id)
+  let old_parent_id = node.parent_id
+  if old_parent_id >= 0 {
+    match self.nodes.get(old_parent_id) {
+      Some(parent) => {
+        remove_child_from_node(parent, node_id)
+        remove_child_id(parent.logical_children, node_id)
+      }
       None => ()
     }
     node.parent_id = -1
+    self.mark_ancestor_row_button_ax_dirty(old_parent_id)
   }
+  focusable_view(node).set_next_key_view(None)
+  self.key_view_loop_dirty = true
   node.view.remove_from_superview()
 }
 
@@ -868,8 +951,29 @@ fn AppKitSurface::insert_before_nodes(
   } else {
     parent.children.push(child_id)
   }
+  let mut dom_idx = parent.logical_children.length()
+  match before_id {
+    Some(bid) =>
+      for i in 0..<parent.logical_children.length() {
+        if parent.logical_children[i] == bid {
+          dom_idx = i
+          break
+        }
+      }
+    None => ()
+  }
+  if dom_idx < parent.logical_children.length() {
+    parent.logical_children.insert(dom_idx, child_id)
+  } else {
+    parent.logical_children.push(child_id)
+  }
 
   child.parent_id = parent_id
+  self.key_view_loop_dirty = true
+  self.mark_ancestor_row_button_ax_dirty(parent_id)
+  if child.kind == RowButton && child.aria_label.is_empty() {
+    self.mark_row_button_ax_dirty(child_id)
+  }
   if child.view.window() is None && parent.content_view.window() is Some(_) {
     self.pending_attaches.push((parent_id, child_id))
   } else {
@@ -908,6 +1012,13 @@ fn AppKitSurface::destroy_node_inner(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  if node.user_scrolling && self.active_live_scrolls > 0 {
+    self.active_live_scrolls -= 1
+    node.user_scrolling = false
+  }
+  self.hovered_nodes.remove(node_id)
+  focusable_view(node).set_next_key_view(None)
+  self.key_view_loop_dirty = true
   teardown_clip_container(node)
   match node.popover {
     Some(pop) => {
@@ -1013,6 +1124,9 @@ fn AppKitSurface::prepare_for_recycle(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  self.hovered_nodes.remove(node_id)
+  focusable_view(node).set_next_key_view(None)
+  self.key_view_loop_dirty = true
   node.pan_enabled = false
   node.hover_enabled = false
   node.tracked_states = 0U
@@ -1069,6 +1183,13 @@ fn AppKitSurface::prepare_for_recycle(
     node.tab_index_override = false
     node.tab_index_focusable = false
   }
+  ignore(focusable_view(node).set_can_become_key_view(None))
+  node.tab_index_val = None
+  node.aria_role = ""
+  node.aria_label = ""
+  node.aria_checked = ""
+  node.aria_selected = ""
+  node.derived_ax_label = ""
   match kind {
     RowButton | Button =>
       ignore(
@@ -1137,6 +1258,16 @@ fn AppKitSurface::prepare_for_recycle(
   node.transform_origin = None
   node.clips_to_bounds = false
   node.shadows_spec = []
+  node.bg_alpha = 0
+  node.bg_r = 0.0
+  node.bg_g = 0.0
+  node.bg_b = 0.0
+  node.bg_opaque = false
+  node.shadow_ver = 0
+  node.shadow_sig = None
+  node.has_last_scroll = false
+  node.last_scroll_x = 0.0
+  node.last_scroll_y = 0.0
   node.outline_spec = None
   node.gradient_spec = None
   node.paint_spec = None
@@ -1146,6 +1277,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.backdrop_amounts = (0.0, 1.0)
   node.parent_id = -1
   node.children.clear()
+  node.logical_children.clear()
   node.props.clear()
   node.applying.val = false
   node.visuals_applied = false
@@ -1197,6 +1329,7 @@ fn AppKitSurface::prepare_for_recycle(
       }
     _ => ()
   }
+  self.sync_node_accessibility(node)
 }
 
 ///|

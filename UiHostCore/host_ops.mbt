@@ -386,6 +386,13 @@ pub fn default_reset_prop(key : String) -> HostProp? {
       Some(CustomProp("rotate_deg", Num(0.0)))
     "custom:theme_scope" => Some(CustomProp("theme_scope", Str("")))
     "custom:data_state" => Some(CustomProp("data_state", Str("")))
+    "custom:role" => Some(CustomProp("role", Str("")))
+    "custom:aria-label" => Some(CustomProp("aria-label", Str("")))
+    "custom:aria_label" => Some(CustomProp("aria_label", Str("")))
+    "custom:aria-checked" => Some(CustomProp("aria-checked", Str("")))
+    "custom:aria_checked" => Some(CustomProp("aria_checked", Str("")))
+    "custom:aria-selected" => Some(CustomProp("aria-selected", Str("")))
+    "custom:aria_selected" => Some(CustomProp("aria_selected", Str("")))
     "custom:__rich_runs" => Some(CustomProp("__rich_runs", Str("")))
     "custom:__rich_resolved" => Some(CustomProp("__rich_resolved", Str("")))
     "custom:__motion_transition" =>
@@ -535,6 +542,17 @@ pub fn decode_host_prop(name : String, val : HostPropValue) -> HostProp? {
     ("tooltip", Str(s)) => Some(Tooltip(s))
     ("theme_scope", Str(s)) => Some(CustomProp("theme_scope", Str(s)))
     ("data_state", Str(s)) => Some(CustomProp("data_state", Str(s)))
+    ("role", Str(s)) => Some(CustomProp("role", Str(s)))
+    ("aria-label" | "aria_label", Str(s)) =>
+      Some(CustomProp("aria-label", Str(s)))
+    ("aria-checked" | "aria_checked", Str(s)) =>
+      Some(CustomProp("aria-checked", Str(s)))
+    ("aria-checked" | "aria_checked", Bool(b)) =>
+      Some(CustomProp("aria-checked", Str(if b { "true" } else { "false" })))
+    ("aria-selected" | "aria_selected", Str(s)) =>
+      Some(CustomProp("aria-selected", Str(s)))
+    ("aria-selected" | "aria_selected", Bool(b)) =>
+      Some(CustomProp("aria-selected", Str(if b { "true" } else { "false" })))
     (k, v) if k.has_prefix("__") => Some(CustomProp(k, v))
     _ => None
   }

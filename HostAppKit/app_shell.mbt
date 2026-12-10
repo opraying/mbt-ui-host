@@ -591,6 +591,15 @@ pub fn bind_window_lifecycle(
       },
     ),
   )
+  let run_resize_relayout = fn() {
+    if !surface.closed {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        surface.sync_root_frame()
+        surface.sync_device_hub_dimensions_only()
+        on_relayout()
+      })
+    }
+  }
   let resize_name = @AppKit.ns_window_did_resize_notification().unwrap_or(
     "NSWindowDidResizeNotification",
   )
@@ -600,9 +609,27 @@ pub fn bind_window_lifecycle(
       object=window.as_nsobject(),
       fn(_) {
         if !surface.closed {
-          surface.sync_root_frame()
-          surface.sync_device_hub()
-          on_relayout()
+          if window.in_live_resize() {
+            surface.schedule_resize_frame(run_resize_relayout)
+          } else {
+            surface.cancel_resize_frame()
+            run_resize_relayout()
+          }
+        }
+      },
+    ),
+  )
+  let end_live_resize_name = @AppKit.ns_window_did_end_live_resize_notification().unwrap_or(
+    "NSWindowDidEndLiveResizeNotification",
+  )
+  surface.add_window_sub(
+    @Foundation.NSNotificationCenter::default_center().on_notification(
+      end_live_resize_name,
+      object=window.as_nsobject(),
+      fn(_) {
+        if !surface.closed {
+          surface.cancel_resize_frame()
+          run_resize_relayout()
         }
       },
     ),
@@ -640,9 +667,12 @@ pub fn bind_window_lifecycle(
           object=window.as_nsobject(),
           fn(_) {
             if !surface.closed {
-              surface.sync_root_frame()
-              surface.sync_device_hub()
-              on_relayout()
+              surface.cancel_resize_frame()
+              @QuartzCore.CATransaction::without_actions(fn() {
+                surface.sync_root_frame()
+                surface.sync_device_hub()
+                on_relayout()
+              })
             }
           },
         ),
@@ -657,9 +687,12 @@ pub fn bind_window_lifecycle(
           object=window.as_nsobject(),
           fn(_) {
             if !surface.closed {
-              surface.sync_root_frame()
-              surface.sync_device_hub()
-              on_relayout()
+              surface.cancel_resize_frame()
+              @QuartzCore.CATransaction::without_actions(fn() {
+                surface.sync_root_frame()
+                surface.sync_device_hub()
+                on_relayout()
+              })
             }
           },
         ),

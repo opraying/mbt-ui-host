@@ -1,0 +1,347 @@
+///|
+fn make_wave4_order_host(
+  viewport : Ref[(Double, Double, Double)],
+) -> (
+  @UiHostCore.HostOps[Int32],
+  Map[Int32, Array[Int32]],
+  Map[Int32, @FabricStyle.NodeVisuals],
+  Ref[Int32],
+) {
+  let next_id : Ref[Int32] = Ref(1)
+  let child_orders : Map[Int32, Array[Int32]] = Map([(0, [])])
+  let parents : Map[Int32, Int32] = Map([])
+  let visuals : Map[Int32, @FabricStyle.NodeVisuals] = Map([])
+  let patch_count : Ref[Int32] = Ref(0)
+  fn remove_id(arr : Array[Int32], target : Int32) -> Unit {
+    for i in 0..<arr.length() {
+      if arr[i] == target {
+        ignore(arr.remove(i))
+        return
+      }
+    }
+  }
+
+  let ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(_kind) {
+      let id = next_id.val
+      next_id.val += 1
+      child_orders[id] = []
+      id
+    },
+    insert_before=fn(parent, child, anchor) {
+      match parents.get(child) {
+        Some(old_p) =>
+          match child_orders.get(old_p) {
+            Some(arr) => remove_id(arr, child)
+            None => ()
+          }
+        None => ()
+      }
+      parents[child] = parent
+      let arr = match child_orders.get(parent) {
+        Some(a) => a
+        None => {
+          let fresh : Array[Int32] = []
+          child_orders[parent] = fresh
+          fresh
+        }
+      }
+      match anchor {
+        Some(aid) => {
+          let mut inserted = false
+          for i in 0..<arr.length() {
+            if arr[i] == aid {
+              arr.insert(i, child)
+              inserted = true
+              break
+            }
+          }
+          if !inserted {
+            arr.push(child)
+          }
+        }
+        None => arr.push(child)
+      }
+    },
+    detach_node=fn(child) {
+      match parents.get(child) {
+        Some(old_p) => {
+          match child_orders.get(old_p) {
+            Some(arr) => remove_id(arr, child)
+            None => ()
+          }
+          parents.remove(child)
+        }
+        None => ()
+      }
+    },
+    destroy_node=fn(id) {
+      child_orders.remove(id)
+      parents.remove(id)
+      visuals.remove(id)
+    },
+    set_prop=fn(_id, _prop) { () },
+    set_listener=fn(_id, _cb) { () },
+    run_host_effect=fn(_k, _t, _a) { "" },
+    set_window_title=fn(_t) { () },
+    bring_to_front=fn(parent, child) {
+      match child_orders.get(parent) {
+        Some(arr) => {
+          remove_id(arr, child)
+          arr.push(child)
+        }
+        None => ()
+      }
+    },
+    apply_visuals=fn(id, vis, _patch) {
+      visuals[id] = vis
+      patch_count.val += 1
+    },
+    viewport_size=fn() { viewport.val },
+  )
+  (ops, child_orders, visuals, patch_count)
+}
+
+///|
+test "Wave4 Issue 1: CSS stacking-context z-index propagation elevates grid cell, restores on unmount, and isolates behind opacity/overflow-hidden" {
+  let vp : Ref[(Double, Double, Double)] = Ref((1280.0, 800.0, 2.0))
+  let (ops, child_orders, _visuals, _patches) = make_wave4_order_host(vp)
+  let session = UiHostSession::new(ops)
+
+  // Mirror mbt-design-studio gal-forms-inputs:
+  // grid -> [cell0 (Workspace), cell1 (Region) -> [lbl, relative -> [region_btn]], cell2 (Email), cell3 (API key)]
+  session.begin_batch()
+  let grid = session.create_node(Grid)
+  session.set_class(grid, "grid grid-cols-2 gap-4")
+
+  let cell0 = session.create_node(VStack)
+  session.set_class(cell0, "flex flex-col gap-1.5")
+
+  let cell1 = session.create_node(VStack)
+  session.set_class(cell1, "flex flex-col gap-1.5")
+  let region_lbl = session.create_node(Label)
+  session.set_prop(region_lbl, Text("Region"))
+  let relative_box = session.create_node(VStack)
+  session.set_class(relative_box, "relative")
+  let region_btn = session.create_node(RowButton)
+  session.set_class(region_btn, "h-9 px-3 rounded-lg bg-white")
+
+  let cell2 = session.create_node(VStack)
+  session.set_class(cell2, "flex flex-col gap-1.5")
+
+  let cell3 = session.create_node(VStack)
+  session.set_class(cell3, "flex flex-col gap-1.5")
+
+  session.insert_before(session.root_id(), grid)
+  session.insert_before(grid, cell0)
+  session.insert_before(grid, cell1)
+  session.insert_before(grid, cell2)
+  session.insert_before(grid, cell3)
+  session.insert_before(cell1, region_lbl)
+  session.insert_before(cell1, relative_box)
+  session.insert_before(relative_box, region_btn)
+  session.end_batch()
+
+  let grid_h = session.get_node(grid).unwrap().node
+  let c0_h = session.get_node(cell0).unwrap().node
+  let c1_h = session.get_node(cell1).unwrap().node
+  let c2_h = session.get_node(cell2).unwrap().node
+  let c3_h = session.get_node(cell3).unwrap().node
+
+  // Initially in DOM order [0, 1, 2, 3].
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c1_h, c2_h, c3_h])
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 0)
+
+  // Mount gal-region-menu (absolute z-20) inside relative_box -> propagates through
+  // relative_box and cell1, elevating cell1 ABOVE cell3 (API key)!
+  session.begin_batch()
+  let menu = session.create_node(VStack)
+  session.set_class(menu, "absolute z-20 top-full left-0 right-0 bg-white")
+  session.insert_before(relative_box, menu)
+  session.end_batch()
+
+  assert_eq(session.get_node(relative_box).unwrap().propagated_z_index, 20)
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 20)
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c2_h, c3_h, c1_h])
+
+  // Stacking-context isolation: adding `overflow-hidden` on cell1 traps z-20 inside cell1
+  // and restores grid to DOM order [0, 1, 2, 3].
+  session.begin_batch()
+  session.set_class(cell1, "flex flex-col gap-1.5 overflow-hidden")
+  session.end_batch()
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 0)
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c1_h, c2_h, c3_h])
+
+  // Removing `overflow-hidden` re-propagates z-20 and elevates cell1 again!
+  session.begin_batch()
+  session.set_class(cell1, "flex flex-col gap-1.5")
+  session.end_batch()
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 20)
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c2_h, c3_h, c1_h])
+
+  // Stacking-context isolation via `opacity-50` on relative_box also traps z-20!
+  session.begin_batch()
+  session.set_class(relative_box, "relative opacity-50")
+  session.end_batch()
+  assert_eq(session.get_node(relative_box).unwrap().propagated_z_index, 0)
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 0)
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c1_h, c2_h, c3_h])
+
+  // Restore opacity to 1.0 -> elevates again, then unmount menu -> cleanly restores [0, 1, 2, 3]!
+  session.begin_batch()
+  session.set_class(relative_box, "relative")
+  session.end_batch()
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c2_h, c3_h, c1_h])
+
+  session.begin_batch()
+  session.destroy_node(menu)
+  session.end_batch()
+  assert_eq(session.get_node(relative_box).unwrap().propagated_z_index, 0)
+  assert_eq(session.get_node(cell1).unwrap().propagated_z_index, 0)
+  assert_false(session.get_node(grid).unwrap().has_custom_z_order)
+  assert_eq(child_orders.get(grid_h).unwrap(), [c0_h, c1_h, c2_h, c3_h])
+
+  session.dispose()
+}
+
+///|
+test "Wave4 Issue 4: O(1) sticky_child_count and refresh_child_count tracking on Scroll nodes" {
+  let vp : Ref[(Double, Double, Double)] = Ref((800.0, 600.0, 2.0))
+  let (ops, _orders, _visuals, _patches) = make_wave4_order_host(vp)
+  let session = UiHostSession::new(ops)
+
+  session.begin_batch()
+  let sc = session.create_node(Scroll)
+  let row = session.create_node(VStack)
+  session.insert_before(session.root_id(), sc)
+  session.insert_before(sc, row)
+  session.end_batch()
+
+  let sc_live = session.get_node(sc).unwrap()
+  assert_eq(sc_live.sticky_child_count, 0)
+  assert_eq(sc_live.refresh_child_count, 0)
+
+  // Setting Sticky(true) on attached child increments sticky_child_count.
+  session.set_prop(row, Sticky(true))
+  assert_eq(sc_live.sticky_child_count, 1)
+  session.set_prop(row, Sticky(false))
+  assert_eq(sc_live.sticky_child_count, 0)
+  session.set_prop(row, Sticky(true))
+  assert_eq(sc_live.sticky_child_count, 1)
+  session.remove_prop(row, "sticky")
+  assert_eq(sc_live.sticky_child_count, 0)
+
+  // Attaching RefreshControl increments refresh_child_count; detaching decrements it.
+  let rc = session.create_node(RefreshControl)
+  session.insert_before(sc, rc)
+  assert_eq(sc_live.refresh_child_count, 1)
+  session.detach_node(rc)
+  assert_eq(sc_live.refresh_child_count, 0)
+
+  session.dispose()
+}
+
+///|
+test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyled); cross-breakpoint bumps style_epoch and adapts parked tabs" {
+  let vp : Ref[(Double, Double, Double)] = Ref((1280.0, 800.0, 2.0))
+  let (ops, _orders, visuals, patch_count) = make_wave4_order_host(vp)
+  let session = UiHostSession::new(ops)
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col w-full h-full")
+  session.insert_before(session.root_id(), root_col)
+
+  // Responsive grid node with standard Tailwind breakpoints (`sm:` / `lg:` / `xl:`)
+  let resp_grid = session.create_node(Grid)
+  session.set_class(
+    resp_grid, "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4",
+  )
+  session.insert_before(root_col, resp_grid)
+
+  // 20 static cards with zero viewport dependencies
+  let cards : Array[Int32] = []
+  for _i in 0..<20 {
+    let c = session.create_node(VStack)
+    session.set_class(c, "p-4 rounded-lg bg-white border border-slate-200")
+    session.insert_before(resp_grid, c)
+    cards.push(c)
+  }
+
+  // Parked keep_alive tab with a breakpoint-dependent bg color
+  let parked_tab = session.create_node(VStack)
+  session.set_class(parked_tab, "flex flex-col")
+  let parked_box = session.create_node(VStack)
+  session.set_class(parked_box, "bg-blue-500 lg:bg-red-500")
+  session.insert_before(root_col, parked_tab)
+  session.insert_before(parked_tab, parked_box)
+  session.end_batch()
+
+  assert_eq(session.style_state.vp_breakpoint_node_count, 2)
+  assert_eq(session.style_state.vp_unit_node_count, 0)
+  // At 1280px (>= 1024px `lg`), parked_box starts red (`bg-red-500`).
+  let parked_h = session.get_node(parked_box).unwrap().node
+  assert_true(visuals.get(parked_h).unwrap().view.background.r() > 200)
+
+  // Park tab_b
+  session.begin_batch()
+  session.detach_node(parked_tab)
+  session.end_batch()
+
+  // Stamp sentinel last_pos_mask on every live node and reset patch counter
+  let sentinel : UInt32 = 0x5A5AU
+  session.get_node(resp_grid).unwrap().last_pos_mask = sentinel
+  for id in cards {
+    session.get_node(id).unwrap().last_pos_mask = sentinel
+  }
+  patch_count.val = 0
+  let epoch0 = session.style_state.style_epoch
+
+  // Resize within same breakpoint bucket [1280..1535]: 1280 -> 1320 -> 1440 -> 1500
+  for next_w in [1320.0, 1440.0, 1500.0] {
+    vp.val = (next_w, 820.0, 2.0)
+    session.relayout()
+    session.flush()
+  }
+  // ZERO nodes re-styled, style_epoch unchanged!
+  assert_eq(session.style_state.style_epoch, epoch0)
+  assert_eq(patch_count.val, 0)
+  assert_eq(session.get_node(resp_grid).unwrap().last_pos_mask, sentinel)
+  for id in cards {
+    assert_eq(session.get_node(id).unwrap().last_pos_mask, sentinel)
+  }
+
+  // Cross breakpoint: 1500 (xl, bucket 4) -> 1000 (md, bucket 2)
+  vp.val = (1000.0, 820.0, 2.0)
+  session.relayout()
+  let epoch1 = session.style_state.style_epoch
+  assert_eq(epoch1, epoch0 + 1UL)
+  assert_true(session.get_node(resp_grid).unwrap().last_pos_mask != sentinel)
+
+  // Unpark parked_tab -> because style_epoch bumped on cross-breakpoint resize,
+  // parked_box automatically adapts to 1000px (`bg-blue-500`, NOT `lg:bg-red-500`)!
+  session.begin_batch()
+  session.insert_before(root_col, parked_tab)
+  session.end_batch()
+  assert_eq(session.get_node(parked_box).unwrap().last_style_epoch, epoch1)
+  let adapted_bg = visuals.get(parked_h).unwrap().view.background
+  assert_true(adapted_bg.b() > 200 && adapted_bg.r() < 100)
+
+  // Adding a viewport-unit node (`w-[50vw]`) increments vp_unit_node_count ->
+  // even same-bucket resizes now trigger restyle; destroying it decrements back to 0.
+  let vw_node = session.create_node(VStack)
+  session.set_class(vw_node, "w-[50vw] h-[40px]")
+  session.insert_before(root_col, vw_node)
+  session.flush()
+  assert_eq(session.style_state.vp_unit_node_count, 1)
+  let epoch2 = session.style_state.style_epoch
+  vp.val = (900.0, 820.0, 2.0)
+  session.relayout()
+  assert_eq(session.style_state.style_epoch, epoch2 + 1UL)
+
+  session.destroy_node(vw_node)
+  assert_eq(session.style_state.vp_unit_node_count, 0)
+
+  session.dispose()
+}

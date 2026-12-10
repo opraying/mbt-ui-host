@@ -1494,7 +1494,9 @@ fn[Node] apply_scroll_sticky_headers(
   scroll_live : HostNode[Node],
   scale : Double,
 ) -> Unit {
-  if scroll_live.kind != Scroll || scroll_live.disposed {
+  if scroll_live.kind != Scroll ||
+    scroll_live.disposed ||
+    scroll_live.sticky_child_count <= 0 {
     return
   }
   let horizontal = match scroll_live.props.get("horizontal") {

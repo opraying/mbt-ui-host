@@ -4,10 +4,21 @@ fn AppKitSurface::viewport_size(
 ) -> (Double, Double, Double) {
   match self.window {
     Some(win) => {
-      self.sync_root_frame()
       let (w, h) = match win.content_view() {
         Some(cv) => {
           let b = cv.bounds()
+          match self.nodes.get(0) {
+            Some(root_node) => {
+              let lf = root_node.last_frame
+              if lf.x != b.origin.x ||
+                lf.y != b.origin.y ||
+                lf.w != b.size.width ||
+                lf.h != b.size.height {
+                self.sync_root_frame()
+              }
+            }
+            None => ()
+          }
           (b.size.width, b.size.height)
         }
         None => (self.headless_width, self.headless_height)
@@ -471,6 +482,9 @@ fn AppKitSurface::set_scroll_offset_on_node(
   node.applying.val = true
   clip.scroll_to_point(@CoreFoundation.CGPoint::new(x, y))
   sv.reflect_scrolled_clip_view(clip)
+  node.has_last_scroll = true
+  node.last_scroll_x = x
+  node.last_scroll_y = y
   node.applying.val = false
 }
 
