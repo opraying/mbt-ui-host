@@ -107,3 +107,48 @@ test "UiHostSession extensible plugin protocol: define_view, attach emit, Bytes 
   session.dispose()
   assert_true(disposed_flag.val)
 }
+
+///|
+test "UiHostSession plugin/op introspection and idempotent namespace replacement" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let ops = mock.host_ops()
+  let session = @UiHost.UiHostSession::new(ops)
+
+  assert_false(session.has_view("alpha"))
+  assert_false(session.has_op("demo:run"))
+
+  session.define_view(
+    "beta",
+    @UiHostCore.HostCustomViewSpec::make(create=fn() {
+      (ops.create_node)(Custom("beta"))
+    }),
+  )
+  session.define_view(
+    "alpha",
+    @UiHostCore.HostCustomViewSpec::make(create=fn() {
+      (ops.create_node)(Custom("alpha"))
+    }),
+  )
+  assert_true(session.has_view("alpha"))
+  assert_true(session.has_view("beta"))
+  assert_eq(session.registered_views(), ["alpha", "beta"])
+
+  session.register_op("zeta", fn(_tid, _arg) { Ok(Str("z")) })
+  session.register_op_namespace("demo:", fn(_name, _tid, _arg) { Ok(Str("v1")) })
+  assert_eq(session.run_op("demo:ping"), Ok(Str("v1")))
+
+  // Replacing existing prefix replaces handler in-place instead of duplicating
+  session.register_op_namespace("demo:", fn(name, _tid, _arg) {
+    Ok(Str("v2:\{name}"))
+  })
+  assert_eq(session.run_op("demo:ping"), Ok(Str("v2:demo:ping")))
+  assert_true(session.has_op("zeta"))
+  assert_true(session.has_op("demo:anything"))
+  assert_false(session.has_op("unknown:op"))
+  assert_eq(session.registered_ops(), ["demo:", "zeta"])
+
+  session.dispose()
+}

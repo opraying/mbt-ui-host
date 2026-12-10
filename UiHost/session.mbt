@@ -3279,6 +3279,7 @@ pub fn[Node] UiHostSession::register_op(
 
 ///|
 /// Register a prefix-matched namespace op handler (e.g. `"canvas:"`, `"gpu:"`).
+/// Re-registering an existing `prefix` replaces its handler in place.
 pub fn[Node] UiHostSession::register_op_namespace(
   self : UiHostSession[Node],
   prefix : String,
@@ -3287,7 +3288,72 @@ pub fn[Node] UiHostSession::register_op_namespace(
     String,
   ],
 ) -> Unit {
+  for i in 0..<self.op_prefix_handlers.length() {
+    if self.op_prefix_handlers[i].0 == prefix {
+      self.op_prefix_handlers[i] = (prefix, handler)
+      return
+    }
+  }
   self.op_prefix_handlers.push((prefix, handler))
+}
+
+///|
+/// Return whether a custom view `"ui:custom:<name>"` is registered on this session.
+pub fn[Node] UiHostSession::has_view(
+  self : UiHostSession[Node],
+  name : String,
+) -> Bool {
+  self.host.custom_views.contains(name)
+}
+
+///|
+/// Return sorted names of all registered `"ui:custom:<name>"` views on this session.
+pub fn[Node] UiHostSession::registered_views(
+  self : UiHostSession[Node],
+) -> Array[String] {
+  let out : Array[String] = []
+  for name, _ in self.host.custom_views {
+    out.push(name)
+  }
+  out.sort_by(String::lexical_compare)
+  out
+}
+
+///|
+/// Return whether an exact op handler or prefix namespace handles `name`.
+pub fn[Node] UiHostSession::has_op(
+  self : UiHostSession[Node],
+  name : String,
+) -> Bool {
+  if self.op_handlers.contains(name) {
+    return true
+  }
+  for entry in self.op_prefix_handlers {
+    if name.has_prefix(entry.0) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Return sorted deduplicated names/prefixes of registered session ops and namespaces.
+pub fn[Node] UiHostSession::registered_ops(
+  self : UiHostSession[Node],
+) -> Array[String] {
+  let out : Array[String] = []
+  for name, _ in self.op_handlers {
+    if !out.contains(name) {
+      out.push(name)
+    }
+  }
+  for entry in self.op_prefix_handlers {
+    if !out.contains(entry.0) {
+      out.push(entry.0)
+    }
+  }
+  out.sort_by(String::lexical_compare)
+  out
 }
 
 ///|

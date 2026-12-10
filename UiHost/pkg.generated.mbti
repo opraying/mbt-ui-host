@@ -148,6 +148,8 @@ pub fn[Node] UiHostSession::frame_of_id(Self[Node], Int32) -> @Taffy.Rect?
 pub fn[Node] UiHostSession::frame_profiler(Self[Node]) -> @Fabric.FrameProfiler
 pub fn[Node] UiHostSession::get_node(Self[Node], Int32) -> HostNode[Node]?
 pub fn[Node] UiHostSession::has_active_animations(Self[Node]) -> Bool
+pub fn[Node] UiHostSession::has_op(Self[Node], String) -> Bool
+pub fn[Node] UiHostSession::has_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::host_node_of(Self[Node], Int32) -> Node?
 pub fn[Node] UiHostSession::insert_before(Self[Node], Int32, Int32, before_id? : Int32) -> Unit
 pub fn[Node] UiHostSession::insert_before_nodes(Self[Node], HostNode[Node], HostNode[Node], HostNode[Node]?) -> Unit
@@ -163,6 +165,8 @@ pub fn[Node] UiHostSession::parent_of(Self[Node], Int32) -> Int32?
 pub fn[Node] UiHostSession::recycle_pool_stats(Self[Node]) -> RecyclePoolStats
 pub fn[Node] UiHostSession::register_op(Self[Node], String, (Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String]) -> Unit
 pub fn[Node] UiHostSession::register_op_namespace(Self[Node], String, (String, Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String]) -> Unit
+pub fn[Node] UiHostSession::registered_ops(Self[Node]) -> Array[String]
+pub fn[Node] UiHostSession::registered_views(Self[Node]) -> Array[String]
 pub fn[Node] UiHostSession::relayout(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::remove_child_nodes(Self[Node], HostNode[Node], HostNode[Node]) -> Unit
 pub fn[Node] UiHostSession::remove_prop(Self[Node], Int32, String) -> Unit
