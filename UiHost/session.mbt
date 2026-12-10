@@ -152,6 +152,7 @@ pub struct UiHostSession[Node] {
   priv mut on_before_input : () -> Unit
   priv mut on_after_input : () -> Unit
   priv mut on_async_style_dirty : (() -> Unit)?
+  priv mut global_event_sink : ((Int32, @UiHostCore.HostEvent) -> Unit)?
   priv disposed : Ref[Bool]
 }
 
@@ -308,6 +309,7 @@ pub fn[Node] UiHostSession::new(
     on_before_input: fn() { () },
     on_after_input: fn() { () },
     on_async_style_dirty: None,
+    global_event_sink: None,
     disposed: Ref(false),
   }
   session.anim_wakeup_unsub = @UiHostCore.on_animation_wakeup(fn() {
@@ -445,6 +447,86 @@ pub fn[Node] UiHostSession::root_node(
   self : UiHostSession[Node],
 ) -> HostNode[Node] {
   self.root_live
+}
+
+///|
+/// Return the root session node id (`0`).
+pub fn[Node] UiHostSession::root_id(self : UiHostSession[Node]) -> Int32 {
+  self.root_live.id
+}
+
+///|
+/// Return the parent session id of `id` if mounted under a parent.
+pub fn[Node] UiHostSession::parent_of(
+  self : UiHostSession[Node],
+  id : Int32,
+) -> Int32? {
+  match self.get_node(id) {
+    Some(live) => live.parent.map(fn(p) { p.id })
+    None => None
+  }
+}
+
+///|
+/// Return the ordered child session ids of `id` (empty if missing).
+pub fn[Node] UiHostSession::children_of(
+  self : UiHostSession[Node],
+  id : Int32,
+) -> Array[Int32] {
+  match self.get_node(id) {
+    Some(live) => live.children.map(fn(ch) { ch.id })
+    None => []
+  }
+}
+
+///|
+/// Return the `NativeKind` of node `id`, if alive.
+pub fn[Node] UiHostSession::node_kind_of(
+  self : UiHostSession[Node],
+  id : Int32,
+) -> @UiHostCore.NativeKind? {
+  self.get_node(id).map(fn(n) { n.kind })
+}
+
+///|
+/// Return the non-empty `testid` prop set on node `id`, if any.
+pub fn[Node] UiHostSession::node_testid_of(
+  self : UiHostSession[Node],
+  id : Int32,
+) -> String? {
+  match self.get_node(id) {
+    Some(live) =>
+      match live.props.get("testid") {
+        Some(TestId(tid)) if !tid.is_empty() => Some(tid)
+        _ => None
+      }
+    None => None
+  }
+}
+
+///|
+/// Depth-first search from `root_node()` for the first live node whose `testid` matches.
+pub fn[Node] UiHostSession::find_node_by_testid(
+  self : UiHostSession[Node],
+  testid : String,
+) -> Int32? {
+  if testid.is_empty() {
+    return None
+  }
+  fn walk(node : HostNode[Node]) -> Int32? {
+    match node.props.get("testid") {
+      Some(TestId(tid)) if tid == testid => return Some(node.id)
+      _ => ()
+    }
+    for ch in node.children {
+      match walk(ch) {
+        Some(found) => return Some(found)
+        None => ()
+      }
+    }
+    None
+  }
+  walk(self.root_live)
 }
 
 ///|
@@ -883,6 +965,10 @@ fn[Node] UiHostSession::ensure_node_listener(
       ) -> Unit {
         match target.event_listener {
           Some(cb) => cb(mapped)
+          None => ()
+        }
+        match self.global_event_sink {
+          Some(sink) => sink(target.id, mapped)
           None => ()
         }
       }
@@ -1926,6 +2012,27 @@ pub fn[Node] UiHostSession::set_event_listener(
 }
 
 ///|
+/// Toggle native listener attachment for node `id` without installing a per-node closure.
+pub fn[Node] UiHostSession::set_node_events(
+  self : UiHostSession[Node],
+  id : Int32,
+  has_events : Bool,
+) -> Unit {
+  guard self.get_node(id) is Some(live) else { return }
+  live.has_events = has_events
+  self.ensure_node_listener(live)
+}
+
+///|
+/// Install or clear a session-wide event sink receiving `(node_id, event)` for every dispatched event.
+pub fn[Node] UiHostSession::set_global_event_sink(
+  self : UiHostSession[Node],
+  sink : ((Int32, @UiHostCore.HostEvent) -> Unit)?,
+) -> Unit {
+  self.global_event_sink = sink
+}
+
+///|
 /// Set per-node layout frame report callback (`on_layout`).
 pub fn[Node] UiHostSession::set_layout_listener(
   self : UiHostSession[Node],
@@ -2294,6 +2401,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   }
   self.device_unsubs.clear()
   self.style_state.transitions.clear()
+  self.global_event_sink = None
   self.nodes_by_id.clear()
   self.root_live.children.clear()
   match self.layout_driver {

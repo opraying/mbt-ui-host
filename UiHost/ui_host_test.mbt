@@ -198,3 +198,40 @@ test "UiHostSession::audit_layout_tree detects zero-size leaves, out-of-bounds c
 
   session.dispose()
 }
+
+///|
+test "UiHostSession ID inspection helpers and global event sink work without per-node closures" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let seen : Array[(Int32, @UiHostCore.HostEvent)] = []
+  session.set_global_event_sink(
+    Some(fn(nid, ev) { seen.push((nid, ev)) }),
+  )
+
+  session.begin_batch()
+  let box = session.create_node(VStack)
+  let btn = session.create_node(RowButton)
+  session.set_prop(btn, TestId("sink-btn"))
+  session.set_node_events(btn, true)
+  session.insert_before(session.root_id(), box)
+  session.insert_before(box, btn)
+  session.end_batch()
+
+  assert_eq(session.root_id(), 0)
+  assert_eq(session.children_of(session.root_id()), [box])
+  assert_eq(session.children_of(box), [btn])
+  assert_eq(session.parent_of(btn), Some(box))
+  assert_eq(session.node_kind_of(btn), Some(RowButton))
+  assert_eq(session.node_testid_of(btn), Some("sink-btn"))
+  assert_eq(session.find_node_by_testid("sink-btn"), Some(btn))
+  assert_eq(session.find_node_by_testid("missing"), None)
+
+  let mock_btn = mock.node_by_testid("sink-btn").unwrap()
+  mock.click(mock_btn)
+  assert_true(seen.contains((btn, Press)))
+
+  session.dispose()
+}

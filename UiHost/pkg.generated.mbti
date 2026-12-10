@@ -102,6 +102,7 @@ pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool
 pub fn[Node] UiHostSession::audit_layout_tree(Self[Node], tolerance? : Double) -> LayoutAuditReport
 pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::blur_host_node(Self[Node], HostNode[Node]) -> Unit
+pub fn[Node] UiHostSession::children_of(Self[Node], Int32) -> Array[Int32]
 pub fn[Node] UiHostSession::class_lists(Self[Node]) -> Array[String]
 pub fn[Node] UiHostSession::configure_next_animation(Self[Node], @UiHostCore.AnimTransition) -> Unit
 pub fn[Node] UiHostSession::configure_next_layout_animation(Self[Node], @UiHostCore.LayoutAnimationConfig) -> Unit
@@ -112,6 +113,7 @@ pub fn[Node] UiHostSession::destroy_node(Self[Node], Int32) -> Unit
 pub fn[Node] UiHostSession::detach_node(Self[Node], Int32) -> Unit
 pub fn[Node] UiHostSession::dispose(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::end_batch(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::find_node_by_testid(Self[Node], String) -> Int32?
 pub fn[Node] UiHostSession::flush(Self[Node]) -> Unit
 pub fn[Node : Eq] UiHostSession::frame_of(Self[Node], Node) -> @Taffy.Rect?
 pub fn[Node] UiHostSession::frame_of_id(Self[Node], Int32) -> @Taffy.Rect?
@@ -126,11 +128,15 @@ pub fn[Node] UiHostSession::mark_flush_start(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::measure_content_size(Self[Node], max_width~ : Double, max_height? : Double) -> (Double, Double)
 pub fn[Node] UiHostSession::new(@UiHostCore.HostOps[Node], use_engine_layout? : Bool, device? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64) -> Self[Node]
 pub fn[Node] UiHostSession::node_count(Self[Node]) -> Int32
+pub fn[Node] UiHostSession::node_kind_of(Self[Node], Int32) -> @UiHostCore.NativeKind?
+pub fn[Node] UiHostSession::node_testid_of(Self[Node], Int32) -> String?
+pub fn[Node] UiHostSession::parent_of(Self[Node], Int32) -> Int32?
 pub fn[Node] UiHostSession::relayout(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::remove_child_nodes(Self[Node], HostNode[Node], HostNode[Node]) -> Unit
 pub fn[Node] UiHostSession::remove_prop(Self[Node], Int32, String) -> Unit
 pub fn[Node] UiHostSession::remove_prop_on_node(Self[Node], HostNode[Node], String) -> Unit
 pub fn[Node] UiHostSession::restyle_and_commit(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::root_id(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::root_node(Self[Node]) -> HostNode[Node]
 pub fn[Node] UiHostSession::run_host_effect(Self[Node], String, target_id? : Int32, String) -> String
 pub fn[Node] UiHostSession::run_host_effect_on_live(Self[Node], String, HostNode[Node]?, String) -> String
@@ -138,8 +144,10 @@ pub fn[Node] UiHostSession::set_class(Self[Node], Int32, String) -> Unit
 pub fn[Node] UiHostSession::set_dark_mode(Self[Node], Bool) -> Unit
 pub fn[Node] UiHostSession::set_design_system(Self[Node], @TailwindTokens.DesignSystemSpec) -> Unit
 pub fn[Node] UiHostSession::set_event_listener(Self[Node], Int32, has_events? : Bool, ((@UiHostCore.HostEvent) -> Unit)?) -> Unit
+pub fn[Node] UiHostSession::set_global_event_sink(Self[Node], ((Int32, @UiHostCore.HostEvent) -> Unit)?) -> Unit
 pub fn[Node] UiHostSession::set_host_node_events(Self[Node], HostNode[Node], Bool) -> Unit
 pub fn[Node] UiHostSession::set_layout_listener(Self[Node], Int32, ((@Taffy.Rect) -> Unit)?) -> Unit
+pub fn[Node] UiHostSession::set_node_events(Self[Node], Int32, Bool) -> Unit
 pub fn[Node] UiHostSession::set_prop(Self[Node], Int32, @UiHostCore.HostProp) -> Unit
 pub fn[Node] UiHostSession::set_prop_on_node(Self[Node], HostNode[Node], String, @UiHostCore.HostProp) -> Unit
 pub fn[Node] UiHostSession::set_raw_prop(Self[Node], Int32, String, @UiHostCore.HostPropValue) -> Unit
