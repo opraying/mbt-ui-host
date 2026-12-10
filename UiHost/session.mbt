@@ -1526,6 +1526,7 @@ pub fn[Node] UiHostSession::insert_before_nodes(
     Some(d) => (d.mark_children_dirty)()
     None => ()
   }
+  self.style_state.dirty = true
 }
 
 ///|
@@ -1578,6 +1579,7 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     Some(d) => (d.mark_children_dirty)()
     None => ()
   }
+  self.style_state.dirty = true
 }
 
 ///|

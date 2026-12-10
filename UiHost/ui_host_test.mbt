@@ -252,3 +252,26 @@ test "UiHostSession ID inspection helpers and global event sink work without per
 
   session.dispose()
 }
+
+///|
+test "bottom-up detached styled container resolves class after intervening flush and root insert" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=720.0,
+    viewport_h=480.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let col = session.create_node(@UiHostCore.NativeKind::VStack)
+  session.set_class(col, "p-4 gap-2")
+  let lbl = session.create_node(@UiHostCore.NativeKind::Label)
+  session.set_prop(lbl, @UiHostCore.HostProp::Text("Hello"))
+  // Intervening flush while `col` is still detached (mirrors UiKitHostRegistry::create)
+  session.flush()
+  session.insert_before(col, lbl)
+  session.insert_before(session.root_id(), col)
+  session.flush()
+  let rect = session.frame_of_id(lbl).unwrap()
+  assert_eq(rect.x, 16.0)
+  assert_eq(rect.y, 16.0)
+  assert_true(rect.w < 720.0)
+  session.dispose()
+}
