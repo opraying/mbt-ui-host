@@ -138,9 +138,8 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           CustomProp("handle", Num(n)) => st.handle = n.to_int()
-          CustomProp("format", Str(s)) => {
+          CustomProp("format", Str(s)) =>
             st.format = @UiGpu.parse_gpu_pixel_format(s)
-          }
           CustomProp("rgba", Bytes(_bs)) => ()
           _ => ()
         }
@@ -233,7 +232,9 @@ pub fn register_gpu_view(
   session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(name, _t, _arg) {
     match name {
       "gpu:info" =>
-        Ok(Str(@UiGpu.gpu_plugin_info_json("testing-gpu", states.length(), true)))
+        Ok(
+          Str(@UiGpu.gpu_plugin_info_json("testing-gpu", states.length(), true)),
+        )
       _ => Err("unknown gpu op: \{name}")
     }
   })
@@ -248,11 +249,14 @@ pub fn register_gpu_view(
 }
 
 ///|
-/// Default headless testing plugin bundle (`ui:custom:canvas` + `ui:custom:gpu`).
+/// Default headless testing plugin bundle (`ui:custom:canvas`, `ui:custom:gpu`,
+/// `ui:custom:webview`, `ui:custom:video`).
 pub fn register_default_plugins(
   host : MockNativeHost,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
   register_canvas_view(host, session)
   register_gpu_view(host, session)
+  register_webview_view(host, session)
+  register_video_view(host, session)
 }

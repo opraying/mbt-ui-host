@@ -4,10 +4,12 @@ package "opraying/ui-host/HostAppKit"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "opraying/objc2/AVFoundation",
   "opraying/objc2/AppKit",
   "opraying/objc2/CoreGraphics",
   "opraying/objc2/Objc2Runtime",
   "opraying/objc2/QuartzCore",
+  "opraying/objc2/WebKit",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
   "opraying/ui-host/UiCanvas",
@@ -29,6 +31,10 @@ pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 pub fn register_default_plugins(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitGpuRegistry
+
+pub fn register_video_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitVideoRegistry
+
+pub fn register_webview_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitWebViewRegistry
 
 pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
 
@@ -95,6 +101,19 @@ pub fn AppKitSurface::trim_caches(Self) -> Unit
 pub fn AppKitSurface::vibrate_count(Self) -> Int32
 pub fn AppKitSurface::view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::window(Self) -> @AppKit.NSWindow
+
+pub struct AppKitVideoRegistry {
+  // private fields
+}
+pub fn AppKitVideoRegistry::node_count(Self) -> Int32
+pub fn AppKitVideoRegistry::player_layer_of(Self, Int32) -> @AVFoundation.AVPlayerLayer?
+pub fn AppKitVideoRegistry::player_of(Self, Int32) -> @AVFoundation.AVPlayer?
+
+pub struct AppKitWebViewRegistry {
+  // private fields
+}
+pub fn AppKitWebViewRegistry::node_count(Self) -> Int32
+pub fn AppKitWebViewRegistry::webview_of(Self, Int32) -> @WebKit.WKWebView?
 
 pub(all) struct WindowChromeOptions {
   titlebar_style : WindowTitlebarStyle?

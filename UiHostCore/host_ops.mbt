@@ -687,7 +687,8 @@ pub impl Show for HostEvent with fn output(self, logger) {
     PointerUp(x, y, t) => logger.write_string("PointerUp(\{x}, \{y}, \{t})")
     PointerCancel => logger.write_string("PointerCancel")
     Pan(phase, g) => logger.write_string("Pan(\{phase}, \{g})")
-    Custom(name, args) => logger.write_string("Custom(\{name}, \{args.length()})")
+    Custom(name, args) =>
+      logger.write_string("Custom(\{name}, \{args.length()})")
   }
 }
 

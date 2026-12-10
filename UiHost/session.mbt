@@ -153,11 +153,16 @@ pub struct UiHostSession[Node] {
   priv mut on_after_input : () -> Unit
   priv mut on_async_style_dirty : (() -> Unit)?
   priv mut global_event_sink : ((Int32, @UiHostCore.HostEvent) -> Unit)?
-  priv global_event_sinks : Array[(Int32, (Int32, @UiHostCore.HostEvent) -> Unit)]
+  priv global_event_sinks : Array[
+    (Int32, (Int32, @UiHostCore.HostEvent) -> Unit),
+  ]
   priv mut next_global_sink_id : Int32
   priv op_handlers : Map[
     String,
-    (Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String],
+    (Int32?, @UiHostCore.HostPropValue) -> Result[
+      @UiHostCore.HostPropValue,
+      String,
+    ],
   ]
   priv op_prefix_handlers : Array[
     (
@@ -2616,7 +2621,7 @@ pub fn[Node] UiHostSession::run_op(
   self : UiHostSession[Node],
   name : String,
   target_id? : Int32,
-  arg? : @UiHostCore.HostPropValue = Str(""),
+  arg~ : @UiHostCore.HostPropValue = Str(""),
 ) -> Result[@UiHostCore.HostPropValue, String] {
   let target_live = match target_id {
     Some(id) => self.get_node(id)

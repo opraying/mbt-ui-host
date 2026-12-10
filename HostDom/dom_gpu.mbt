@@ -349,11 +349,14 @@ pub fn register_gpu_view(
 }
 
 ///|
-/// Default DOM horizontal plugin bundle (`ui:custom:canvas` + `ui:custom:gpu`).
+/// Default DOM horizontal plugin bundle (`ui:custom:canvas`, `ui:custom:gpu`,
+/// `ui:custom:webview`, `ui:custom:video`).
 pub fn register_default_plugins(
   surface : DomNativeSurface,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
   register_canvas_view(surface, session)
   register_gpu_view(surface, session)
+  register_webview_view(surface, session)
+  register_video_view(surface, session)
 }

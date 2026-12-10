@@ -644,7 +644,7 @@ fn[Node] resolve_single_styled_node(
   let resolved_visuals : @FabricStyle.NodeVisuals = if resolved.layout.display ==
     @Taffy.LayoutDisplay::DisplayNone &&
     !resolved.visuals.view.hidden {
-    { ..resolved.visuals, view: { ..resolved.visuals.view, hidden: true } }
+    { ..resolved.visuals, view: { ..resolved.visuals.view, hidden: true, }, }
   } else {
     resolved.visuals
   }

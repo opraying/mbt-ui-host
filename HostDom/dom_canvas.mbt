@@ -77,10 +77,7 @@ extern "js" fn dom_canvas_scale_js(
   #|(ctx, sx, sy) => { if (typeof ctx.scale === "function") ctx.scale(sx, sy); }
 
 ///|
-extern "js" fn dom_canvas_rotate_js(
-  ctx : @JsRuntime.Any,
-  ang : Double,
-) -> Unit =
+extern "js" fn dom_canvas_rotate_js(ctx : @JsRuntime.Any, ang : Double) -> Unit =
   #|(ctx, ang) => { if (typeof ctx.rotate === "function") ctx.rotate(ang); }
 
 ///|
@@ -269,7 +266,10 @@ extern "js" fn dom_canvas_array_len_js(arr : @JsRuntime.Any) -> Int32 =
   #|(arr) => (arr && typeof arr.length === "number" ? arr.length : 0)
 
 ///|
-extern "js" fn dom_canvas_array_at_js(arr : @JsRuntime.Any, idx : Int32) -> Int32 =
+extern "js" fn dom_canvas_array_at_js(
+  arr : @JsRuntime.Any,
+  idx : Int32,
+) -> Int32 =
   #|(arr, idx) => (arr[idx] | 0)
 
 ///|
@@ -343,7 +343,15 @@ fn replay_hdb1_on_dom_2d(
           false,
         )
       DrawLine(x1, y1, x2, y2, lw, r, g, b, a) =>
-        dom_canvas_line_js(ctx, x1, y1, x2, y2, lw, dom_canvas_css_rgba_js(r, g, b, a))
+        dom_canvas_line_js(
+          ctx,
+          x1,
+          y1,
+          x2,
+          y2,
+          lw,
+          dom_canvas_css_rgba_js(r, g, b, a),
+        )
       FillCircle(cx, cy, rad, r, g, b, a) =>
         dom_canvas_arc_js(
           ctx,
@@ -490,13 +498,7 @@ fn dom_canvas_paint(st : DomCanvasState, emit_event : Bool) -> Int32 {
   if emit_event {
     match st.emit {
       Some(emit) =>
-        emit(
-          Custom("rendered", [
-            Num(ops.to_double()),
-            Num(w),
-            Num(h),
-          ]),
-        )
+        emit(Custom("rendered", [Num(ops.to_double()), Num(w), Num(h)]))
       None => ()
     }
   }

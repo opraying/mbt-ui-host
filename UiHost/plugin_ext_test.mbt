@@ -41,9 +41,7 @@ test "UiHostSession extensible plugin protocol: define_view, attach emit, Bytes 
     ),
   )
 
-  session.register_op("ping", fn(_tid, arg) {
-    Ok(Str("pong:\{arg}"))
-  })
+  session.register_op("ping", fn(_tid, arg) { Ok(Str("pong:\{arg}")) })
   session.register_op_namespace("ext:", fn(name, tid, arg) {
     let tid_s = match tid {
       Some(id) => id.to_string()

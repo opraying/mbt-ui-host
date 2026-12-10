@@ -1,5 +1,10 @@
 ///|
-fn rgba_pixel_at(rgba : Bytes, width : Int32, x : Int32, y : Int32) -> (Int32, Int32, Int32, Int32) {
+fn rgba_pixel_at(
+  rgba : Bytes,
+  width : Int32,
+  x : Int32,
+  y : Int32,
+) -> (Int32, Int32, Int32, Int32) {
   let off = (y * width + x) * 4
   (
     rgba[off].to_int(),
@@ -76,11 +81,7 @@ test "HostAppKit 2D Canvas plugin renders HDB1 onto CALayer and supports readbac
   let green = @UiCanvas.DrawBatchBuilder::new()
   green.fill_rect(0.0, 0.0, 160.0, 120.0, 0.05, 0.9, 0.1, a=1.0)
   let ops2 = match
-    session.run_op(
-      "set_batch",
-      target_id=canvas,
-      arg=Bytes(green.to_bytes()),
-    ) {
+    session.run_op("set_batch", target_id=canvas, arg=Bytes(green.to_bytes())) {
     Ok(Num(n)) => n
     _ => fail("unexpected set_batch")
   }

@@ -441,18 +441,13 @@ fn appkit_canvas_ensure_layer(
 fn appkit_canvas_clear_layer(st : AppKitCanvasState) -> Unit {
   match st.content_layer {
     Some(cl) =>
-      @QuartzCore.CATransaction::without_actions(fn() {
-        cl.set_contents(None)
-      })
+      @QuartzCore.CATransaction::without_actions(fn() { cl.set_contents(None) })
     None => ()
   }
 }
 
 ///|
-fn appkit_canvas_paint(
-  st : AppKitCanvasState,
-  emit_event : Bool,
-) -> Int32 {
+fn appkit_canvas_paint(st : AppKitCanvasState, emit_event : Bool) -> Int32 {
   let (w, h) = @UiCanvas.canvas_effective_size(
     st.layout_w,
     st.layout_h,
@@ -489,7 +484,13 @@ fn appkit_canvas_paint(
         Some(bytes) => {
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
           let rh = if st.rgba_h > 0 { st.rgba_h } else { ph }
-          match @CoreGraphics.CGImage::create_rgba8(rw, rh, bytes, premultiplied=true) {
+          match
+            @CoreGraphics.CGImage::create_rgba8(
+              rw,
+              rh,
+              bytes,
+              premultiplied=true,
+            ) {
             Some(cg) => {
               ops = 1
               match appkit_canvas_ensure_layer(st, w, h) {
@@ -515,13 +516,7 @@ fn appkit_canvas_paint(
   if emit_event {
     match st.emit {
       Some(emit) =>
-        emit(
-          Custom("rendered", [
-            Num(ops.to_double()),
-            Num(w),
-            Num(h),
-          ]),
-        )
+        emit(Custom("rendered", [Num(ops.to_double()), Num(w), Num(h)]))
       None => ()
     }
   }
@@ -540,7 +535,9 @@ pub fn register_canvas_view(
     @UiCanvas.CANVAS_VIEW_NAME,
     @UiHostCore.HostCustomViewSpec::make(
       create=fn() {
-        let (id, view) = surface.create_custom_view(name=@UiCanvas.CANVAS_VIEW_NAME)
+        let (id, view) = surface.create_custom_view(
+          name=@UiCanvas.CANVAS_VIEW_NAME,
+        )
         view.set_wants_layer(true)
         states[id] = AppKitCanvasState::new(view)
         id

@@ -207,9 +207,7 @@ test "UiHostSession ID inspection helpers and global event sink work without per
   )
   let session = @UiHost.UiHostSession::new(mock.host_ops())
   let seen : Array[(Int32, @UiHostCore.HostEvent)] = []
-  session.set_global_event_sink(
-    Some(fn(nid, ev) { seen.push((nid, ev)) }),
-  )
+  session.set_global_event_sink(Some(fn(nid, ev) { seen.push((nid, ev)) }))
 
   session.begin_batch()
   let box = session.create_node(VStack)
@@ -235,8 +233,12 @@ test "UiHostSession ID inspection helpers and global event sink work without per
 
   let sub1 : Array[(Int32, @UiHostCore.HostEvent)] = []
   let sub2 : Array[(Int32, @UiHostCore.HostEvent)] = []
-  let unsub1 = session.add_global_event_sink(fn(nid, ev) { sub1.push((nid, ev)) })
-  let unsub2 = session.add_global_event_sink(fn(nid, ev) { sub2.push((nid, ev)) })
+  let unsub1 = session.add_global_event_sink(fn(nid, ev) {
+    sub1.push((nid, ev))
+  })
+  let unsub2 = session.add_global_event_sink(fn(nid, ev) {
+    sub2.push((nid, ev))
+  })
   mock.click(mock_btn)
   assert_eq(seen.length(), 2)
   assert_eq(sub1, [(btn, Press)])

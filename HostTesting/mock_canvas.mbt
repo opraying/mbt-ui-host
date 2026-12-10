@@ -150,13 +150,7 @@ fn mock_canvas_paint(st : MockCanvasState, emit_event : Bool) -> Int32 {
   if emit_event {
     match st.emit {
       Some(emit) =>
-        emit(
-          Custom("rendered", [
-            Num(ops.to_double()),
-            Num(w),
-            Num(h),
-          ]),
-        )
+        emit(Custom("rendered", [Num(ops.to_double()), Num(w), Num(h)]))
       None => ()
     }
   }

@@ -16,6 +16,10 @@ pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) ->
 
 pub fn register_gpu_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
+pub fn register_video_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+
 // Errors
 
 // Types and methods

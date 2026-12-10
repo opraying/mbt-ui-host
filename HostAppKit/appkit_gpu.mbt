@@ -161,7 +161,7 @@ pub fn register_gpu_view(
   let states : Map[Int32, AppKitGpuState] = Map([])
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
-  let registry : AppKitGpuRegistry = { states, has_device }
+  let registry : AppKitGpuRegistry = { states, has_device, }
 
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,
@@ -415,11 +415,7 @@ pub fn register_gpu_view(
       }
     }),
   )
-  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(
-    name,
-    _target,
-    _arg,
-  ) {
+  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(name, _target, _arg) {
     match name {
       "gpu:info" =>
         Ok(

@@ -52,7 +52,11 @@ test "HostTesting register_default_plugins runs canvas and gpu views together" {
     Ok(Str("rgba8unorm-srgb")),
   )
   assert_eq(
-    session.run_op("present_rgba", target_id=gpu, arg=Bytes(b"\xFF\x00\x00\xFF")),
+    session.run_op(
+      "present_rgba",
+      target_id=gpu,
+      arg=Bytes(b"\xFF\x00\x00\xFF"),
+    ),
     Ok(Bool(true)),
   )
   assert_eq(session.run_op("clear", target_id=gpu), Ok(Bool(true)))
