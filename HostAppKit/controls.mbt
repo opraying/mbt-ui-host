@@ -263,13 +263,31 @@ fn dispatch_container_pan_mouse(
 }
 
 ///|
+let overflow_hit_views : Map[Int64, Bool] = Map([])
+
+///|
+let overflow_hit_subview_scans : Ref[Int32] = { val: 0, }
+
+///|
+fn set_view_has_overflow_hit(view : @AppKit.NSView, has : Bool) -> Unit {
+  let key = view.as_object().raw_ptr().addr()
+  if has {
+    overflow_hit_views[key] = true
+  } else {
+    overflow_hit_views.remove(key)
+  }
+}
+
+///|
 /// CSS `overflow: visible` hit-testing for flipped AppKit containers and
 /// interactive views. Default `-[NSView hitTest:]` rejects points outside
 /// `self.frame` before recursing into subviews, which breaks clicks on
 /// `absolute` dropdown menus and popovers extending past their parent's box.
-/// When `Obc2ViewOverlay` is installed (non-Auto `PointerEvents` or active
-/// `CALayer.transform`), its C `hitTest:` handles the view directly and only
-/// delegates to `super` for untransformed `Auto` views.
+///
+/// To keep 60–120 Hz scroll/hover hit-testing O(depth) instead of walking
+/// offscreen siblings, any `!in_bounds` container whose subtree has NO
+/// overflowing descendant (`overflow_hit_views`) prunes immediately in O(1)
+/// without touching `subviews()`.
 fn container_overflow_hit_test(
   view : @AppKit.NSView,
   point : @CoreFoundation.CGPoint,
@@ -283,14 +301,24 @@ fn container_overflow_hit_test(
     local_pt.x <= b.origin.x + b.size.width &&
     local_pt.y >= b.origin.y &&
     local_pt.y <= b.origin.y + b.size.height
-  let clips = view.clips_to_bounds() ||
-    (match view.layer() {
-      Some(l) => l.masks_to_bounds()
-      None => false
-    })
-  if clips && !in_bounds {
-    return None
+  if !in_bounds {
+    if overflow_hit_views.is_empty() {
+      return None
+    }
+    let key = view.as_object().raw_ptr().addr()
+    if !overflow_hit_views.contains(key) {
+      return None
+    }
+    let clips = view.clips_to_bounds() ||
+      (match view.layer() {
+        Some(l) => l.masks_to_bounds()
+        None => false
+      })
+    if clips {
+      return None
+    }
   }
+  overflow_hit_subview_scans.val += 1
   let subs = view.subviews()
   let count = subs.len()
   for i = count - 1; i >= 0; i = i - 1 {

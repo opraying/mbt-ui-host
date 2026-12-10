@@ -822,6 +822,9 @@ fn AppKitSurface::detach_node_inner(
     }
     node.parent_id = -1
     self.mark_ancestor_row_button_ax_dirty(old_parent_id)
+    if old_parent_id > 0 {
+      self.sync_overflow_hit_upward(old_parent_id)
+    }
   }
   focusable_view(node).set_next_key_view(None)
   self.key_view_loop_dirty = true
@@ -974,6 +977,13 @@ fn AppKitSurface::insert_before_nodes(
   if child.kind == RowButton && child.aria_label.is_empty() {
     self.mark_row_button_ax_dirty(child_id)
   }
+  if parent_id > 0 &&
+    (
+      parent.has_overflow_hit_descendant ||
+      child_overflows_parent_frame(parent, child)
+    ) {
+    self.sync_overflow_hit_upward(parent_id)
+  }
   if child.view.window() is None && parent.content_view.window() is Some(_) {
     self.pending_attaches.push((parent_id, child_id))
   } else {
@@ -1012,6 +1022,8 @@ fn AppKitSurface::destroy_node_inner(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_has_overflow_hit(node.view, false)
+  node.has_overflow_hit_descendant = false
   if node.user_scrolling && self.active_live_scrolls > 0 {
     self.active_live_scrolls -= 1
     node.user_scrolling = false
@@ -1124,6 +1136,8 @@ fn AppKitSurface::prepare_for_recycle(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_has_overflow_hit(node.view, false)
+  node.has_overflow_hit_descendant = false
   self.hovered_nodes.remove(node_id)
   focusable_view(node).set_next_key_view(None)
   self.key_view_loop_dirty = true

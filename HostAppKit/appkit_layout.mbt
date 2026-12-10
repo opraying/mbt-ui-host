@@ -320,6 +320,83 @@ fn apply_node_transform(node : AppKitNode) -> Unit {
 }
 
 ///|
+fn node_clips_hit_test(node : AppKitNode) -> Bool {
+  match node.kind {
+    Root | Scroll | Popover => true
+    _ => node.clips_to_bounds || node.clip_container is Some(_)
+  }
+}
+
+///|
+fn child_overflows_parent_frame(
+  parent : AppKitNode,
+  child : AppKitNode,
+) -> Bool {
+  if child.view.is_hidden() ||
+    child.pointer_events == @AppKit.PointerEvents::None_ {
+    return false
+  }
+  if child.has_overflow_hit_descendant {
+    return true
+  }
+  let cf = child.last_frame
+  if cf.w <= 0.0 || cf.h <= 0.0 {
+    return false
+  }
+  let pf = parent.last_frame
+  let tx = child.translate_x
+  let ty = child.translate_y
+  cf.x + tx < -0.5 ||
+  cf.y + ty < -0.5 ||
+  cf.x + cf.w + tx > pf.w + 0.5 ||
+  cf.y + cf.h + ty > pf.h + 0.5
+}
+
+///|
+fn AppKitSurface::compute_node_has_overflow_hit(
+  self : AppKitSurface,
+  node : AppKitNode,
+) -> Bool {
+  if node_clips_hit_test(node) ||
+    node.view.is_hidden() ||
+    node.pointer_events == @AppKit.PointerEvents::None_ ||
+    node.pointer_events == @AppKit.PointerEvents::BoxOnly {
+    return false
+  }
+  for cid in node.logical_children {
+    match self.nodes.get(cid) {
+      Some(c) => if child_overflows_parent_frame(node, c) { return true }
+      None => ()
+    }
+  }
+  false
+}
+
+///|
+fn AppKitSurface::sync_overflow_hit_upward(
+  self : AppKitSurface,
+  start_id : Int32,
+) -> Unit {
+  let mut cur_id = start_id
+  for _ in 0..<128 {
+    if cur_id <= 0 {
+      return
+    }
+    guard self.nodes.get(cur_id) is Some(node) else { return }
+    let next = self.compute_node_has_overflow_hit(node)
+    if next == node.has_overflow_hit_descendant {
+      return
+    }
+    node.has_overflow_hit_descendant = next
+    set_view_has_overflow_hit(node.view, next)
+    if node.parent_id == cur_id {
+      return
+    }
+    cur_id = node.parent_id
+  }
+}
+
+///|
 fn AppKitSurface::set_frame(
   self : AppKitSurface,
   node_id : Int32,
@@ -342,6 +419,19 @@ fn AppKitSurface::set_frame(
   let has_transform = appkit_node_has_transform(node)
   if pos_changed || size_changed {
     node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
+    if size_changed && !node.logical_children.is_empty() {
+      self.sync_overflow_hit_upward(node_id)
+    }
+    if node.parent_id > 0 {
+      match self.nodes.get(node.parent_id) {
+        Some(parent) =>
+          if parent.has_overflow_hit_descendant ||
+            child_overflows_parent_frame(parent, node) {
+            self.sync_overflow_hit_upward(node.parent_id)
+          }
+        None => ()
+      }
+    }
   }
   if has_transform && size_changed {
     apply_node_transform(node)

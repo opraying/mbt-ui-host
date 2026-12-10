@@ -1,4 +1,9 @@
 ///|
+fn view_has_overflow_hit(view : @AppKit.NSView) -> Bool {
+  overflow_hit_views.contains(view.as_object().raw_ptr().addr())
+}
+
+///|
 test "Wave4 Issue 1: elevated z-20 dropdown inside grid cell paints above sibling API key cell and wins hitTest" {
   let win = make_vibrant_window(
     title="Wave4 Issue1",
@@ -75,8 +80,15 @@ test "Wave4 Issue 1: elevated z-20 dropdown inside grid cell paints above siblin
     -1
   }
 
-  // Before popup opens, cell1 is behind cell3 (DOM order 1 < 3).
+  // Before popup opens, cell1 is behind cell3 (DOM order 1 < 3) and no container is marked overflowing.
   assert_true(subview_idx(grid_v, cell1_v) < subview_idx(grid_v, cell3_v))
+  let cell0_v = surface
+    .view_of(surface.node_by_testid("cell-workspace").unwrap())
+    .unwrap()
+  assert_false(view_has_overflow_hit(grid_v))
+  assert_false(view_has_overflow_hit(cell0_v))
+  assert_false(view_has_overflow_hit(cell1_v))
+  assert_false(view_has_overflow_hit(cell3_v))
 
   // Mount gal-region-menu (`absolute z-20 top-full`) covering cell3 (API key) below it!
   session.begin_batch()
@@ -88,8 +100,21 @@ test "Wave4 Issue 1: elevated z-20 dropdown inside grid cell paints above siblin
   session.insert_before(rel, menu)
   session.end_batch()
 
-  // cell1 MUST now be painted AFTER (above) cell3 in AppKit subviews!
+  // cell1 MUST now be painted AFTER (above) cell3 in AppKit subviews, and ONLY the
+  // overflowing ancestor chain (cell1, grid) is in `overflow_hit_views` — non-overflowing
+  // siblings (cell0, cell3) prune immediately on !in_bounds without scanning subviews!
   assert_true(subview_idx(grid_v, cell1_v) > subview_idx(grid_v, cell3_v))
+  assert_true(view_has_overflow_hit(cell1_v))
+  assert_true(view_has_overflow_hit(grid_v))
+  assert_false(view_has_overflow_hit(cell0_v))
+  assert_false(view_has_overflow_hit(cell3_v))
+
+  let scans_before = overflow_hit_subview_scans.val
+  assert_true(
+    cell0_v.hit_test(@CoreFoundation.CGPoint::new(500.0, 500.0)) is None,
+  )
+  assert_eq(overflow_hit_subview_scans.val, scans_before)
+
   let menu_v = surface
     .view_of(surface.node_by_testid("gal-region-menu").unwrap())
     .unwrap()
@@ -103,11 +128,14 @@ test "Wave4 Issue 1: elevated z-20 dropdown inside grid cell paints above siblin
   let hit_open = cv.hit_test(cv.convert_point_from_view(apikey_center_in_win))
   assert_true(hit_open == Some(menu_v))
 
-  // Unmount gal-region-menu -> DOM order restores cleanly AND API key receives hitTest again!
+  // Unmount gal-region-menu -> DOM order restores cleanly, overflow_hit_views clears,
+  // AND API key receives hitTest again!
   session.begin_batch()
   session.destroy_node(menu)
   session.end_batch()
   assert_true(subview_idx(grid_v, cell1_v) < subview_idx(grid_v, cell3_v))
+  assert_false(view_has_overflow_hit(cell1_v))
+  assert_false(view_has_overflow_hit(grid_v))
   let hit_closed = cv.hit_test(cv.convert_point_from_view(apikey_center_in_win))
   assert_true(hit_closed != Some(menu_v))
 
@@ -271,7 +299,9 @@ test "Wave4 Issue 3: Tab/Shift+Tab key-view loop skips disabled & parked views, 
     fit_screen=false,
   )
   let (surface, session) = mount_session(win)
-  assert_true(win.autorecalculates_key_view_loop())
+  // Authoritative explicit key-view loop: autorecalculatesKeyViewLoop stays false
+  // so window resize / setFrame never clobbers explicit DOM + tab_index order.
+  assert_false(win.autorecalculates_key_view_loop())
 
   let ws_events : Array[@UiHostCore.HostEvent] = []
   let email_events : Array[@UiHostCore.HostEvent] = []
@@ -450,6 +480,8 @@ test "Wave4 Issue 3: Tab/Shift+Tab key-view loop skips disabled & parked views, 
 
   // Positive tab_index=1 moves custom_node ahead of default tab_index=0 controls:
   // loop becomes custom_node -> ws_field -> email_field -> custom_node!
+  // Verify this explicit tab_index=1 order survives a subsequent window resize
+  // (no AppKit auto-recalc clobber on setFrame / Tab)!
   let tab1_vis : @FabricStyle.NodeVisuals = {
     ..base_vis,
     view: { ..base_vis.view, tab_index: Some(1), },
@@ -460,8 +492,47 @@ test "Wave4 Issue 3: Tab/Shift+Tab key-view loop skips disabled & parked views, 
     @FabricStyle.diff_visuals(Some(tab0_vis), tab1_vis).0,
   )
   surface.commit()
+  let sw_hid = surface.node_by_testid("ax-switch").unwrap()
+  let sw_ctrl = surface.nodes.get(sw_hid).unwrap().switch_.unwrap().as_nsview()
+  let after_email = if sw_ctrl.can_become_key_view() {
+    sw_ctrl
+  } else {
+    custom_node.view
+  }
   assert_true(custom_node.view.next_valid_key_view() == Some(ws_field))
   assert_true(ws_field.next_valid_key_view() == Some(email_field))
+  assert_true(email_field.next_valid_key_view() == Some(after_email))
+  assert_true(sw_ctrl.next_valid_key_view() == Some(custom_node.view))
+
+  // Resize window AFTER setting tab_index=1 -> key-view loop must NOT be clobbered!
+  win.set_content_size(@CoreFoundation.CGSize::new(760.0, 400.0))
+  assert_true(custom_node.view.next_valid_key_view() == Some(ws_field))
+  assert_true(ws_field.next_valid_key_view() == Some(email_field))
+  assert_true(email_field.next_valid_key_view() == Some(after_email))
+  assert_true(sw_ctrl.next_valid_key_view() == Some(custom_node.view))
+  win.select_key_view_following_view(custom_node.view)
+  assert_true(ws_field.is_first_responder_or_field_editor())
+  match
+    @AppKit.NSEvent::key_event_with_type(
+      @AppKit.NSEventType::key_down(),
+      location=@CoreFoundation.CGPoint::new(0.0, 0.0),
+      modifier_flags=@Objc2Runtime.Bitflags::empty(),
+      timestamp=5.2,
+      window_number=win.window_number(),
+      context=None,
+      characters="\t",
+      characters_ignoring_modifiers="\t",
+      is_a_repeat=false,
+      key_code=48,
+    ) {
+    Some(tab_ev2) =>
+      match win.first_responder() {
+        Some(r) => r.key_down(tab_ev2)
+        None => fail("expected first responder on ws_field after resize")
+      }
+    None => fail("failed to build Tab NSEvent")
+  }
+  assert_true(email_field.is_first_responder_or_field_editor())
 
   // tab_index=-1 removes custom_node from key view loop cleanly!
   let tab_neg_vis : @FabricStyle.NodeVisuals = {
@@ -520,6 +591,56 @@ test "Wave4 Issue 3: Tab/Shift+Tab key-view loop skips disabled & parked views, 
   assert_false(
     @AppKit.NSAccessibility::from_object(sw_host.as_object()).is_accessibility_element(),
   )
+
+  // 5. Clearing role / aria-selected / aria-label and recycling resets NSAccessibility cleanly!
+  session.begin_batch()
+  let ax_box = session.create_node(VStack)
+  session.set_prop(ax_box, TestId("ax-reset-box"))
+  session.set_prop(ax_box, CustomProp("role", Str("button")))
+  session.set_prop(ax_box, CustomProp("aria-label", Str("Temp action")))
+  session.set_prop(ax_box, CustomProp("aria-selected", Str("true")))
+  session.insert_before(col, ax_box)
+  session.end_batch()
+
+  let ax_box_hid = surface.node_by_testid("ax-reset-box").unwrap()
+  let ax_box_v = surface.view_of(ax_box_hid).unwrap()
+  let ax_box_a11y = @AppKit.NSAccessibility::from_object(ax_box_v.as_object())
+  assert_true(ax_box_a11y.is_accessibility_element())
+  assert_eq(ax_box_a11y.accessibility_role(), Some("AXButton"))
+  assert_eq(ax_box_a11y.accessibility_label(), Some("Temp action"))
+  assert_true(ax_box_a11y.is_accessibility_selected())
+
+  // Clear via remove_prop -> container returns to non-element with cleared role/label/selected
+  session.begin_batch()
+  session.remove_prop(ax_box, "custom:role")
+  session.remove_prop(ax_box, "custom:aria-label")
+  session.remove_prop(ax_box, "custom:aria-selected")
+  session.end_batch()
+  assert_false(ax_box_a11y.is_accessibility_element())
+  assert_true(ax_box_a11y.accessibility_role() != Some("AXButton"))
+  assert_true(ax_box_a11y.accessibility_label() is None)
+  assert_false(ax_box_a11y.is_accessibility_selected())
+
+  // Set again, recycle VStack via destroy_node + create_node -> zero leaked ARIA state!
+  session.begin_batch()
+  session.set_prop(ax_box, CustomProp("role", Str("button")))
+  session.set_prop(ax_box, CustomProp("aria-label", Str("Leaked?")))
+  session.set_prop(ax_box, CustomProp("aria-selected", Str("true")))
+  session.end_batch()
+  assert_true(ax_box_a11y.is_accessibility_element())
+  session.begin_batch()
+  session.destroy_node(ax_box)
+  session.end_batch()
+  session.begin_batch()
+  let ax_box2 = session.create_node(VStack)
+  session.set_prop(ax_box2, TestId("ax-reset-box-2"))
+  session.insert_before(col, ax_box2)
+  session.end_batch()
+  assert_eq(surface.node_by_testid("ax-reset-box-2"), Some(ax_box_hid))
+  assert_false(ax_box_a11y.is_accessibility_element())
+  assert_true(ax_box_a11y.accessibility_role() != Some("AXButton"))
+  assert_true(ax_box_a11y.accessibility_label() is None)
+  assert_false(ax_box_a11y.is_accessibility_selected())
 
   session.dispose()
   surface.close()

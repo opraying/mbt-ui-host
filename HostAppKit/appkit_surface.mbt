@@ -74,6 +74,7 @@ priv struct AppKitNode {
   mut transform_ops : Array[@TailwindTokens.TransformOp]
   mut transform_origin : String?
   mut clips_to_bounds : Bool
+  mut has_overflow_hit_descendant : Bool
   mut image_fit : @UiHostCore.ImageFit
   mut loaded_image : @AppKit.NSImage?
   mut cover_layer : @QuartzCore.CALayer?
@@ -325,6 +326,7 @@ fn make_base_node(
     transform_ops: [],
     transform_origin: None,
     clips_to_bounds: false,
+    has_overflow_hit_descendant: false,
     image_fit: Contain,
     loaded_image: None,
     cover_layer: None,
@@ -432,9 +434,11 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   // Without an initial first responder AppKit focuses the first text field
   // (select-all highlight included) when the window is first shown. The root
   // container refuses first responder, so nothing is focused until the user
-  // or the app asks, like a web page.
+  // or the app asks, like a web page. Keep autorecalculatesKeyViewLoop false
+  // so `rebuild_key_view_loop()` stays the single authoritative key-view loop
+  // (preventing resize/frame updates from clobbering explicit tab_index order).
   window.set_initial_first_responder(Some(root_view))
-  window.set_autorecalculates_key_view_loop(true)
+  window.set_autorecalculates_key_view_loop(false)
   let b = content.bounds()
 
   let win_scale = {
@@ -1465,6 +1469,8 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   }
   match self.nodes.get(0) {
     Some(root) => {
+      set_view_has_overflow_hit(root.view, false)
+      root.has_overflow_hit_descendant = false
       root.children.clear()
       root.logical_children.clear()
       root.view.remove_from_superview()

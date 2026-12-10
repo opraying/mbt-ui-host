@@ -1347,6 +1347,10 @@ fn AppKitSurface::apply_visuals_on_node(
     if was_hidden != visuals.view.hidden {
       self.key_view_loop_dirty = true
       self.mark_ancestor_row_button_ax_dirty(node.id)
+      self.sync_overflow_hit_upward(node.id)
+      if node.parent_id > 0 {
+        self.sync_overflow_hit_upward(node.parent_id)
+      }
     }
     match node.outer_shadow_layer {
       Some(host) =>
@@ -1379,6 +1383,10 @@ fn AppKitSurface::apply_visuals_on_node(
     let mode = map_pointer_events_mode(visuals.view.pointer_events)
     if mode != node.pointer_events && node.view.set_pointer_events(mode) {
       node.pointer_events = mode
+      self.sync_overflow_hit_upward(node.id)
+      if node.parent_id > 0 {
+        self.sync_overflow_hit_upward(node.parent_id)
+      }
     }
   }
   if full || !(patch.cursor is Keep) {
@@ -1538,11 +1546,15 @@ fn AppKitSurface::apply_visuals_on_node(
           visuals.view.corner_radii,
           target.is_flipped(),
         )
+        let prev_clips = node.clips_to_bounds
         node.corner_radius = rad
         node.corner_mask = mask
         node.corner_curve = curve
         node.clips_to_bounds = visuals.view.clips
         sync_appkit_clipping_and_corners(node)
+        if prev_clips != node.clips_to_bounds {
+          self.sync_overflow_hit_upward(node.id)
+        }
       }
       if full || !(patch.backdrop_filter is Keep) {
         let amounts = backdrop_filter_amounts(visuals.view.backdrop_filter)

@@ -393,6 +393,10 @@ fn AppKitSurface::sync_node_accessibility(
       ),
     )
     ax.set_accessibility_subrole(None)
+  } else if !is_native_control_kind(node.kind) {
+    ax.set_accessibility_element(false)
+    ax.set_accessibility_role(None)
+    ax.set_accessibility_subrole(None)
   }
   if !node.aria_label.is_empty() {
     let ns = @Foundation.NSString::of(node.aria_label)
@@ -402,6 +406,8 @@ fn AppKitSurface::sync_node_accessibility(
     }
   } else if node.kind == RowButton {
     node.derived_ax_label = ""
+    ax.set_accessibility_label(None)
+    ax.set_accessibility_title(None)
     self.mark_row_button_ax_dirty(node.id)
   } else if !is_native_control_kind(node.kind) {
     ax.set_accessibility_label(None)
@@ -427,7 +433,10 @@ fn AppKitSurface::sync_node_accessibility(
   match node.aria_selected {
     "true" => ax.set_accessibility_selected(true)
     "false" => ax.set_accessibility_selected(false)
-    _ => ()
+    _ =>
+      if !is_native_control_kind(node.kind) {
+        ax.set_accessibility_selected(false)
+      }
   }
   ax.set_accessibility_enabled(!node.disabled)
 }
@@ -489,19 +498,11 @@ fn AppKitSurface::collect_key_view_candidates(
 ///|
 fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
   self.key_view_loop_dirty = false
-  // Flush any pending AppKit auto-recalc BEFORE applying our explicit DOM +
-  // tab_index chain so the first Tab press does not run recalculateKeyViewLoop
-  // and clobber our nextKeyView pointers.
-  match self.window {
-    Some(win) =>
-      if win.autorecalculates_key_view_loop() {
-        win.recalculate_key_view_loop()
-      }
-    None => ()
-  }
-  for _, n in self.nodes {
-    if n.id != 0 {
-      focusable_view(n).set_next_key_view(None)
+  // Clear only previously linked key-view members (O(K), not O(all_nodes)).
+  for old_id in self.key_view_loop_members {
+    match self.nodes.get(old_id) {
+      Some(old_node) => focusable_view(old_node).set_next_key_view(None)
+      None => ()
     }
   }
   self.key_view_loop_members.clear()
