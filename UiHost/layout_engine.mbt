@@ -2138,7 +2138,9 @@ fn[Node] readonly_layout_style_for(
   vh : Double,
 ) -> (@Taffy.LayoutStyle, @Taffy.LayoutStyle?) {
   let effective_resolved : @Taffy.LayoutStyle? = if (
-      live.resolved_layout is None || live.node_style_dirty
+      live.resolved_layout is None ||
+      live.node_style_dirty ||
+      live.last_style_epoch != style_state.style_epoch
     ) &&
     (!live.class_name.is_empty() || live.chrome_override is Some(_)) {
     let base_inh : @FabricStyle.InheritedContext = {

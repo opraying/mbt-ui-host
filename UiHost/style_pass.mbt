@@ -288,6 +288,7 @@ priv struct StyleState[Node] {
   mut last_vh : Double
   mut dirty : Bool
   mut full_dirty : Bool
+  mut style_epoch : UInt64
   mut defer_visuals_until_post_layout : Bool
   mut focus_within_tracked_count : Int32
   mut patches_applied : Int32
@@ -321,12 +322,20 @@ fn[Node] StyleState::new(
     last_vh: -1.0,
     dirty: false,
     full_dirty: true,
+    style_epoch: 1UL,
     defer_visuals_until_post_layout: false,
     focus_within_tracked_count: 0,
     patches_applied: 0,
     pending_tx_anim: None,
     active_pan_id: None,
   }
+}
+
+///|
+fn[Node] mark_full_style_dirty(style_state : StyleState[Node]) -> Unit {
+  style_state.full_dirty = true
+  style_state.dirty = true
+  style_state.style_epoch += 1UL
 }
 
 ///|
@@ -1178,8 +1187,10 @@ fn[Node] resolve_style_subtree(
     if live.disposed {
       continue
     }
+    let epoch_stale = live.last_style_epoch != style_state.style_epoch
     // G-01 fast path: skip completely untouched subtrees in O(1).
     if !force_subtree &&
+      !epoch_stale &&
       !parent_pos_dirty &&
       !live.node_style_dirty &&
       !live.descendant_style_dirty {
@@ -1217,7 +1228,7 @@ fn[Node] resolve_style_subtree(
     }
     // Descendant-only dirty fast path: skip resolving `live` itself and walk
     // straight into its children with cached inherited context.
-    if !force_subtree && !live.node_style_dirty && !pos_changed {
+    if !force_subtree && !epoch_stale && !live.node_style_dirty && !pos_changed {
       let child_pos_dirty = live.children_pos_dirty
       live.descendant_style_dirty = false
       live.children_pos_dirty = false
@@ -1245,6 +1256,7 @@ fn[Node] resolve_style_subtree(
       continue
     }
     let prev_child_inherited = live.last_child_inherited
+    let prev_passthrough_inherited = live.last_passthrough_inherited
     let prev_scope = live.last_scope
     let prev_ancestor_styled = live.last_ancestor_styled
     let child_pos_dirty = live.children_pos_dirty
@@ -1252,6 +1264,7 @@ fn[Node] resolve_style_subtree(
     live.descendant_style_dirty = false
     live.children_pos_dirty = false
     live.last_ancestor_styled = ancestor_styled
+    live.last_style_epoch = style_state.style_epoch
     let has_rich = live.props.get("custom:__rich_runs")
       is Some(CustomProp(_, Str(raw_rich))) &&
       !raw_rich.is_empty()
@@ -1265,6 +1278,7 @@ fn[Node] resolve_style_subtree(
     if !self_styled && !apply_inherited_label {
       live.last_node_inherited = None
       live.last_child_inherited = None
+      live.last_passthrough_inherited = Some(node_inherited)
       live.last_pos_mask = pos_mask
       live.last_scope = node_scope
       let mut reset_affects_layout = false
@@ -1333,7 +1347,9 @@ fn[Node] resolve_style_subtree(
       }
       update_node_tracked_states(host, style_state, ensure_listener, live, 0U)
       let child_force = force_subtree ||
+        epoch_stale ||
         prev_child_inherited is Some(_) ||
+        prev_passthrough_inherited != Some(node_inherited) ||
         prev_scope != node_scope ||
         prev_ancestor_styled != ancestor_styled
       if !live.children.is_empty() {
@@ -1356,6 +1372,7 @@ fn[Node] resolve_style_subtree(
       }
       continue
     }
+    live.last_passthrough_inherited = None
     let (node_layout_changed, child_inherited) = resolve_single_styled_node(
       host,
       style_state,
@@ -1372,6 +1389,7 @@ fn[Node] resolve_style_subtree(
       layout_changed = true
     }
     let child_force = force_subtree ||
+      epoch_stale ||
       prev_child_inherited != Some(child_inherited) ||
       prev_scope != node_scope
     if !live.children.is_empty() {
@@ -1431,6 +1449,7 @@ fn[Node] run_targeted_style_pass(
   }
   let prev_child_inherited = live.last_child_inherited
   live.node_style_dirty = false
+  live.last_style_epoch = style_state.style_epoch
   let (layout_changed, child_inherited) = resolve_single_styled_node(
     host,
     style_state,
@@ -1479,8 +1498,7 @@ fn[Node] run_style_pass(
   if viewport_changed {
     style_state.last_vw = vw
     style_state.last_vh = vh
-    style_state.full_dirty = true
-    style_state.dirty = true
+    mark_full_style_dirty(style_state)
   }
   if !style_state.dirty &&
     !style_state.full_dirty &&

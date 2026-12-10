@@ -929,3 +929,374 @@ test "B-P1-16: interleaved 2-session begin_batch/end_batch/dispose preserves act
 
   session2.dispose()
 }
+
+///|
+test "G-01 keep_alive: parked subtree receives updated design tokens, CSS vars, accent color, and border radius on unpark" {
+  let base_design = @TailwindTokens.cupertino_glass_design_system().extend_spec(
+    name="keep-alive-base",
+    tokens_patch={
+      ..@TailwindTokens.DesignTokensPatch::empty(),
+      light: Some(
+        Map([
+          ("primary", @TailwindTokens.rgba_u32(0, 122, 255, a=255)),
+          ("accent", @TailwindTokens.rgba_u32(0, 122, 255, a=255)),
+        ]),
+      ),
+      radii: Some(Map([("md", 8.0), ("control", 8.0)])),
+      numbers: Some(Map([("radius-control", 8.0)])),
+      vars: Some(Map([("accent", "#007aff")])),
+    },
+  )
+  let rose_sharp_design = base_design.extend_spec(
+    name="keep-alive-rose-sharp",
+    tokens_patch={
+      ..@TailwindTokens.DesignTokensPatch::empty(),
+      light: Some(
+        Map([
+          ("primary", @TailwindTokens.rgba_u32(225, 29, 72, a=255)),
+          ("accent", @TailwindTokens.rgba_u32(225, 29, 72, a=255)),
+        ]),
+      ),
+      radii: Some(Map([("md", 0.0), ("control", 0.0)])),
+      numbers: Some(Map([("radius-control", 0.0)])),
+      vars: Some(Map([("accent", "#e11d48")])),
+    },
+  )
+  let emerald_design = base_design.extend_spec(name="keep-alive-emerald", tokens_patch={
+    ..@TailwindTokens.DesignTokensPatch::empty(),
+    light: Some(
+      Map([
+        ("primary", @TailwindTokens.rgba_u32(22, 163, 74, a=255)),
+        ("accent", @TailwindTokens.rgba_u32(22, 163, 74, a=255)),
+      ]),
+    ),
+    radii: Some(Map([("md", 12.0), ("control", 12.0)])),
+    numbers: Some(Map([("radius-control", 12.0)])),
+    vars: Some(Map([("accent", "#16a34a")])),
+  })
+
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=640.0,
+    viewport_h=480.0,
+  )
+  let dev = @HostTesting.TestDevice::new()
+  dev.hub().set_design_system(base_design)
+  let session = @UiHost.UiHostSession::new(mock.host_ops(), device=dev.hub())
+
+  // Mount root with Tab A (active) and Tab B (same-mode container `flex flex-col`
+  // whose `child_inherited` does NOT change when accent/radius tokens change).
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col w-full h-full")
+
+  let tab_a = session.create_node(VStack)
+  session.set_class(tab_a, "flex flex-col")
+  let tab_a_panel = session.create_node(VStack)
+  session.set_class(tab_a_panel, "flex flex-col p-2")
+  let tab_a_btn = session.create_node(RowButton)
+  session.set_prop(tab_a_btn, TestId("tab-a-btn"))
+  session.set_class(tab_a_btn, "h-10 w-[120px] bg-primary rounded-md")
+
+  let tab_b = session.create_node(VStack)
+  session.set_class(tab_b, "flex flex-col")
+  let tab_b_panel = session.create_node(VStack)
+  session.set_class(tab_b_panel, "flex flex-col p-2")
+  let tab_b_btn = session.create_node(RowButton)
+  session.set_prop(tab_b_btn, TestId("tab-b-btn"))
+  session.set_class(tab_b_btn, "h-10 w-[120px] bg-primary rounded-md")
+  let tab_b_var = session.create_node(VStack)
+  session.set_prop(tab_b_var, TestId("tab-b-var"))
+  session.set_class(
+    tab_b_var, "h-8 w-[80px] bg-(--accent) rounded-(--radius-control)",
+  )
+
+  session.insert_before(session.root_id(), root_col)
+  session.insert_before(root_col, tab_a)
+  session.insert_before(tab_a, tab_a_panel)
+  session.insert_before(tab_a_panel, tab_a_btn)
+  session.insert_before(root_col, tab_b)
+  session.insert_before(tab_b, tab_b_panel)
+  session.insert_before(tab_b_panel, tab_b_btn)
+  session.insert_before(tab_b_panel, tab_b_var)
+  session.end_batch()
+
+  let a_btn_nid = mock.node_by_testid("tab-a-btn").unwrap()
+  let b_btn_nid = mock.node_by_testid("tab-b-btn").unwrap()
+  let b_var_nid = mock.node_by_testid("tab-b-var").unwrap()
+
+  // Initial base design: blue accent (0, 122, 255) & 8px radius
+  let b_btn_init = mock.visuals_of(b_btn_nid).unwrap()
+  assert_eq(b_btn_init.view.background.r(), 0)
+  assert_eq(b_btn_init.view.background.g(), 122)
+  assert_eq(b_btn_init.view.background.b(), 255)
+  assert_eq(b_btn_init.view.corner_radii.unwrap().tl, 8.0)
+
+  let b_var_init = mock.visuals_of(b_var_nid).unwrap()
+  assert_eq(b_var_init.view.background.r(), 0)
+  assert_eq(b_var_init.view.background.g(), 122)
+  assert_eq(b_var_init.view.background.b(), 255)
+  assert_eq(b_var_init.view.corner_radii.unwrap().tl, 8.0)
+
+  // Park Tab B (keep_alive detach without destroy) and flush
+  session.begin_batch()
+  session.detach_node(tab_b)
+  session.end_batch()
+
+  // Update design tokens & CSS vars while Tab B is parked (same light mode, unchanged root color/font)
+  dev.hub().set_design_system(rose_sharp_design)
+  let a_btn_rose = mock.visuals_of(a_btn_nid).unwrap()
+  assert_eq(a_btn_rose.view.background.r(), 225)
+  assert_eq(a_btn_rose.view.background.g(), 29)
+  assert_eq(a_btn_rose.view.background.b(), 72)
+
+  // Unpark Tab B (park Tab A) and flush -> Tab B's deeply nested descendants MUST update immediately!
+  session.begin_batch()
+  session.detach_node(tab_a)
+  session.insert_before(root_col, tab_b)
+  session.end_batch()
+
+  let b_btn_after = mock.visuals_of(b_btn_nid).unwrap()
+  assert_eq(b_btn_after.view.background.r(), 225)
+  assert_eq(b_btn_after.view.background.g(), 29)
+  assert_eq(b_btn_after.view.background.b(), 72)
+  let b_btn_rad = match b_btn_after.view.corner_radii {
+    Some(cr) => cr.tl
+    None => 0.0
+  }
+  assert_eq(b_btn_rad, 0.0)
+
+  let b_var_after = mock.visuals_of(b_var_nid).unwrap()
+  assert_eq(b_var_after.view.background.r(), 225)
+  assert_eq(b_var_after.view.background.g(), 29)
+  assert_eq(b_var_after.view.background.b(), 72)
+  let b_var_rad = match b_var_after.view.corner_radii {
+    Some(cr) => cr.tl
+    None => 0.0
+  }
+  assert_eq(b_var_rad, 0.0)
+
+  // Reverse direction via direct `set_design_system`: update while Tab A is parked, then unpark Tab A
+  session.set_design_system(emerald_design)
+  session.begin_batch()
+  session.detach_node(tab_b)
+  session.insert_before(root_col, tab_a)
+  session.end_batch()
+
+  let a_btn_emerald = mock.visuals_of(a_btn_nid).unwrap()
+  assert_eq(a_btn_emerald.view.background.r(), 22)
+  assert_eq(a_btn_emerald.view.background.g(), 163)
+  assert_eq(a_btn_emerald.view.background.b(), 74)
+  assert_eq(a_btn_emerald.view.corner_radii.unwrap().tl, 12.0)
+
+  session.dispose()
+}
+
+///|
+test "G-01 keep_alive: nested double-park updates outer tab and later-unparked inner sub-panel" {
+  let base_design = @TailwindTokens.cupertino_glass_design_system().extend_spec(
+    name="double-park-base",
+    tokens_patch={
+      ..@TailwindTokens.DesignTokensPatch::empty(),
+      light: Some(
+        Map([("primary", @TailwindTokens.rgba_u32(0, 122, 255, a=255))]),
+      ),
+      radii: Some(Map([("md", 8.0)])),
+    },
+  )
+  let updated_design = base_design.extend_spec(name="double-park-rose", tokens_patch={
+    ..@TailwindTokens.DesignTokensPatch::empty(),
+    light: Some(
+      Map([("primary", @TailwindTokens.rgba_u32(225, 29, 72, a=255))]),
+    ),
+    radii: Some(Map([("md", 0.0)])),
+  })
+
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=500.0,
+    viewport_h=400.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops(), design=base_design)
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col w-full h-full")
+  let tab_b = session.create_node(VStack)
+  session.set_class(tab_b, "flex flex-col")
+  let panel = session.create_node(VStack)
+  session.set_class(panel, "flex flex-col")
+  let direct_btn = session.create_node(RowButton)
+  session.set_prop(direct_btn, TestId("dp-direct-btn"))
+  session.set_class(direct_btn, "h-9 w-[100px] bg-primary rounded-md")
+
+  let sub_panel_c = session.create_node(VStack)
+  session.set_class(sub_panel_c, "flex flex-col")
+  let deep_btn = session.create_node(RowButton)
+  session.set_prop(deep_btn, TestId("dp-deep-btn"))
+  session.set_class(deep_btn, "h-9 w-[100px] bg-primary rounded-md")
+
+  session.insert_before(session.root_id(), root_col)
+  session.insert_before(root_col, tab_b)
+  session.insert_before(tab_b, panel)
+  session.insert_before(panel, direct_btn)
+  session.insert_before(panel, sub_panel_c)
+  session.insert_before(sub_panel_c, deep_btn)
+  session.end_batch()
+
+  let direct_nid = mock.node_by_testid("dp-direct-btn").unwrap()
+  let deep_nid = mock.node_by_testid("dp-deep-btn").unwrap()
+  assert_eq(mock.visuals_of(direct_nid).unwrap().view.background.b(), 255)
+  assert_eq(mock.visuals_of(deep_nid).unwrap().view.background.b(), 255)
+
+  // Park inner Sub-panel C first, then park outer Tab B
+  session.begin_batch()
+  session.detach_node(sub_panel_c)
+  session.end_batch()
+  session.begin_batch()
+  session.detach_node(tab_b)
+  session.end_batch()
+
+  // Update theme while BOTH Tab B and Sub-panel C are parked
+  session.set_design_system(updated_design)
+
+  // Unpark outer Tab B -> Tab B and direct_btn update cleanly
+  session.begin_batch()
+  session.insert_before(root_col, tab_b)
+  session.end_batch()
+
+  let direct_after = mock.visuals_of(direct_nid).unwrap()
+  assert_eq(direct_after.view.background.r(), 225)
+  assert_eq(direct_after.view.background.g(), 29)
+  assert_eq(direct_after.view.background.b(), 72)
+
+  // Unpark inner Sub-panel C later -> Sub-panel C and deep_btn ALSO update cleanly!
+  session.begin_batch()
+  session.insert_before(panel, sub_panel_c)
+  session.end_batch()
+
+  let deep_after = mock.visuals_of(deep_nid).unwrap()
+  assert_eq(deep_after.view.background.r(), 225)
+  assert_eq(deep_after.view.background.g(), 29)
+  assert_eq(deep_after.view.background.b(), 72)
+  let deep_rad = match deep_after.view.corner_radii {
+    Some(cr) => cr.tl
+    None => 0.0
+  }
+  assert_eq(deep_rad, 0.0)
+
+  session.dispose()
+}
+
+///|
+test "G-01 keep_alive: parked subtree updates responsive layout on viewport resize and reparenting across inherited/scoped parents" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=900.0,
+    viewport_h=600.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  let scope_a_design = @TailwindTokens.default_design_system().extend_spec(
+    name="scope-a",
+    tokens_patch={
+      ..@TailwindTokens.DesignTokensPatch::empty(),
+      light: Some(
+        Map([("primary", @TailwindTokens.rgba_u32(37, 99, 235, a=255))]),
+      ),
+    },
+  )
+  let scope_b_design = @TailwindTokens.default_design_system().extend_spec(
+    name="scope-b",
+    tokens_patch={
+      ..@TailwindTokens.DesignTokensPatch::empty(),
+      light: Some(
+        Map([("primary", @TailwindTokens.rgba_u32(234, 88, 12, a=255))]),
+      ),
+    },
+  )
+  session.set_scoped_design_system("scope-a", scope_a_design)
+  session.set_scoped_design_system("scope-b", scope_b_design)
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col w-full h-full")
+
+  // 1) Responsive card inside parked tab
+  let resp_tab = session.create_node(VStack)
+  session.set_class(resp_tab, "flex flex-col")
+  let resp_card = session.create_node(VStack)
+  session.set_prop(resp_card, TestId("resp-card"))
+  session.set_class(resp_card, "w-[120px] md:w-[320px] h-[40px] shrink-0")
+
+  // 2) Unstyled wrapper moved between inherited text-color parents
+  let parent_red = session.create_node(VStack)
+  session.set_class(parent_red, "text-red-500")
+  let parent_emerald = session.create_node(VStack)
+  session.set_class(parent_emerald, "text-emerald-500")
+  let unstyled_wrap = session.create_node(VStack)
+  let inh_lbl = session.create_node(Label)
+  session.set_prop(inh_lbl, TestId("reparent-inh-lbl"))
+  session.set_prop(inh_lbl, Text("Moved"))
+
+  // 3) Scoped subtree moved between scope-a and scope-b
+  let scope_a_box = session.create_node(VStack)
+  session.set_prop(scope_a_box, CustomProp("theme_scope", Str("scope-a")))
+  let scope_b_box = session.create_node(VStack)
+  session.set_prop(scope_b_box, CustomProp("theme_scope", Str("scope-b")))
+  let scoped_wrap = session.create_node(VStack)
+  let scoped_chip = session.create_node(VStack)
+  session.set_prop(scoped_chip, TestId("reparent-scoped-chip"))
+  session.set_class(scoped_chip, "w-[40px] h-[20px] bg-primary")
+
+  session.insert_before(session.root_id(), root_col)
+  session.insert_before(root_col, resp_tab)
+  session.insert_before(resp_tab, resp_card)
+  session.insert_before(root_col, parent_red)
+  session.insert_before(root_col, parent_emerald)
+  session.insert_before(parent_red, unstyled_wrap)
+  session.insert_before(unstyled_wrap, inh_lbl)
+  session.insert_before(root_col, scope_a_box)
+  session.insert_before(root_col, scope_b_box)
+  session.insert_before(scope_a_box, scoped_wrap)
+  session.insert_before(scoped_wrap, scoped_chip)
+  session.end_batch()
+
+  let resp_nid = mock.node_by_testid("resp-card").unwrap()
+  let inh_nid = mock.node_by_testid("reparent-inh-lbl").unwrap()
+  let scoped_nid = mock.node_by_testid("reparent-scoped-chip").unwrap()
+
+  assert_eq(mock.frame_of(resp_nid).unwrap().w, 320.0)
+  assert_true(mock.visuals_of(inh_nid).unwrap().text.color.r() > 180)
+  assert_eq(mock.visuals_of(scoped_nid).unwrap().view.background.b(), 235)
+
+  // Park resp_tab, resize viewport below `md:` (900 -> 500), flush, then unpark resp_tab
+  session.begin_batch()
+  session.detach_node(resp_tab)
+  session.end_batch()
+
+  mock.set_viewport(500.0, 600.0)
+  session.flush()
+
+  session.begin_batch()
+  session.insert_before(root_col, resp_tab)
+  session.end_batch()
+  assert_eq(mock.frame_of(resp_nid).unwrap().w, 120.0)
+
+  // Reparent unstyled_wrap from parent_red to parent_emerald (no global epoch bump)
+  session.begin_batch()
+  session.detach_node(unstyled_wrap)
+  session.insert_before(parent_emerald, unstyled_wrap)
+  session.end_batch()
+  let moved_color = mock.visuals_of(inh_nid).unwrap().text.color
+  assert_true(moved_color.g() > moved_color.r())
+
+  // Reparent scoped_wrap from scope-a to scope-b (no global epoch bump)
+  session.begin_batch()
+  session.detach_node(scoped_wrap)
+  session.insert_before(scope_b_box, scoped_wrap)
+  session.end_batch()
+  let moved_bg = mock.visuals_of(scoped_nid).unwrap().view.background
+  assert_eq(moved_bg.r(), 234)
+  assert_eq(moved_bg.g(), 88)
+  assert_eq(moved_bg.b(), 12)
+
+  session.dispose()
+}

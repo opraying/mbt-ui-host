@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.14"
+version = "0.1.15"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 
@@ -37,10 +37,10 @@ description = "Framework-agnostic imperative UI host engine (UiHost / FabricStyl
 import {
   "opraying/reactive@0.1.4",
   "opraying/taffy@0.3.11",
-  "opraying/tailwind@0.5.10",
+  "opraying/tailwind@0.5.11",
   "opraying/fabric@0.5.21",
   "opraying/motion@0.3.7",
-  "opraying/objc2@0.9.4",
+  "opraying/objc2@0.9.5",
   "opraying/linux@0.1.11",
   "opraying/jni@0.1.12",
   "opraying/win32@0.1.18",

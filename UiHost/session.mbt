@@ -58,6 +58,8 @@ pub struct HostNode[Node] {
   priv mut has_custom_z_order : Bool
   priv native_child_order : Array[Int32]
   priv mut host_view_alive : Bool
+  priv mut last_style_epoch : UInt64
+  priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
 }
 
 ///|
@@ -385,6 +387,8 @@ pub fn[Node] UiHostSession::new(
     has_custom_z_order: false,
     native_child_order: [],
     host_view_alive: true,
+    last_style_epoch: 0UL,
+    last_passthrough_inherited: None,
   }
   let host_flip : HostFlipState? = if layout_driver is None &&
     host.motion is Some(_) {
@@ -467,11 +471,13 @@ fn[Node] UiHostSession::wire_device_hub(
   hub : @UiHostCore.HostDeviceHub,
 ) -> Unit {
   let notify_or_restyle = fn() {
-    self.style_state.full_dirty = true
-    self.style_state.dirty = true
+    if self.disposed.val {
+      return
+    }
+    mark_full_style_dirty(self.style_state)
     match self.on_async_style_dirty {
       Some(cb) => cb()
-      None => self.restyle_and_commit()
+      None => self.run_dirty_style_and_commit()
     }
   }
   self.device_unsubs.push(
@@ -1070,8 +1076,7 @@ pub fn[Node] UiHostSession::restyle_and_commit(
   if self.disposed.val {
     return
   }
-  self.style_state.full_dirty = true
-  self.style_state.dirty = true
+  mark_full_style_dirty(self.style_state)
   self.run_dirty_style_and_commit()
 }
 
@@ -1089,7 +1094,9 @@ fn[Node] UiHostSession::restyle_node_and_commit(
     self.needs_resume_flush = true
     return
   }
-  if self.style_state.dirty || changed.last_node_inherited is None {
+  if self.style_state.dirty ||
+    changed.last_node_inherited is None ||
+    changed.last_style_epoch != self.style_state.style_epoch {
     mark_node_style_dirty(changed)
     self.run_dirty_style_and_commit()
     return
@@ -1965,6 +1972,8 @@ pub fn[Node] UiHostSession::create_host_node(
     has_custom_z_order: false,
     native_child_order: [],
     host_view_alive: materialize,
+    last_style_epoch: 0UL,
+    last_passthrough_inherited: None,
   }
   self.nodes_by_id[id] = live
   match self.layout_driver {
@@ -3605,8 +3614,7 @@ pub fn[Node] UiHostSession::set_display_mode(
     }
     (Hidden, Visible) => {
       self.rematerialize_os_views()
-      self.style_state.full_dirty = true
-      self.style_state.dirty = true
+      mark_full_style_dirty(self.style_state)
       match self.layout_driver {
         Some(d) => {
           (d.mark_children_dirty)()
