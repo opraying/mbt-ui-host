@@ -5,9 +5,11 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/objc2/AppKit",
+  "opraying/objc2/CoreGraphics",
   "opraying/objc2/Objc2Runtime",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
@@ -20,6 +22,14 @@ pub fn configure_window_chrome(@AppKit.NSWindow, WindowChromeOptions) -> Unit
 pub fn make_vibrant_window(title~ : String, width? : Double, height? : Double, min_width? : Double, min_height? : Double, chromeless? : Bool, fit_screen? : Bool, material? : @AppKit.NSVisualEffectMaterial, chrome? : WindowChromeOptions) -> @AppKit.NSWindow
 
 pub fn mount_session(@AppKit.NSWindow, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (AppKitSurface) -> Unit) -> (AppKitSurface, @UiHost.UiHostSession[Int32])
+
+pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
+
+pub fn render_hdb1_to_rgba(Int32, Int32, Bytes, scale? : Double) -> (Int32, Bytes)?
+
+pub fn replay_hdb1_on_cg_context(@CoreGraphics.CGContext, Int32, Array[@UiCanvas.DrawBatchCmd], scale? : Double) -> Int32
 
 pub fn set_app_appearance(@AppKit.NSApplication, Bool?) -> Unit
 

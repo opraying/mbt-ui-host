@@ -1,0 +1,2 @@
+// Platform-neutral HDB1 2D Canvas DrawBatch codec & UIHost canvas protocol constants.
+supported_targets = "native+js"

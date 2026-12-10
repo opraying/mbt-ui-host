@@ -2,6 +2,8 @@ import {
   "opraying/taffy/Taffy",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiCanvas",
 }
 
 supported_targets = "native+js"

@@ -1,0 +1,129 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/UiCanvas"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const CANVAS_OP_PREFIX : String = "canvas:"
+
+pub const CANVAS_VIEW_NAME : String = "canvas"
+
+pub const DRAW_BATCH_MAGIC_0 : Byte = b'H'
+
+pub const DRAW_BATCH_MAGIC_1 : Byte = b'D'
+
+pub const DRAW_BATCH_MAGIC_2 : Byte = b'B'
+
+pub const DRAW_BATCH_MAGIC_3 : Byte = b'1'
+
+pub const DRAW_BATCH_OP_CLEAR_RECT : Byte = b'\x09'
+
+pub const DRAW_BATCH_OP_CLIP_RECT : Byte = b'\x07'
+
+pub const DRAW_BATCH_OP_CLIP_ROUND_RECT : Byte = b'\x08'
+
+pub const DRAW_BATCH_OP_DRAW_ARC : Byte = b'\x17'
+
+pub const DRAW_BATCH_OP_DRAW_BITMAP_RGBA : Byte = b'\x19'
+
+pub const DRAW_BATCH_OP_DRAW_LINE : Byte = b'\x14'
+
+pub const DRAW_BATCH_OP_DRAW_TEXT : Byte = b'\x18'
+
+pub const DRAW_BATCH_OP_FILL_CIRCLE : Byte = b'\x15'
+
+pub const DRAW_BATCH_OP_FILL_RECT : Byte = b'\x10'
+
+pub const DRAW_BATCH_OP_FILL_ROUND_RECT : Byte = b'\x12'
+
+pub const DRAW_BATCH_OP_RESTORE : Byte = b'\x02'
+
+pub const DRAW_BATCH_OP_ROTATE : Byte = b'\x05'
+
+pub const DRAW_BATCH_OP_SAVE : Byte = b'\x01'
+
+pub const DRAW_BATCH_OP_SCALE : Byte = b'\x04'
+
+pub const DRAW_BATCH_OP_SET_ALPHA : Byte = b'\x06'
+
+pub const DRAW_BATCH_OP_STROKE_CIRCLE : Byte = b'\x16'
+
+pub const DRAW_BATCH_OP_STROKE_RECT : Byte = b'\x11'
+
+pub const DRAW_BATCH_OP_STROKE_ROUND_RECT : Byte = b'\x13'
+
+pub const DRAW_BATCH_OP_TRANSLATE : Byte = b'\x03'
+
+pub fn canvas_effective_size(Double, Double, Double, Double) -> (Double, Double)
+
+pub fn canvas_info_json(String, Int32) -> String
+
+pub fn canvas_stats_json(String, Double, Double, Double, Int32, Int32) -> String
+
+pub fn draw_batch_decode(Bytes) -> Array[DrawBatchCmd]?
+
+pub fn draw_batch_is_hdb1(Bytes) -> Bool
+
+// Errors
+
+// Types and methods
+pub struct DrawBatchBuilder {
+  // private fields
+}
+pub fn DrawBatchBuilder::byte_length(Self) -> Int32
+pub fn DrawBatchBuilder::clear(Self) -> Unit
+pub fn DrawBatchBuilder::clear_rect(Self, Double, Double, Double, Double) -> Unit
+pub fn DrawBatchBuilder::clip_rect(Self, Double, Double, Double, Double) -> Unit
+pub fn DrawBatchBuilder::clip_round_rect(Self, Double, Double, Double, Double, Double, Double) -> Unit
+pub fn DrawBatchBuilder::draw_arc(Self, Double, Double, Double, Double, Double, Double, Double, Double, Double, a? : Double, stroke? : Bool, counterclockwise? : Bool) -> Unit
+pub fn DrawBatchBuilder::draw_bitmap_rgba(Self, Double, Double, Double, Double, Int32, Int32, Bytes, alpha? : Double, premultiplied? : Bool) -> Bool
+pub fn DrawBatchBuilder::draw_line(Self, Double, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::draw_text(Self, String, Double, Double, Double, Double, Double, Double, a? : Double, font_weight? : Int32) -> Unit
+pub fn DrawBatchBuilder::fill_circle(Self, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::fill_rect(Self, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::fill_round_rect(Self, Double, Double, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::is_empty(Self) -> Bool
+pub fn DrawBatchBuilder::len(Self) -> Int32
+pub fn DrawBatchBuilder::new(capacity? : Int32) -> Self
+pub fn DrawBatchBuilder::restore(Self) -> Unit
+pub fn DrawBatchBuilder::rotate(Self, Double) -> Unit
+pub fn DrawBatchBuilder::save(Self) -> Unit
+pub fn DrawBatchBuilder::scale(Self, Double, Double) -> Unit
+pub fn DrawBatchBuilder::set_alpha(Self, Double) -> Unit
+pub fn DrawBatchBuilder::stroke_circle(Self, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::stroke_rect(Self, Double, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::stroke_round_rect(Self, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, a? : Double) -> Unit
+pub fn DrawBatchBuilder::to_bytes(Self) -> Bytes
+pub fn DrawBatchBuilder::translate(Self, Double, Double) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DrawBatchCmd {
+  Save
+  Restore
+  Translate(Double, Double)
+  Scale(Double, Double)
+  Rotate(Double)
+  SetAlpha(Double)
+  ClipRect(Double, Double, Double, Double)
+  ClipRoundRect(Double, Double, Double, Double, Double, Double)
+  ClearRect(Double, Double, Double, Double)
+  FillRect(Double, Double, Double, Double, Double, Double, Double, Double)
+  StrokeRect(Double, Double, Double, Double, Double, Double, Double, Double, Double)
+  FillRoundRect(Double, Double, Double, Double, Double, Double, Double, Double, Double, Double)
+  StrokeRoundRect(Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double)
+  DrawLine(Double, Double, Double, Double, Double, Double, Double, Double, Double)
+  FillCircle(Double, Double, Double, Double, Double, Double, Double)
+  StrokeCircle(Double, Double, Double, Double, Double, Double, Double, Double)
+  DrawArc(Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Bool, Bool)
+  DrawText(String, Double, Double, Double, Int32, Double, Double, Double, Double)
+  DrawBitmapRgba(Double, Double, Double, Double, Int32, Int32, Bytes, Double, Bool)
+}
+pub fn DrawBatchCmd::equal(Self, Self) -> Bool
+pub fn DrawBatchCmd::not_equal(Self, Self) -> Bool
+pub fn DrawBatchCmd::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

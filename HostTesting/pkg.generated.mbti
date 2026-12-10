@@ -5,10 +5,12 @@ import {
   "moonbitlang/core/json",
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
+  "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
 
 // Values
+pub fn register_canvas_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
 // Errors
 
