@@ -153,6 +153,8 @@ pub struct UiHostSession[Node] {
   priv mut on_after_input : () -> Unit
   priv mut on_async_style_dirty : (() -> Unit)?
   priv mut global_event_sink : ((Int32, @UiHostCore.HostEvent) -> Unit)?
+  priv global_event_sinks : Array[(Int32, (Int32, @UiHostCore.HostEvent) -> Unit)]
+  priv mut next_global_sink_id : Int32
   priv disposed : Ref[Bool]
 }
 
@@ -310,6 +312,8 @@ pub fn[Node] UiHostSession::new(
     on_after_input: fn() { () },
     on_async_style_dirty: None,
     global_event_sink: None,
+    global_event_sinks: [],
+    next_global_sink_id: 1,
     disposed: Ref(false),
   }
   session.anim_wakeup_unsub = @UiHostCore.on_animation_wakeup(fn() {
@@ -970,6 +974,11 @@ fn[Node] UiHostSession::ensure_node_listener(
         match self.global_event_sink {
           Some(sink) => sink(target.id, mapped)
           None => ()
+        }
+        if !self.global_event_sinks.is_empty() {
+          for entry in self.global_event_sinks.copy() {
+            (entry.1)(target.id, mapped)
+          }
         }
       }
       fn cancel_active_pan() -> Unit {
@@ -2033,6 +2042,36 @@ pub fn[Node] UiHostSession::set_global_event_sink(
 }
 
 ///|
+/// Register an additional session-wide event listener receiving `(node_id, event)`.
+/// Returns an idempotent unsubscribe closure; safe to use alongside `set_global_event_sink`
+/// and multiple concurrent subscribers (e.g. `HostGuestUi` + DevTools).
+pub fn[Node] UiHostSession::add_global_event_sink(
+  self : UiHostSession[Node],
+  sink : (Int32, @UiHostCore.HostEvent) -> Unit,
+) -> () -> Unit {
+  let sid = self.next_global_sink_id
+  self.next_global_sink_id += 1
+  self.global_event_sinks.push((sid, sink))
+  let removed : Ref[Bool] = Ref(false)
+  fn() {
+    if removed.val {
+      return
+    }
+    removed.val = true
+    let kept : Array[(Int32, (Int32, @UiHostCore.HostEvent) -> Unit)] = []
+    for entry in self.global_event_sinks {
+      if entry.0 != sid {
+        kept.push(entry)
+      }
+    }
+    self.global_event_sinks.clear()
+    for entry in kept {
+      self.global_event_sinks.push(entry)
+    }
+  }
+}
+
+///|
 /// Set per-node layout frame report callback (`on_layout`).
 pub fn[Node] UiHostSession::set_layout_listener(
   self : UiHostSession[Node],
@@ -2402,6 +2441,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   self.device_unsubs.clear()
   self.style_state.transitions.clear()
   self.global_event_sink = None
+  self.global_event_sinks.clear()
   self.nodes_by_id.clear()
   self.root_live.children.clear()
   match self.layout_driver {

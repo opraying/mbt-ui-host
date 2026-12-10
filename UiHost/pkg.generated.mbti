@@ -98,6 +98,7 @@ pub fn LayoutAuditReport::issue_count(Self) -> Int32
 pub struct UiHostSession[Node] {
   // private fields
 }
+pub fn[Node] UiHostSession::add_global_event_sink(Self[Node], (Int32, @UiHostCore.HostEvent) -> Unit) -> () -> Unit
 pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool
 pub fn[Node] UiHostSession::audit_layout_tree(Self[Node], tolerance? : Double) -> LayoutAuditReport
 pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit

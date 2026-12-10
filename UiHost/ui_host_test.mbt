@@ -233,5 +233,22 @@ test "UiHostSession ID inspection helpers and global event sink work without per
   mock.click(mock_btn)
   assert_true(seen.contains((btn, Press)))
 
+  let sub1 : Array[(Int32, @UiHostCore.HostEvent)] = []
+  let sub2 : Array[(Int32, @UiHostCore.HostEvent)] = []
+  let unsub1 = session.add_global_event_sink(fn(nid, ev) { sub1.push((nid, ev)) })
+  let unsub2 = session.add_global_event_sink(fn(nid, ev) { sub2.push((nid, ev)) })
+  mock.click(mock_btn)
+  assert_eq(seen.length(), 2)
+  assert_eq(sub1, [(btn, Press)])
+  assert_eq(sub2, [(btn, Press)])
+
+  unsub1()
+  unsub1()
+  mock.click(mock_btn)
+  assert_eq(seen.length(), 3)
+  assert_eq(sub1.length(), 1)
+  assert_eq(sub2.length(), 2)
+  unsub2()
+
   session.dispose()
 }
