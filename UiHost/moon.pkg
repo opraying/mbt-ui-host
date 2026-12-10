@@ -10,6 +10,7 @@ import {
 }
 
 import {
+  "opraying/reactive/Reactive",
   "opraying/ui-host/HostTesting",
 } for "test"
 

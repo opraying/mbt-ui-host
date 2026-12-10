@@ -382,6 +382,23 @@ pub fn default_reset_prop(key : String) -> HostProp? {
     "disabled" => Some(Disabled(false))
     "testid" => Some(TestId(""))
     "tooltip" => Some(Tooltip(""))
+    "rotate_deg" | "custom:rotate_deg" =>
+      Some(CustomProp("rotate_deg", Num(0.0)))
+    "custom:theme_scope" => Some(CustomProp("theme_scope", Str("")))
+    "custom:data_state" => Some(CustomProp("data_state", Str("")))
+    "custom:__rich_runs" => Some(CustomProp("__rich_runs", Str("")))
+    "custom:__rich_resolved" => Some(CustomProp("__rich_resolved", Str("")))
+    "custom:__motion_transition" =>
+      Some(CustomProp("__motion_transition", Str("")))
+    "custom:__motion_layout" => Some(CustomProp("__motion_layout", Bool(false)))
+    "custom:__presence_enter" => Some(CustomProp("__presence_enter", Str("")))
+    "custom:__presence_exit" => Some(CustomProp("__presence_exit", Str("")))
+    "custom:__presence_transition" =>
+      Some(CustomProp("__presence_transition", Str("")))
+    "custom:__matched_geometry" =>
+      Some(CustomProp("__matched_geometry", Str("")))
+    "custom:__matched_transition" =>
+      Some(CustomProp("__matched_transition", Str("")))
     _ => None
   }
 }
@@ -704,6 +721,8 @@ pub struct HostCustomViewSpec[Node] {
   on_event : ((Node, HostEvent) -> Unit)?
   run_command : ((Node, String, HostPropValue) -> Result[HostPropValue, String])?
   destroy : (Node) -> Unit
+  should_recycle : ((Node) -> Bool)?
+  prepare_for_recycle : ((Node) -> Unit)?
 }
 
 ///|
@@ -718,6 +737,8 @@ pub fn[Node] HostCustomViewSpec::make(
   on_event? : (Node, HostEvent) -> Unit,
   run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String],
   destroy? : (Node) -> Unit,
+  should_recycle? : (Node) -> Bool,
+  prepare_for_recycle? : (Node) -> Unit,
 ) -> HostCustomViewSpec[Node] {
   {
     create,
@@ -729,6 +750,8 @@ pub fn[Node] HostCustomViewSpec::make(
     on_event,
     run_command,
     destroy: destroy.unwrap_or(fn(_n) { () }),
+    should_recycle,
+    prepare_for_recycle,
   }
 }
 
@@ -828,10 +851,18 @@ pub struct HostOps[Node] {
   set_tracked_states : (Node, UInt32) -> Unit
   custom_views : Map[String, HostCustomViewSpec[Node]]
   motion : HostMotionOps[Node]?
+  /// Optional opt-in predicate controlling whether a detached OS view may enter
+  /// `UiHostSession`'s per-`NativeKind` `ViewRecyclePool` instead of being destroyed.
+  /// Defaults to `false` so backends opt in once their `prepare_for_recycle` reset is wired.
+  should_recycle : (NativeKind, Node) -> Bool
+  /// Reset a detached OS view to a clean default state before entering the recycle pool.
+  prepare_for_recycle : (NativeKind, Node) -> Unit
+  /// Optional hook invoked right before a pooled OS view is handed to a newly created `HostNode`.
+  on_reuse_recycled : (NativeKind, Node) -> Unit
 }
 
 ///|
-/// Construct a `HostOps[Node]` capability table with optional defaults for effects, title, scheduling, layout engine, frame ticker, custom views, and commit.
+/// Construct a `HostOps[Node]` capability table with optional defaults for effects, title, scheduling, layout engine, frame ticker, custom views, motion, recycling, and commit.
 pub fn[Node] HostOps::make(
   root_node~ : () -> Node,
   create_node~ : (NativeKind) -> Node,
@@ -860,6 +891,9 @@ pub fn[Node] HostOps::make(
   set_tracked_states? : (Node, UInt32) -> Unit,
   custom_views? : Map[String, HostCustomViewSpec[Node]],
   motion? : HostMotionOps[Node],
+  should_recycle? : (NativeKind, Node) -> Bool,
+  prepare_for_recycle? : (NativeKind, Node) -> Unit,
+  on_reuse_recycled? : (NativeKind, Node) -> Unit,
 ) -> HostOps[Node] {
   {
     root_node,
@@ -895,6 +929,9 @@ pub fn[Node] HostOps::make(
     set_tracked_states: set_tracked_states.unwrap_or(fn(_node, _mask) { () }),
     custom_views: custom_views.unwrap_or(Map([])),
     motion,
+    should_recycle: should_recycle.unwrap_or(fn(_kind, _node) { false }),
+    prepare_for_recycle: prepare_for_recycle.unwrap_or(fn(_kind, _node) { () }),
+    on_reuse_recycled: on_reuse_recycled.unwrap_or(fn(_kind, _node) { () }),
   }
 }
 

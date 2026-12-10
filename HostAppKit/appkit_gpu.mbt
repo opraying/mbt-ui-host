@@ -240,7 +240,7 @@ pub fn register_gpu_view(
   }
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
-  let registry : AppKitGpuRegistry = { states, cbs, has_device }
+  let registry : AppKitGpuRegistry = { states, cbs, has_device, }
 
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,

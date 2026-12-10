@@ -15,12 +15,15 @@ priv struct LayoutEngine[Node] {
   tree : @Taffy.LayoutTree
   root_id : @Taffy.NodeId
   node_by_layout : Map[@Taffy.NodeId, HostNode[Node]]
+  node_by_id : Map[Int32, HostNode[Node]]
   mut needs_layout : Bool
+  mut root_style_initialized : Bool
   /// Drop every container's layout cache on the next pass: the tree was last
   /// computed for something other than the viewport (`measure_content_size`),
   /// or the caller forces a relayout for a change Taffy was not told about.
   mut caches_poisoned : Bool
   mut children_dirty : Bool
+  mut post_adjust_node_count : Int32
   mut last_vw : Double
   mut last_vh : Double
   mut last_scale : Double
@@ -55,9 +58,12 @@ fn[Node] LayoutEngine::new(
     tree,
     root_id,
     node_by_layout: Map([]),
+    node_by_id: Map([]),
     needs_layout: true,
+    root_style_initialized: false,
     caches_poisoned: true,
     children_dirty: true,
+    post_adjust_node_count: 0,
     last_vw: vw,
     last_vh: vh,
     last_scale: scale,
@@ -110,6 +116,34 @@ fn[Node] resolve_node_frame_transition(
 }
 
 ///|
+fn sanitize_frame_coord(v : Double) -> Double {
+  if v.is_nan() || v.is_inf() {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
+fn sanitize_frame_size(v : Double) -> Double {
+  if v.is_nan() || v.is_inf() || v < 0.0 {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
+fn sanitize_rect(r : @Taffy.Rect) -> @Taffy.Rect {
+  @Taffy.Rect::new(
+    x=sanitize_frame_coord(r.x),
+    y=sanitize_frame_coord(r.y),
+    w=sanitize_frame_size(r.w),
+    h=sanitize_frame_size(r.h),
+  )
+}
+
+///|
 fn[Node] apply_node_frame(
   host : @UiHostCore.HostOps[Node],
   live : HostNode[Node],
@@ -118,11 +152,15 @@ fn[Node] apply_node_frame(
   w : Double,
   h : Double,
 ) -> Unit {
-  (host.set_frame)(live.node, x, y, w, h)
+  let sx = sanitize_frame_coord(x)
+  let sy = sanitize_frame_coord(y)
+  let sw = sanitize_frame_size(w)
+  let sh = sanitize_frame_size(h)
+  (host.set_frame)(live.node, sx, sy, sw, sh)
   match live.kind {
     Custom(name) =>
       match host.custom_views.get(name) {
-        Some(spec) => (spec.set_frame)(live.node, x, y, w, h)
+        Some(spec) => (spec.set_frame)(live.node, sx, sy, sw, sh)
         None => ()
       }
     _ => ()
@@ -304,14 +342,20 @@ fn[Node] attach_layout_node(
       @Taffy.LeafContext::new(text=leaf_context_text(live)),
     )
   }
+  engine.tree.set_tag(lid, live.id.reinterpret_as_uint())
   live.layout_id = Some(lid)
   engine.node_by_layout[lid] = live
+  engine.node_by_id[live.id] = live
+  if live.kind == Grid || live.kind == ZStack {
+    engine.post_adjust_node_count += 1
+  }
   if live.kind == Scroll || live.kind == Popover {
     let sub_id = engine.tree.new_leaf(@Taffy.LayoutStyle::default())
     live.sub_layout_id = Some(sub_id)
   }
   live.style_dirty = true
   live.content_dirty = true
+  mark_node_layout_dirty(live)
   engine.needs_layout = true
 }
 
@@ -321,6 +365,11 @@ fn[Node] detach_layout_node(
   live : HostNode[Node],
 ) -> Unit {
   engine.active_frame_anims.remove(live.id)
+  engine.node_by_id.remove(live.id)
+  if (live.kind == Grid || live.kind == ZStack) &&
+    engine.post_adjust_node_count > 0 {
+    engine.post_adjust_node_count -= 1
+  }
   match live.sub_layout_id {
     Some(sid) => {
       engine.tree.remove(sid)
@@ -337,6 +386,8 @@ fn[Node] detach_layout_node(
     None => ()
   }
   live.last_frame = None
+  live.last_parent_origin = None
+  live.last_self_origin = None
   live.last_scroll_size = None
   live.last_popover_size = None
   engine.children_dirty = true
@@ -622,7 +673,16 @@ fn[Node] sync_style_node(
   safe_insets : @UiHostCore.Insets,
   safe_changed : Bool,
   ancestor_changed : Bool,
+  force_sync : Bool,
 ) -> Unit {
+  if !force_sync &&
+    !ancestor_changed &&
+    !safe_changed &&
+    !live.style_dirty &&
+    !live.content_dirty &&
+    !live.descendant_layout_dirty {
+    return
+  }
   match live.layout_id {
     Some(lid) => {
       let needs_style_update = live.style_dirty ||
@@ -645,7 +705,13 @@ fn[Node] sync_style_node(
         }
         live.content_dirty = false
       }
-      if live.kind.is_container() {
+      if live.kind.is_container() &&
+        (
+          force_sync ||
+          needs_style_update ||
+          safe_changed ||
+          live.descendant_layout_dirty
+        ) {
         let cur_style = engine.tree.style(lid)
         let use_safe = live.props.get("titlebar_safe_area")
           is Some(TitlebarSafeArea(true))
@@ -703,6 +769,7 @@ fn[Node] sync_style_node(
           safe_insets,
           safe_changed,
           needs_style_update,
+          force_sync,
         )
       }
     }
@@ -723,12 +790,14 @@ fn[Node] sync_styles_tree(
   safe_insets : @UiHostCore.Insets,
   safe_changed : Bool,
   ancestor_changed : Bool,
+  force_sync : Bool,
 ) -> Unit {
   let parent_main_def = if parent_is_row { parent_w_def } else { parent_h_def }
   for live in nodes {
     sync_style_node(
       engine, live, parent_kind, parent_is_row, parent_align, parent_pad, parent_w_def,
       parent_h_def, parent_main_def, safe_insets, safe_changed, ancestor_changed,
+      force_sync,
     )
   }
 }
@@ -849,10 +918,14 @@ fn[Node] measure_live_node(
       )
     }
     Custom(name) => {
-      let (mw, mh) = match host.custom_views.get(name) {
-        Some(spec) if live.children.is_empty() =>
-          (spec.measure_leaf)(live.node, parent_w, parent_h)
-        _ => (pad_w, pad_h)
+      let (mw, mh) = match (known_or_styled_w, known_or_styled_h) {
+        (Some(w), Some(h)) => (w, h)
+        _ =>
+          match host.custom_views.get(name) {
+            Some(spec) if live.children.is_empty() =>
+              (spec.measure_leaf)(live.node, parent_w, parent_h)
+            _ => (pad_w, pad_h)
+          }
       }
       let w = match known_or_styled_w {
         Some(v) => v
@@ -882,27 +955,32 @@ fn[Node] measure_live_node(
       )
     }
     _ => {
-      let raw_avail_w : Double? = match known_or_styled_w {
-        Some(v) => Some(v)
-        None => parent_w
+      let (mw, mh) = match (known_or_styled_w, known_or_styled_h) {
+        (Some(w), Some(h)) => (w, h)
+        _ => {
+          let raw_avail_w : Double? = match known_or_styled_w {
+            Some(v) => Some(v)
+            None => parent_w
+          }
+          let eff_avail_w : Double? = match (raw_avail_w, max_w) {
+            (Some(a), Some(m)) => Some(if a < m { a } else { m })
+            (Some(a), None) => Some(a)
+            (None, Some(m)) => Some(m)
+            (None, None) => None
+          }
+          let raw_avail_h : Double? = match known_or_styled_h {
+            Some(v) => Some(v)
+            None => parent_h
+          }
+          let eff_avail_h : Double? = match (raw_avail_h, max_h) {
+            (Some(a), Some(m)) => Some(if a < m { a } else { m })
+            (Some(a), None) => Some(a)
+            (None, Some(m)) => Some(m)
+            (None, None) => None
+          }
+          (host.measure_leaf)(live.node, eff_avail_w, eff_avail_h)
+        }
       }
-      let eff_avail_w : Double? = match (raw_avail_w, max_w) {
-        (Some(a), Some(m)) => Some(if a < m { a } else { m })
-        (Some(a), None) => Some(a)
-        (None, Some(m)) => Some(m)
-        (None, None) => None
-      }
-      let raw_avail_h : Double? = match known_or_styled_h {
-        Some(v) => Some(v)
-        None => parent_h
-      }
-      let eff_avail_h : Double? = match (raw_avail_h, max_h) {
-        (Some(a), Some(m)) => Some(if a < m { a } else { m })
-        (Some(a), None) => Some(a)
-        (None, Some(m)) => Some(m)
-        (None, None) => None
-      }
-      let (mw, mh) = (host.measure_leaf)(live.node, eff_avail_w, eff_avail_h)
       let w = match known_or_styled_w {
         Some(v) => v
         None => mw
@@ -1026,9 +1104,13 @@ fn[Node] post_adjust_node(
     @Taffy.LeafContext?,
     @Taffy.LayoutStyle,
   ) -> @Taffy.LayoutOutput,
+  force~ : Bool = false,
 ) -> Unit {
   match live.layout_id {
     Some(lid) => {
+      if !force && !engine.tree.stale(lid) && !live.descendant_layout_dirty {
+        return
+      }
       if live.kind == Grid {
         // Re-layout container children inside Grid cells using the real host measurer.
         for child in live.children {
@@ -1059,7 +1141,7 @@ fn[Node] post_adjust_node(
         }
       }
       if live.kind != Scroll && live.kind != Popover {
-        post_adjust_tree(engine, live.children, measure_fn)
+        post_adjust_tree(engine, live.children, measure_fn, force~)
       }
     }
     None => ()
@@ -1076,18 +1158,61 @@ fn[Node] post_adjust_tree(
     @Taffy.LeafContext?,
     @Taffy.LayoutStyle,
   ) -> @Taffy.LayoutOutput,
+  force~ : Bool = false,
 ) -> Unit {
+  if engine.post_adjust_node_count <= 0 {
+    return
+  }
   for live in nodes {
-    post_adjust_node(engine, live, measure_fn)
+    post_adjust_node(engine, live, measure_fn, force~)
   }
 }
 
 ///|
-fn[Node] apply_rounded_frames(
+fn[Node] parent_unrounded_origin(
+  engine : LayoutEngine[Node],
+  lid : @Taffy.NodeId,
+) -> (Double, Double) {
+  let mut ox = 0.0
+  let mut oy = 0.0
+  let mut at = engine.tree.parent(lid)
+  while at is Some(cur) {
+    let b = engine.tree.unrounded_layout(cur)
+    ox += b.x
+    oy += b.y
+    at = engine.tree.parent(cur)
+  }
+  (ox, oy)
+}
+
+///|
+fn[Node] parent_abs_origin(live : HostNode[Node]) -> (Double, Double) {
+  let mut ax = 0.0
+  let mut ay = 0.0
+  let mut at = live.parent
+  while at is Some(p) {
+    if p.id == 0 {
+      break
+    }
+    match p.last_frame {
+      Some(f) => {
+        ax += f.x
+        ay += f.y
+      }
+      None => ()
+    }
+    at = p.parent
+  }
+  (ax, ay)
+}
+
+///|
+fn[Node] apply_rounded_frames_direct(
   host : @UiHostCore.HostOps[Node],
   engine : LayoutEngine[Node],
   nodes : Array[HostNode[Node]],
-  rounded : Map[@Taffy.NodeId, @Taffy.LayoutBox],
+  parent_unrounded_x : Double,
+  parent_unrounded_y : Double,
   parent_abs_x : Double,
   parent_abs_y : Double,
   vw : Double,
@@ -1101,112 +1226,140 @@ fn[Node] apply_rounded_frames(
     @Taffy.LeafContext?,
     @Taffy.LayoutStyle,
   ) -> @Taffy.LayoutOutput,
+  force_emit : Bool,
 ) -> Unit {
   for live in nodes {
     match live.layout_id {
-      Some(lid) =>
-        match rounded.get(lid) {
-          Some(box_) => {
-            let next_frame = @Taffy.Rect::new(
-              x=box_.x,
-              y=box_.y,
-              w=box_.width,
-              h=box_.height,
+      Some(lid) => {
+        let origin_same = match live.last_parent_origin {
+          Some((px, py)) =>
+            @Taffy.same_snap(
+              px, py, parent_unrounded_x, parent_unrounded_y, scale,
             )
-            live.natural_frame = Some(next_frame)
-            if live.has_events && live.last_reported_layout != Some(next_frame) {
-              live.last_reported_layout = Some(next_frame)
-              engine.pending_layout_reports.push((live, next_frame))
-            }
-            if live.last_frame != Some(next_frame) {
-              let is_first_frame = live.last_frame is None
-              let mut prev_frame = match
-                engine.active_frame_anims.get(live.id) {
-                Some(existing) => Some(sample_frame_anim(existing, scale))
-                None => live.last_frame
-              }
-              let mut matched_tr : @UiHostCore.AnimTransition? = None
-              if is_first_frame && !engine.reduce_motion {
-                match node_matched_geometry_spec(live.props) {
-                  Some((gid, mtr_opt)) =>
-                    match engine.matched_exits.get(gid) {
-                      Some(root_rect) => {
-                        engine.matched_exits.remove(gid)
-                        prev_frame = Some(
-                          @Taffy.Rect::new(
-                            x=root_rect.x - parent_abs_x,
-                            y=root_rect.y - parent_abs_y,
-                            w=root_rect.w,
-                            h=root_rect.h,
-                          ),
-                        )
-                        let fallback_tr = resolve_node_frame_transition(
-                          engine, live, layout_anim,
-                        ).unwrap_or(
-                          @UiHostCore.anim_timing(
-                            duration_ms=200.0,
-                            easing=EaseOut,
-                          ),
-                        )
-                        matched_tr = Some(mtr_opt.unwrap_or(fallback_tr))
-                      }
-                      None => ()
-                    }
+          None => false
+        }
+        let needs_report = (live.has_events || live.layout_listener is Some(_)) &&
+          live.last_reported_layout is None
+        let sub_stale = match live.sub_layout_id {
+          Some(sid) => engine.tree.dirty(sid) || engine.tree.stale(sid)
+          None => false
+        }
+        // G-01 fast path: skip clean subtrees whose Taffy state, origin snap,
+        // sub-layout root, and descendant dirty bits are all unchanged.
+        if !force_emit &&
+          origin_same &&
+          live.last_frame is Some(_) &&
+          !needs_report &&
+          !sub_stale &&
+          !engine.tree.stale(lid) &&
+          !live.descendant_layout_dirty {
+          continue
+        }
+        let had_desc_dirty = live.descendant_layout_dirty
+        live.descendant_layout_dirty = false
+        let raw = engine.tree.unrounded_layout(lid)
+        let is_text_leaf = engine.tree.child_count(lid) == 0 &&
+          engine.tree.get_node_context(lid) is Some(_)
+        let box_ = @Taffy.round_box_cumulative_with(
+          raw,
+          parent_unrounded_x,
+          parent_unrounded_y,
+          scale,
+          is_text=is_text_leaf,
+        )
+        live.last_parent_origin = Some((parent_unrounded_x, parent_unrounded_y))
+        let next_frame = @Taffy.Rect::new(
+          x=box_.x,
+          y=box_.y,
+          w=box_.width,
+          h=box_.height,
+        )
+        live.natural_frame = Some(next_frame)
+        if (live.has_events || live.layout_listener is Some(_)) &&
+          live.last_reported_layout != Some(next_frame) {
+          live.last_reported_layout = Some(next_frame)
+          engine.pending_layout_reports.push((live, next_frame))
+        }
+        let prev_saved_frame = live.last_frame
+        let frame_changed = prev_saved_frame != Some(next_frame)
+        if frame_changed {
+          let is_first_frame = prev_saved_frame is None
+          let mut prev_frame = match engine.active_frame_anims.get(live.id) {
+            Some(existing) => Some(sample_frame_anim(existing, scale))
+            None => prev_saved_frame
+          }
+          let mut matched_tr : @UiHostCore.AnimTransition? = None
+          if is_first_frame && !engine.reduce_motion {
+            match node_matched_geometry_spec(live.props) {
+              Some((gid, mtr_opt)) =>
+                match engine.matched_exits.get(gid) {
+                  Some(root_rect) => {
+                    engine.matched_exits.remove(gid)
+                    prev_frame = Some(
+                      @Taffy.Rect::new(
+                        x=root_rect.x - parent_abs_x,
+                        y=root_rect.y - parent_abs_y,
+                        w=root_rect.w,
+                        h=root_rect.h,
+                      ),
+                    )
+                    let fallback_tr = resolve_node_frame_transition(
+                      engine, live, layout_anim,
+                    ).unwrap_or(
+                      @UiHostCore.anim_timing(duration_ms=200.0, easing=EaseOut),
+                    )
+                    matched_tr = Some(mtr_opt.unwrap_or(fallback_tr))
+                  }
                   None => ()
                 }
+              None => ()
+            }
+          }
+          live.last_frame = Some(next_frame)
+          let is_tiny_delta = match prev_frame {
+            Some(from) =>
+              if matched_tr is Some(_) {
+                from == next_frame
+              } else {
+                (next_frame.x - from.x).abs() <= 4.0 &&
+                (next_frame.y - from.y).abs() <= 4.0 &&
+                next_frame.w == from.w &&
+                next_frame.h == from.h
               }
-              live.last_frame = Some(next_frame)
-              let is_tiny_delta = match prev_frame {
-                Some(from) =>
-                  if matched_tr is Some(_) {
-                    from == next_frame
-                  } else {
-                    (next_frame.x - from.x).abs() <= 4.0 &&
-                    (next_frame.y - from.y).abs() <= 4.0 &&
-                    next_frame.w == from.w &&
-                    next_frame.h == from.h
-                  }
-                None => true
-              }
-              let eff_tr = match matched_tr {
-                Some(tr) => Some(tr)
-                None => resolve_node_frame_transition(engine, live, layout_anim)
-              }
-              match (host.motion, eff_tr, prev_frame) {
-                (Some(m), Some(tr), Some(from)) if !is_tiny_delta => {
-                  engine.active_frame_anims.remove(live.id)
-                  apply_node_frame(
-                    host,
+            None => true
+          }
+          let eff_tr = match matched_tr {
+            Some(tr) => Some(tr)
+            None => resolve_node_frame_transition(engine, live, layout_anim)
+          }
+          match (host.motion, eff_tr, prev_frame) {
+            (Some(m), Some(tr), Some(from)) if !is_tiny_delta => {
+              engine.active_frame_anims.remove(live.id)
+              apply_node_frame(
+                host,
+                live,
+                next_frame.x,
+                next_frame.y,
+                next_frame.w,
+                next_frame.h,
+              )
+              (m.animate_frame)(
+                live.node,
+                sanitize_rect(from),
+                sanitize_rect(next_frame),
+                tr,
+              )
+            }
+            (None, Some(tr), Some(from)) if !is_tiny_delta =>
+              match tr.to_layout_config() {
+                Some(cfg) if cfg.duration_ms > 0.0 =>
+                  engine.active_frame_anims[live.id] = {
                     live,
-                    next_frame.x,
-                    next_frame.y,
-                    next_frame.w,
-                    next_frame.h,
-                  )
-                  (m.animate_frame)(live.node, from, next_frame, tr)
-                }
-                (None, Some(tr), Some(from)) if !is_tiny_delta =>
-                  match tr.to_layout_config() {
-                    Some(cfg) if cfg.duration_ms > 0.0 =>
-                      engine.active_frame_anims[live.id] = {
-                        live,
-                        from,
-                        to: next_frame,
-                        elapsed_ms: 0.0,
-                        duration_ms: cfg.duration_ms,
-                        easing: cfg.easing,
-                      }
-                    _ => {
-                      engine.active_frame_anims.remove(live.id)
-                      apply_node_frame(
-                        host,
-                        live,
-                        next_frame.x,
-                        next_frame.y,
-                        next_frame.w,
-                        next_frame.h,
-                      )
-                    }
+                    from,
+                    to: next_frame,
+                    elapsed_ms: 0.0,
+                    duration_ms: cfg.duration_ms,
+                    easing: cfg.easing,
                   }
                 _ => {
                   engine.active_frame_anims.remove(live.id)
@@ -1218,79 +1371,115 @@ fn[Node] apply_rounded_frames(
                     next_frame.w,
                     next_frame.h,
                   )
-                  if is_first_frame &&
-                    matched_tr is None &&
-                    !engine.reduce_motion {
-                    match (host.motion, node_presence_enter_spec(live.props)) {
-                      (Some(m), Some((fx, ptr_opt))) => {
-                        let enter_tr = ptr_opt.unwrap_or(
-                          resolve_node_frame_transition(
-                            engine, live, layout_anim,
-                          ).unwrap_or(
-                            @UiHostCore.anim_timing(
-                              duration_ms=200.0,
-                              easing=EaseOut,
-                            ),
-                          ),
-                        )
-                        (m.animate_presence_enter)(live.node, fx, enter_tr)
-                      }
-                      _ => ()
-                    }
+                }
+              }
+            _ => {
+              engine.active_frame_anims.remove(live.id)
+              apply_node_frame(
+                host,
+                live,
+                next_frame.x,
+                next_frame.y,
+                next_frame.w,
+                next_frame.h,
+              )
+              if is_first_frame && matched_tr is None && !engine.reduce_motion {
+                match (host.motion, node_presence_enter_spec(live.props)) {
+                  (Some(m), Some((fx, ptr_opt))) => {
+                    let enter_tr = ptr_opt.unwrap_or(
+                      resolve_node_frame_transition(engine, live, layout_anim).unwrap_or(
+                        @UiHostCore.anim_timing(
+                          duration_ms=200.0,
+                          easing=EaseOut,
+                        ),
+                      ),
+                    )
+                    (m.animate_presence_enter)(live.node, fx, enter_tr)
                   }
+                  _ => ()
                 }
               }
             }
-            let abs_x = parent_abs_x + box_.x
-            let abs_y = parent_abs_y + box_.y
-            if live.kind == Scroll {
-              layout_scroll_subpass(
-                host,
-                engine,
-                live,
-                box_.width,
-                box_.height,
-                abs_x,
-                abs_y,
-                vw,
-                vh,
-                scale,
-                safe_insets,
-                layout_anim,
-                measure_fn,
-              )
-            } else if live.kind == Popover {
-              layout_popover_subpass(
-                host,
-                engine,
-                live,
-                @Taffy.Rect::new(x=abs_x, y=abs_y, w=box_.width, h=box_.height),
-                vw,
-                vh,
-                scale,
-                safe_insets,
-                layout_anim,
-                measure_fn,
-              )
-            } else if live.kind.is_container() {
-              apply_rounded_frames(
-                host,
-                engine,
-                live.children,
-                rounded,
-                abs_x,
-                abs_y,
-                vw,
-                vh,
-                scale,
-                safe_insets,
-                layout_anim,
-                measure_fn,
-              )
-            }
           }
-          None => ()
         }
+        engine.tree.emitted(lid)
+        let child_unrounded_x = parent_unrounded_x + raw.x
+        let child_unrounded_y = parent_unrounded_y + raw.y
+        let self_origin_shifted = match live.last_self_origin {
+          Some((sx, sy)) =>
+            !@Taffy.same_snap(
+              sx, sy, child_unrounded_x, child_unrounded_y, scale,
+            )
+          None => true
+        }
+        live.last_self_origin = Some((child_unrounded_x, child_unrounded_y))
+        let abs_x = parent_abs_x + box_.x
+        let abs_y = parent_abs_y + box_.y
+        let child_force_emit = force_emit || self_origin_shifted
+        if live.kind == Scroll {
+          let scroll_needs = child_force_emit ||
+            frame_changed ||
+            sub_stale ||
+            had_desc_dirty ||
+            live.last_scroll_size is None
+          if scroll_needs {
+            layout_scroll_subpass(
+              host,
+              engine,
+              live,
+              box_.width,
+              box_.height,
+              abs_x,
+              abs_y,
+              vw,
+              vh,
+              scale,
+              safe_insets,
+              layout_anim,
+              measure_fn,
+              force_emit=child_force_emit || frame_changed,
+            )
+          }
+        } else if live.kind == Popover {
+          let pop_needs = child_force_emit ||
+            frame_changed ||
+            sub_stale ||
+            had_desc_dirty ||
+            live.last_popover_size is None
+          if pop_needs {
+            layout_popover_subpass(
+              host,
+              engine,
+              live,
+              @Taffy.Rect::new(x=abs_x, y=abs_y, w=box_.width, h=box_.height),
+              vw,
+              vh,
+              scale,
+              safe_insets,
+              layout_anim,
+              measure_fn,
+              force_emit=child_force_emit || frame_changed,
+            )
+          }
+        } else if live.kind.is_container() && !live.children.is_empty() {
+          apply_rounded_frames_direct(
+            host,
+            engine,
+            live.children,
+            child_unrounded_x,
+            child_unrounded_y,
+            abs_x,
+            abs_y,
+            vw,
+            vh,
+            scale,
+            safe_insets,
+            layout_anim,
+            measure_fn,
+            child_force_emit,
+          )
+        }
+      }
       None => ()
     }
   }
@@ -1368,6 +1557,20 @@ fn[Node] apply_scroll_sticky_headers(
     }
     if desired > nat_start {
       (host.bring_to_front)(scroll_live.node, child.node)
+      if scroll_live.has_custom_z_order {
+        let ord = scroll_live.native_child_order
+        let mut idx = -1
+        for k in 0..<ord.length() {
+          if ord[k] == child.id {
+            idx = k
+            break
+          }
+        }
+        if idx >= 0 && idx < ord.length() - 1 {
+          ignore(ord.remove(idx))
+          ord.push(child.id)
+        }
+      }
     }
   }
 }
@@ -1392,6 +1595,7 @@ fn[Node] layout_scroll_subpass(
     @Taffy.LeafContext?,
     @Taffy.LayoutStyle,
   ) -> @Taffy.LayoutOutput,
+  force_emit~ : Bool = false,
 ) -> Unit {
   match live.sub_layout_id {
     None => ()
@@ -1462,13 +1666,13 @@ fn[Node] layout_scroll_subpass(
       ignore(
         engine.tree.compute_layout_with_measure(sub_lid, avail, measure_fn),
       )
-      post_adjust_tree(engine, live.children, measure_fn)
-      let sub_rounded = engine.tree.round_tree_cumulative(sub_lid, scale)
-      apply_rounded_frames(
+      post_adjust_tree(engine, live.children, measure_fn, force=force_emit)
+      apply_rounded_frames_direct(
         host,
         engine,
         live.children,
-        sub_rounded,
+        0.0,
+        0.0,
         abs_x,
         abs_y,
         vw,
@@ -1477,18 +1681,20 @@ fn[Node] layout_scroll_subpass(
         safe_insets,
         layout_anim,
         measure_fn,
+        force_emit,
       )
+      engine.tree.emitted(sub_lid)
       apply_scroll_sticky_headers(host, live, scale)
-      let sub_box = match sub_rounded.get(sub_lid) {
-        Some(b) => b
-        None => engine.tree.unrounded_layout(sub_lid)
-      }
-      let doc_w = if horizontal {
-        inner_w.max(sub_box.width)
-      } else {
-        sub_box.width
-      }
-      let doc_h = inner_h.max(sub_box.height)
+      let sub_raw = engine.tree.unrounded_layout(sub_lid)
+      let sub_box = @Taffy.round_box_cumulative(sub_raw, 0.0, 0.0, scale)
+      let doc_w = sanitize_frame_size(
+        if horizontal {
+          inner_w.max(sub_box.width)
+        } else {
+          sub_box.width
+        },
+      )
+      let doc_h = sanitize_frame_size(inner_h.max(sub_box.height))
       if live.last_scroll_size != Some((doc_w, doc_h)) {
         live.last_scroll_size = Some((doc_w, doc_h))
         (host.set_scroll_content_size)(live.node, doc_w, doc_h)
@@ -1514,6 +1720,7 @@ fn[Node] layout_popover_subpass(
     @Taffy.LeafContext?,
     @Taffy.LayoutStyle,
   ) -> @Taffy.LayoutOutput,
+  force_emit~ : Bool = false,
 ) -> Unit {
   let is_open = match live.props.get("open") {
     Some(Open(true)) => true
@@ -1596,7 +1803,7 @@ fn[Node] layout_popover_subpass(
       ignore(
         engine.tree.compute_layout_with_measure(sub_lid, avail, measure_fn),
       )
-      post_adjust_tree(engine, live.children, measure_fn)
+      post_adjust_tree(engine, live.children, measure_fn, force=force_emit)
       let nat_box = engine.tree.unrounded_layout(sub_lid)
       let natural_w = match explicit_w {
         Some(w) => w
@@ -1622,13 +1829,17 @@ fn[Node] layout_popover_subpass(
         cfg,
         rtl=false,
       )
-      let placed_w = @Taffy.round_points_to_device(
-        natural_w.min(placed.available_w).max(0.0),
-        scale,
+      let placed_w = sanitize_frame_size(
+        @Taffy.round_points_to_device(
+          natural_w.min(placed.available_w).max(0.0),
+          scale,
+        ),
       )
-      let placed_h = @Taffy.round_points_to_device(
-        natural_h.min(placed.available_h).max(0.0),
-        scale,
+      let placed_h = sanitize_frame_size(
+        @Taffy.round_points_to_device(
+          natural_h.min(placed.available_h).max(0.0),
+          scale,
+        ),
       )
       if placed_w < natural_w || placed_h < natural_h {
         engine.tree.set_style(sub_lid, {
@@ -1643,14 +1854,14 @@ fn[Node] layout_popover_subpass(
             measure_fn,
           ),
         )
-        post_adjust_tree(engine, live.children, measure_fn)
+        post_adjust_tree(engine, live.children, measure_fn, force=true)
       }
-      let sub_rounded = engine.tree.round_tree_cumulative(sub_lid, scale)
-      apply_rounded_frames(
+      apply_rounded_frames_direct(
         host,
         engine,
         live.children,
-        sub_rounded,
+        0.0,
+        0.0,
         placed.origin_x,
         placed.origin_y,
         vw,
@@ -1659,7 +1870,9 @@ fn[Node] layout_popover_subpass(
         safe_insets,
         layout_anim,
         measure_fn,
+        force_emit,
       )
+      engine.tree.emitted(sub_lid)
       if live.last_popover_size != Some((placed_w, placed_h)) {
         live.last_popover_size = Some((placed_w, placed_h))
         (host.set_popover_frame)(live.node, placed_w, placed_h)
@@ -1672,7 +1885,7 @@ fn[Node] layout_popover_subpass(
 fn[Node] run_layout_pass(
   host : @UiHostCore.HostOps[Node],
   engine : LayoutEngine[Node],
-  live_children : Array[HostNode[Node]],
+  root_live : HostNode[Node],
   force~ : Bool = false,
 ) -> Bool {
   let (vw, vh, scale) = (host.viewport_size)()
@@ -1682,9 +1895,19 @@ fn[Node] run_layout_pass(
     scale != engine.last_scale
   let safe_changed = safe_insets != engine.last_safe_insets
   let scale_changed = scale != engine.last_scale
-  if !force && !engine.needs_layout && !viewport_changed && !safe_changed {
+  if !force &&
+    !engine.needs_layout &&
+    !viewport_changed &&
+    !safe_changed &&
+    engine.tree.dirty_boundary_count() == 0 {
     return false
   }
+  let full_pass = force ||
+    viewport_changed ||
+    safe_changed ||
+    scale_changed ||
+    engine.caches_poisoned ||
+    !engine.root_style_initialized
   engine.layout_pass_count += 1
   engine.last_vw = vw
   engine.last_vh = vh
@@ -1693,36 +1916,34 @@ fn[Node] run_layout_pass(
   engine.needs_layout = false
   let layout_anim = engine.pending_layout_anim
   engine.pending_layout_anim = None
-  let root_style : @Taffy.LayoutStyle = {
-    ..@Taffy.LayoutStyle::default(),
-    display: Flex,
-    flex_direction: Column,
-    align_items: Stretch,
-    width: Length(vw),
-    height: Length(vh),
-  }
-  engine.tree.set_style(engine.root_id, root_style)
-  engine.tree.cache_clear(engine.root_id)
-  // Incremental by default: `set_style` / `set_children` / `set_node_context`
-  // already invalidate exactly the dirty paths (style, child list, text and
-  // text-metric changes all arrive as `style_dirty` / `content_dirty`), so an
-  // unchanged subtree answers from its cache. A forced relayout, a scale or
-  // safe-area change, or a preceding content measurement still clears all.
-  if force || safe_changed || scale_changed || engine.caches_poisoned {
-    engine.caches_poisoned = false
-    for lid, live in engine.node_by_layout {
-      if live.kind.is_container() {
-        engine.tree.cache_clear(lid)
-        match live.sub_layout_id {
-          Some(sid) => engine.tree.cache_clear(sid)
-          None => ()
+  if full_pass {
+    let root_style : @Taffy.LayoutStyle = {
+      ..@Taffy.LayoutStyle::default(),
+      display: Flex,
+      flex_direction: Column,
+      align_items: Stretch,
+      width: Length(vw),
+      height: Length(vh),
+    }
+    engine.tree.set_style(engine.root_id, root_style)
+    engine.tree.cache_clear(engine.root_id)
+    engine.root_style_initialized = true
+    if force || safe_changed || scale_changed || engine.caches_poisoned {
+      engine.caches_poisoned = false
+      for lid, live in engine.node_by_layout {
+        if live.kind.is_container() {
+          engine.tree.cache_clear(lid)
+          match live.sub_layout_id {
+            Some(sid) => engine.tree.cache_clear(sid)
+            None => ()
+          }
         }
       }
     }
   }
   sync_styles_tree(
     engine,
-    live_children,
+    root_live.children,
     Root,
     false,
     Stretch,
@@ -1732,21 +1953,100 @@ fn[Node] run_layout_pass(
     safe_insets,
     safe_changed,
     false,
+    full_pass || safe_changed,
   )
   let measure_fn = make_measure_fn(host, engine)
-  ignore(
-    engine.tree.compute_layout_with_measure(
-      engine.root_id,
-      @Taffy.SizeSpace::definite(width=vw, height=vh),
-      measure_fn,
-    ),
-  )
-  post_adjust_tree(engine, live_children, measure_fn)
-  let rounded = engine.tree.round_tree_cumulative(engine.root_id, scale)
-  apply_rounded_frames(
-    host, engine, live_children, rounded, 0.0, 0.0, vw, vh, scale, safe_insets, layout_anim,
+  // B-P0-01-UIHOST: drain dirty relayout boundaries via `taffy@0.3.11` and emit
+  // updated rounded frames for boundary-absorbed subtrees without touching root.
+  if !full_pass &&
+    engine.tree.dirty_boundary_count() > 0 &&
+    !engine.tree.dirty(engine.root_id) {
+    let relaid_tags = engine.tree.relayout_boundaries(measure_fn)
+    if !engine.tree.dirty(engine.root_id) {
+      for tag in relaid_tags {
+        let nid = tag.reinterpret_as_int()
+        match engine.node_by_id.get(nid) {
+          Some(b_live) if !b_live.disposed =>
+            match b_live.layout_id {
+              Some(b_lid) => {
+                post_adjust_node(engine, b_live, measure_fn, force=false)
+                let (px, py) = parent_unrounded_origin(engine, b_lid)
+                let (ax, ay) = parent_abs_origin(b_live)
+                b_live.descendant_layout_dirty = true
+                apply_rounded_frames_direct(
+                  host,
+                  engine,
+                  [b_live],
+                  px,
+                  py,
+                  ax,
+                  ay,
+                  vw,
+                  vh,
+                  scale,
+                  safe_insets,
+                  layout_anim,
+                  measure_fn,
+                  false,
+                )
+              }
+              None => ()
+            }
+          _ => ()
+        }
+      }
+      if root_live.descendant_layout_dirty {
+        root_live.descendant_layout_dirty = false
+        apply_rounded_frames_direct(
+          host,
+          engine,
+          root_live.children,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          vw,
+          vh,
+          scale,
+          safe_insets,
+          layout_anim,
+          measure_fn,
+          false,
+        )
+      }
+      engine.pending_tx_anim = None
+      engine.matched_exits.clear()
+      return !engine.active_frame_anims.is_empty()
+    }
+  }
+  if full_pass || engine.tree.dirty(engine.root_id) {
+    ignore(
+      engine.tree.compute_layout_with_measure(
+        engine.root_id,
+        @Taffy.SizeSpace::definite(width=vw, height=vh),
+        measure_fn,
+      ),
+    )
+    post_adjust_tree(engine, root_live.children, measure_fn, force=full_pass)
+  }
+  root_live.descendant_layout_dirty = false
+  apply_rounded_frames_direct(
+    host,
+    engine,
+    root_live.children,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    vw,
+    vh,
+    scale,
+    safe_insets,
+    layout_anim,
     measure_fn,
+    full_pass,
   )
+  engine.tree.emitted(engine.root_id)
   engine.pending_tx_anim = None
   engine.matched_exits.clear()
   !engine.active_frame_anims.is_empty()
@@ -1798,6 +2098,7 @@ fn[Node] measure_content_size(
     safe_insets,
     safe_changed,
     true,
+    true,
   )
   let measure_fn = make_measure_fn(host, engine)
   let avail : @Taffy.SizeSpace = {
@@ -1812,13 +2113,311 @@ fn[Node] measure_content_size(
     avail,
     measure_fn,
   )
-  post_adjust_tree(engine, live_children, measure_fn)
+  post_adjust_tree(engine, live_children, measure_fn, force=true)
   for _lid, live in engine.node_by_layout {
     live.style_dirty = true
   }
   engine.needs_layout = true
   engine.caches_poisoned = true
   (box_.width.ceil(), box_.height.ceil())
+}
+
+///|
+/// Resolve a node's layout style read-only for `measure_tree_readonly` (honoring
+/// un-flushed Tailwind `class` / `chrome` overrides without mutating `HostNode`).
+fn[Node] readonly_layout_style_for(
+  style_state : StyleState[Node],
+  live : HostNode[Node],
+  parent_kind : @UiHostCore.NativeKind,
+  parent_is_row : Bool,
+  parent_align : @UiHostCore.Align,
+  parent_pad : @Taffy.Edges,
+  parent_main_definite : Bool,
+  safe_insets : @UiHostCore.Insets,
+  vw : Double,
+  vh : Double,
+) -> (@Taffy.LayoutStyle, @Taffy.LayoutStyle?) {
+  let effective_resolved : @Taffy.LayoutStyle? = if (
+      live.resolved_layout is None || live.node_style_dirty
+    ) &&
+    (!live.class_name.is_empty() || live.chrome_override is Some(_)) {
+    let base_inh : @FabricStyle.InheritedContext = {
+      ..@FabricStyle.InheritedContext::default(),
+      dark: style_state.dark,
+      window_active: style_state.window_active,
+      reduce_motion: style_state.reduce_motion,
+      rtl: style_state.rtl,
+      viewport_w: vw,
+      viewport_h: vh,
+      container_w: vw,
+      safe_area: style_state.safe_area,
+    }
+    let data_attrs : Map[String, String]? = if live.data_state.is_empty() {
+      None
+    } else {
+      Some(Map([("state", live.data_state)]))
+    }
+    let resolved = style_state.engine.resolve(
+      class_str=live.class_name,
+      base_patch?=base_patch_from_legacy_props(live.kind, live.props),
+      inherited=base_inh,
+      states=node_state_mask(live, style_state.window_active, false),
+      position=live.last_pos_mask,
+      data_attrs?,
+      default_chrome=default_chrome_for_kind(live.kind, live.props),
+      chrome_override?=live.chrome_override,
+      default_row=default_row_for_kind(live.kind, live.props),
+    )
+    Some(resolved.layout)
+  } else {
+    live.resolved_layout
+  }
+  let base_style = match effective_resolved {
+    Some(fabric_style) => fabric_style
+    None =>
+      build_layout_style(
+        live, parent_kind, parent_is_row, parent_align, parent_pad, parent_main_definite,
+        safe_insets,
+      )
+  }
+  match effective_resolved {
+    Some(_) => {
+      let use_safe = live.props.get("titlebar_safe_area")
+        is Some(TitlebarSafeArea(true))
+      let mut need_copy = false
+      let mut padding = base_style.padding
+      if live.kind == Scroll || live.kind == Popover {
+        padding = @Taffy.Edges::zero()
+        need_copy = true
+      } else if use_safe {
+        padding = {
+          top: base_style.padding.top + safe_insets.top,
+          right: base_style.padding.right + safe_insets.right,
+          bottom: base_style.padding.bottom + safe_insets.bottom,
+          left: base_style.padding.left + safe_insets.left,
+        }
+        need_copy = true
+      }
+      let mut position = base_style.position
+      let mut inset = base_style.inset
+      if parent_kind == ZStack && base_style.position != Absolute {
+        inset = match parent_align {
+          Stretch =>
+            {
+              top: Length(parent_pad.top),
+              right: Length(parent_pad.right),
+              bottom: Length(parent_pad.bottom),
+              left: Length(parent_pad.left),
+            }
+          Start | Center =>
+            {
+              top: Length(parent_pad.top),
+              right: Auto,
+              bottom: Auto,
+              left: Length(parent_pad.left),
+            }
+          End =>
+            {
+              top: Auto,
+              right: Length(parent_pad.right),
+              bottom: Length(parent_pad.bottom),
+              left: Auto,
+            }
+        }
+        position = Absolute
+        need_copy = true
+      }
+      let final_style = if need_copy {
+        { ..base_style, padding, position, inset, }
+      } else {
+        base_style
+      }
+      (final_style, effective_resolved)
+    }
+    None => (base_style, None)
+  }
+}
+
+///|
+/// Side-effect-free measurement of the retained tree under `(width, height)`
+/// constraints using a throwaway `@Taffy.LayoutTree`. Does not mutate
+/// `LayoutEngine`, `HostNode` caches, or invoke `host.set_frame` / `host.commit`.
+fn[Node] measure_tree_readonly(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+  root_children : Array[HostNode[Node]],
+  width : Double,
+  height : Double,
+) -> (Double, Double) {
+  let safe_insets = (host.titlebar_safe_insets)()
+  let (vp_w, vp_h, _scale) = (host.viewport_size)()
+  let scratch = @Taffy.LayoutTree::new()
+  let by_lid : Map[@Taffy.NodeId, HostNode[Node]] = Map([])
+  let has_w = !width.is_nan() && !width.is_inf() && width > 0.0
+  let has_h = !height.is_nan() && !height.is_inf() && height > 0.0
+  let eff_vw = if has_w { width } else { vp_w }
+  let eff_vh = if has_h { height } else { vp_h }
+  let root_style : @Taffy.LayoutStyle = {
+    ..@Taffy.LayoutStyle::default(),
+    display: Flex,
+    flex_direction: Column,
+    align_items: Stretch,
+    width: Auto,
+    max_width: if has_w {
+      Length(width)
+    } else {
+      Auto
+    },
+    height: Auto,
+    max_height: if has_h {
+      Length(height)
+    } else {
+      Auto
+    },
+  }
+  let root_id = scratch.new_leaf(root_style)
+  fn build_subtree(
+    nodes : Array[HostNode[Node]],
+    parent_kind : @UiHostCore.NativeKind,
+    parent_is_row : Bool,
+    parent_align : @UiHostCore.Align,
+    parent_pad : @Taffy.Edges,
+    parent_w_def : Bool,
+    parent_h_def : Bool,
+  ) -> Array[@Taffy.NodeId] {
+    let parent_main_def = if parent_is_row {
+      parent_w_def
+    } else {
+      parent_h_def
+    }
+    let out : Array[@Taffy.NodeId] = Array(capacity=nodes.length())
+    for live in nodes {
+      if live.disposed {
+        continue
+      }
+      let (style, resolved_opt) = readonly_layout_style_for(
+        style_state, live, parent_kind, parent_is_row, parent_align, parent_pad,
+        parent_main_def, safe_insets, eff_vw, eff_vh,
+      )
+      let lid = if !live.kind.is_container() || live.kind == Popover {
+        scratch.new_leaf_with_context(
+          style,
+          @Taffy.LeafContext::new(text=leaf_context_text(live)),
+        )
+      } else {
+        scratch.new_leaf(style)
+      }
+      by_lid[lid] = live
+      if live.kind.is_container() &&
+        live.kind != Scroll &&
+        live.kind != Popover &&
+        !live.children.is_empty() {
+        let use_safe = live.props.get("titlebar_safe_area")
+          is Some(TitlebarSafeArea(true))
+        let (rl_w, rl_h, base_is_row, my_align, my_pad) = match resolved_opt {
+          Some(rl) => resolved_layout_container_info(rl, use_safe, safe_insets)
+          None => resolved_layout_container_info(style, false, safe_insets)
+        }
+        let my_is_row = if live.kind == Scroll && resolved_opt is None {
+          live.props.get("horizontal") is Some(Horizontal(true))
+        } else {
+          base_is_row
+        }
+        let node_has_w = live.props.contains("width") ||
+          live.props.contains("max_width") ||
+          rl_w
+        let node_has_h = live.props.contains("height") || rl_h
+        let has_grow = style.flex_grow > 0.0
+        let stretches_cross = parent_align == Stretch
+        let my_w_def = if parent_is_row {
+          node_has_w || (has_grow && parent_w_def)
+        } else {
+          node_has_w || (stretches_cross && parent_w_def)
+        }
+        let my_h_def = if parent_is_row {
+          node_has_h || (stretches_cross && parent_h_def)
+        } else {
+          node_has_h || (has_grow && parent_h_def)
+        }
+        let cids = build_subtree(
+          live.children,
+          live.kind,
+          my_is_row,
+          my_align,
+          my_pad,
+          my_w_def,
+          my_h_def,
+        )
+        scratch.set_children(lid, cids)
+      }
+      out.push(lid)
+    }
+    out
+  }
+  let top_ids = build_subtree(
+    root_children,
+    Root,
+    false,
+    Stretch,
+    @Taffy.Edges::zero(),
+    has_w,
+    has_h,
+  )
+  scratch.set_children(root_id, top_ids)
+  let measure_fn = fn(
+    input : @Taffy.LayoutInput,
+    lid : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    let parent_w = @Taffy.flex_available_definite(input.available.width)
+    let parent_h = @Taffy.flex_available_definite(input.available.height)
+    let styled_w = @Taffy.flex_resolve_dimension(style.width, parent_w)
+    let styled_h = @Taffy.flex_resolve_dimension(style.height, parent_h)
+    let min_w = @Taffy.flex_resolve_dimension(style.min_width, parent_w)
+    let max_w = @Taffy.flex_resolve_dimension(style.max_width, parent_w)
+    let min_h = @Taffy.flex_resolve_dimension(style.min_height, parent_h)
+    let max_h = @Taffy.flex_resolve_dimension(style.max_height, parent_h)
+    let pad_w = style.padding.horizontal()
+    let pad_h = style.padding.vertical()
+    let known_or_styled_w : Double? = match input.known_width {
+      Some(v) => Some(v)
+      None => styled_w
+    }
+    let known_or_styled_h : Double? = match input.known_height {
+      Some(v) => Some(v)
+      None => styled_h
+    }
+    match by_lid.get(lid) {
+      None =>
+        @Taffy.LayoutOutput::new(
+          width=clamp_axis(known_or_styled_w.unwrap_or(pad_w), min_w, max_w),
+          height=clamp_axis(known_or_styled_h.unwrap_or(pad_h), min_h, max_h),
+        )
+      Some(live) =>
+        measure_live_node(
+          host, live, parent_w, parent_h, min_w, max_w, min_h, max_h, pad_w, pad_h,
+          known_or_styled_w, known_or_styled_h,
+        )
+    }
+  }
+  let avail : @Taffy.SizeSpace = {
+    width: if has_w {
+      Definite(width)
+    } else {
+      MaxContent
+    },
+    height: if has_h {
+      Definite(height)
+    } else {
+      MaxContent
+    },
+  }
+  let box_ = scratch.compute_layout_with_measure(root_id, avail, measure_fn)
+  (
+    sanitize_frame_size(box_.width.ceil()),
+    sanitize_frame_size(box_.height.ceil()),
+  )
 }
 
 ///|
@@ -1852,24 +2451,37 @@ fn[Node] sync_all_layout_children(
   eng : LayoutEngine[Node],
   root_live : HostNode[Node],
 ) -> Unit {
-  sync_layout_children(eng, eng.root_id, root_live.children)
+  if root_live.layout_children_dirty || !eng.root_style_initialized {
+    root_live.layout_children_dirty = false
+    sync_layout_children(eng, eng.root_id, root_live.children)
+  }
   fn walk(nodes : Array[HostNode[Node]]) {
     for live in nodes {
+      if !live.layout_children_dirty && !live.descendant_layout_dirty {
+        continue
+      }
       if live.kind.is_container() {
-        let parent_lid = if live.kind == Scroll || live.kind == Popover {
-          live.sub_layout_id
-        } else {
-          live.layout_id
+        if live.layout_children_dirty {
+          live.layout_children_dirty = false
+          let parent_lid = if live.kind == Scroll || live.kind == Popover {
+            live.sub_layout_id
+          } else {
+            live.layout_id
+          }
+          match parent_lid {
+            Some(pid) => sync_layout_children(eng, pid, live.children)
+            None => ()
+          }
         }
-        match parent_lid {
-          Some(pid) => sync_layout_children(eng, pid, live.children)
-          None => ()
+        if live.descendant_layout_dirty {
+          walk(live.children)
         }
-        walk(live.children)
       }
     }
   }
-  walk(root_live.children)
+  if root_live.descendant_layout_dirty {
+    walk(root_live.children)
+  }
 }
 
 ///|
@@ -1885,10 +2497,12 @@ fn[Node] make_taffy_layout_driver(
     mark_prop_dirty: fn(live, k) {
       if is_layout_style_prop(k) {
         live.style_dirty = true
+        mark_node_layout_dirty(live)
         eng.needs_layout = true
       }
       if is_layout_content_prop(k) {
         live.content_dirty = true
+        mark_node_layout_dirty(live)
         eng.needs_layout = true
       }
     },
@@ -1898,14 +2512,14 @@ fn[Node] make_taffy_layout_driver(
       apply_scroll_sticky_headers(host, live, eng.last_scale)
     },
     run_relayout: fn(root_live) {
-      run_layout_pass(host, eng, root_live.children, force=true)
+      run_layout_pass(host, eng, root_live, force=true)
     },
     sync_and_layout: fn(root_live) {
       if eng.children_dirty {
         eng.children_dirty = false
         sync_all_layout_children(eng, root_live)
       }
-      run_layout_pass(host, eng, root_live.children)
+      run_layout_pass(host, eng, root_live)
     },
     drain_layout_reports: fn() {
       if eng.pending_layout_reports.is_empty() {
@@ -1930,6 +2544,7 @@ fn[Node] make_taffy_layout_driver(
     dispose: fn() {
       eng.active_frame_anims.clear()
       eng.node_by_layout.clear()
+      eng.node_by_id.clear()
       eng.tree.remove(eng.root_id)
     },
   }

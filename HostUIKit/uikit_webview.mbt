@@ -120,8 +120,7 @@ fn uikit_webview_sync(st : UIKitWebViewState, emit_events : Bool) -> Unit {
     }
   }
   match st.user_agent {
-    Some(ua) =>
-      st.wk.set_custom_user_agent(Some(@Foundation.NSString::of(ua)))
+    Some(ua) => st.wk.set_custom_user_agent(Some(@Foundation.NSString::of(ua)))
     None => ()
   }
   match st.pending_url {
@@ -303,7 +302,8 @@ pub fn register_webview_view(
               match states.get(id) {
                 Some(live) =>
                   match live.emit {
-                    Some(emit) => emit(Custom("eval_result", [Bool(err is None)]))
+                    Some(emit) =>
+                      emit(Custom("eval_result", [Bool(err is None)]))
                     None => ()
                   }
                 None => ()
@@ -323,7 +323,11 @@ pub fn register_webview_view(
               Some(u) => u.absolute_string().unwrap_or(st.url)
               None => st.url
             }
-            let effective_url = if live_url.is_empty() { st.url } else { live_url }
+            let effective_url = if live_url.is_empty() {
+              st.url
+            } else {
+              live_url
+            }
             let title = st.wk.title().unwrap_or("")
             Ok(
               Str(
@@ -377,10 +381,7 @@ pub fn register_webview_view(
       "webview:info" =>
         Ok(
           Str(
-            @UiWebView.webview_plugin_info_json(
-              "uikit-webkit",
-              states.length(),
-            ),
+            @UiWebView.webview_plugin_info_json("uikit-webkit", states.length()),
           ),
         )
       _ => Err("unknown webview op: \{name}")

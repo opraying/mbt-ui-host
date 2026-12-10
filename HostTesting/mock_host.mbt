@@ -7,6 +7,7 @@ priv struct MockNode {
   props : Map[String, @UiHostCore.HostProp]
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
   mut destroyed : Bool
+  mut pooled : Bool
   mut frame : @Taffy.Rect?
   mut scroll_content_size : (Double, Double)?
   mut scroll_offset : (Double, Double)
@@ -34,6 +35,8 @@ pub struct MockNativeHost {
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut created : Int32
   priv mut destroyed : Int32
+  priv mut recycled : Int32
+  priv mut reused : Int32
   priv mut inserts : Int32
   priv mut prop_writes : Int32
   priv mut commits : Int32
@@ -44,6 +47,7 @@ pub struct MockNativeHost {
   priv visuals : Map[Int32, @FabricStyle.NodeVisuals]
   priv tracked_states : Map[Int32, UInt32]
   priv echo_controlled : Bool
+  priv mut recycling_enabled : Bool
   priv mut viewport_w : Double
   priv mut viewport_h : Double
   priv mut scale : Double
@@ -53,12 +57,14 @@ pub struct MockNativeHost {
 ///|
 /// Create a fresh `MockNativeHost` with root node id `0` and `engine_layout = true` by default.
 /// Pass `echo_controlled=true` to simulate OS widgets that synchronously echo controlled events during `set_prop`.
+/// Pass `recycle=true` to opt this mock host into session `ViewRecyclePool` view reuse.
 pub fn MockNativeHost::new(
   echo_controlled~ : Bool = false,
   viewport_w~ : Double = 1280.0,
   viewport_h~ : Double = 820.0,
   scale~ : Double = 1.0,
   titlebar_safe_left~ : Double = 0.0,
+  recycle~ : Bool = false,
 ) -> MockNativeHost {
   let nodes : Map[Int32, MockNode] = Map([])
   nodes[0] = {
@@ -69,6 +75,7 @@ pub fn MockNativeHost::new(
     props: Map([]),
     listener: None,
     destroyed: false,
+    pooled: false,
     frame: Some(@Taffy.Rect::new(x=0.0, y=0.0, w=viewport_w, h=viewport_h)),
     scroll_content_size: None,
     scroll_offset: (0.0, 0.0),
@@ -93,6 +100,8 @@ pub fn MockNativeHost::new(
     motion_ops: None,
     created: 0,
     destroyed: 0,
+    recycled: 0,
+    reused: 0,
     inserts: 0,
     prop_writes: 0,
     commits: 0,
@@ -103,11 +112,21 @@ pub fn MockNativeHost::new(
     visuals: Map([]),
     tracked_states: Map([]),
     echo_controlled,
+    recycling_enabled: recycle,
     viewport_w,
     viewport_h,
     scale,
     titlebar_safe_left,
   }
+}
+
+///|
+/// Enable or disable OS view recycling (`should_recycle` / `prepare_for_recycle`) on `self`.
+pub fn MockNativeHost::set_recycling_enabled(
+  self : MockNativeHost,
+  enabled : Bool,
+) -> Unit {
+  self.recycling_enabled = enabled
 }
 
 ///|
@@ -327,6 +346,7 @@ pub fn MockNativeHost::host_ops_with(
         props: Map([]),
         listener: None,
         destroyed: false,
+        pooled: false,
         frame: None,
         scroll_content_size: None,
         scroll_offset: (0.0, 0.0),
@@ -384,6 +404,48 @@ pub fn MockNativeHost::host_ops_with(
       match self.nodes.get(node_id) {
         Some(n) => {
           n.props[prop.key()] = prop
+          // Mirror direct animated prop writes into stored visuals without
+          // bumping `visual_patches` so `visuals_of` stays coherent.
+          match (self.visuals.get(node_id), prop) {
+            (Some(vis), Opacity(v)) =>
+              self.visuals[node_id] = {
+                ..vis,
+                view: { ..vis.view, opacity: v, },
+              }
+            (Some(vis), TranslateX(v)) => {
+              let next_tr = { ..vis.view.transform, tx: v, }
+              self.visuals[node_id] = {
+                ..vis,
+                view: { ..vis.view, transform: next_tr, transform_ops: [], },
+                rare: vis.rare.map(fn(r) { { ..r, transform: next_tr, } }),
+              }
+            }
+            (Some(vis), TranslateY(v)) => {
+              let next_tr = { ..vis.view.transform, ty: v, }
+              self.visuals[node_id] = {
+                ..vis,
+                view: { ..vis.view, transform: next_tr, transform_ops: [], },
+                rare: vis.rare.map(fn(r) { { ..r, transform: next_tr, } }),
+              }
+            }
+            (Some(vis), ScaleX(v)) => {
+              let next_tr = { ..vis.view.transform, sx: v, }
+              self.visuals[node_id] = {
+                ..vis,
+                view: { ..vis.view, transform: next_tr, transform_ops: [], },
+                rare: vis.rare.map(fn(r) { { ..r, transform: next_tr, } }),
+              }
+            }
+            (Some(vis), ScaleY(v)) => {
+              let next_tr = { ..vis.view.transform, sy: v, }
+              self.visuals[node_id] = {
+                ..vis,
+                view: { ..vis.view, transform: next_tr, transform_ops: [], },
+                rare: vis.rare.map(fn(r) { { ..r, transform: next_tr, } }),
+              }
+            }
+            _ => ()
+          }
           if self.echo_controlled {
             match n.listener {
               Some(cb) =>
@@ -532,7 +594,20 @@ pub fn MockNativeHost::host_ops_with(
     },
     bring_to_front=fn(parent_id, child_id) {
       match self.nodes.get(parent_id) {
-        Some(n) => n.front_child = Some(child_id)
+        Some(n) => {
+          n.front_child = Some(child_id)
+          let mut found : Int32 = -1
+          for i in 0..<n.children.length() {
+            if n.children[i] == child_id {
+              found = i
+              break
+            }
+          }
+          if found >= 0 && found < n.children.length() - 1 {
+            ignore(n.children.remove(found))
+            n.children.push(child_id)
+          }
+        }
         None => ()
       }
     },
@@ -551,6 +626,46 @@ pub fn MockNativeHost::host_ops_with(
     set_tracked_states=fn(node_id, mask) { self.tracked_states[node_id] = mask },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    should_recycle=fn(_kind, node_id) {
+      self.recycling_enabled &&
+      (match self.nodes.get(node_id) {
+        Some(n) => !n.destroyed
+        None => false
+      })
+    },
+    prepare_for_recycle=fn(_kind, node_id) {
+      match self.nodes.get(node_id) {
+        Some(n) if !n.destroyed => {
+          self.unlink(node_id)
+          n.props.clear()
+          n.listener = None
+          n.frame = None
+          n.scroll_content_size = None
+          n.scroll_offset = (0.0, 0.0)
+          n.front_child = None
+          n.popover_size = None
+          n.children.clear()
+          if self.focused == Some(node_id) {
+            self.focused = None
+          }
+          self.visuals.remove(node_id)
+          self.tracked_states.remove(node_id)
+          self.selections.remove(node_id)
+          n.pooled = true
+          self.recycled += 1
+        }
+        _ => ()
+      }
+    },
+    on_reuse_recycled=fn(_kind, node_id) {
+      match self.nodes.get(node_id) {
+        Some(n) => {
+          n.pooled = false
+          self.reused += 1
+        }
+        None => ()
+      }
+    },
   )
 }
 
@@ -605,6 +720,7 @@ pub fn MockNativeHost::alloc_custom_node(
     props: Map([]),
     listener: None,
     destroyed: false,
+    pooled: false,
     frame: None,
     scroll_content_size: None,
     scroll_offset: (0.0, 0.0),
@@ -697,14 +813,39 @@ pub fn MockNativeHost::set_viewport(
 }
 
 ///|
-/// Return the number of currently mounted live native widget nodes (excluding root `0`).
+/// Return the number of currently live native widget nodes (excluding root `0` and pooled nodes).
 pub fn MockNativeHost::live_node_count(self : MockNativeHost) -> Int32 {
-  let total = self.nodes.length()
-  if total > 0 {
-    total - 1
-  } else {
-    0
+  let mut count = 0
+  for id, n in self.nodes {
+    if id != self.root_node_id && !n.destroyed && !n.pooled {
+      count += 1
+    }
   }
+  count
+}
+
+///|
+/// Return the number of detached OS views currently sitting in the recycle pool.
+pub fn MockNativeHost::pooled_count(self : MockNativeHost) -> Int32 {
+  let mut count = 0
+  for id, n in self.nodes {
+    if id != self.root_node_id && !n.destroyed && n.pooled {
+      count += 1
+    }
+  }
+  count
+}
+
+///|
+/// Total number of `prepare_for_recycle` calls recorded since construction (or last `reset_counters`).
+pub fn MockNativeHost::recycled_count(self : MockNativeHost) -> Int32 {
+  self.recycled
+}
+
+///|
+/// Total number of `on_reuse_recycled` calls recorded since construction (or last `reset_counters`).
+pub fn MockNativeHost::reused_count(self : MockNativeHost) -> Int32 {
+  self.reused
 }
 
 ///|
@@ -878,6 +1019,8 @@ pub fn MockNativeHost::frame_updates_of(
 pub fn MockNativeHost::reset_counters(self : MockNativeHost) -> Unit {
   self.created = 0
   self.destroyed = 0
+  self.recycled = 0
+  self.reused = 0
   self.inserts = 0
   self.prop_writes = 0
   self.commits = 0
@@ -1011,6 +1154,43 @@ pub fn MockNativeHost::snapshot_json(self : MockNativeHost) -> Json {
 }
 
 ///|
+fn MockNativeHost::pointer_events_of(
+  self : MockNativeHost,
+  node_id : Int32,
+) -> @FabricStyle.PointerEventsMode {
+  match self.visuals.get(node_id) {
+    Some(vis) => vis.view.pointer_events.unwrap_or(Auto)
+    None => Auto
+  }
+}
+
+///|
+/// Enforce 4-mode `pointerEvents` (`Auto`, `None_`, `BoxNone`, `BoxOnly`) across
+/// `node_id` and its ancestor chain.
+fn MockNativeHost::pointer_events_allow(
+  self : MockNativeHost,
+  node_id : Int32,
+) -> Bool {
+  guard self.nodes.get(node_id) is Some(n) && !n.destroyed && !n.pooled else {
+    return false
+  }
+  if !self.pointer_events_of(node_id).allows_self_hit() {
+    return false
+  }
+  let mut cur = n.parent
+  while cur is Some(pid) {
+    if !self.pointer_events_of(pid).allows_children_hit() {
+      return false
+    }
+    cur = match self.nodes.get(pid) {
+      Some(pn) => pn.parent
+      None => None
+    }
+  }
+  true
+}
+
+///|
 fn MockNativeHost::emit(
   self : MockNativeHost,
   node_id : Int32,
@@ -1029,6 +1209,9 @@ fn MockNativeHost::emit(
 ///|
 /// Simulate a user press/click on `node_id`.
 pub fn MockNativeHost::click(self : MockNativeHost, node_id : Int32) -> Unit {
+  if !self.pointer_events_allow(node_id) {
+    return
+  }
   self.emit(node_id, Press)
 }
 
@@ -1135,6 +1318,9 @@ pub fn MockNativeHost::hover(
   node_id : Int32,
   entered : Bool,
 ) -> Unit {
+  if entered && !self.pointer_events_allow(node_id) {
+    return
+  }
   self.emit(node_id, Hover(entered))
 }
 
@@ -1156,6 +1342,9 @@ pub fn MockNativeHost::focus(
 ///|
 /// Simulate press-in on `node_id` (for `pressable`).
 pub fn MockNativeHost::press_in(self : MockNativeHost, node_id : Int32) -> Unit {
+  if !self.pointer_events_allow(node_id) {
+    return
+  }
   self.emit(node_id, PressIn)
 }
 
@@ -1177,6 +1366,9 @@ pub fn MockNativeHost::pointer_down(
   y : Double,
   time_ms~ : Double = 0.0,
 ) -> Unit {
+  if !self.pointer_events_allow(node_id) {
+    return
+  }
   self.emit(node_id, PointerDown(x, y, time_ms))
 }
 
@@ -1189,6 +1381,9 @@ pub fn MockNativeHost::pointer_move(
   y : Double,
   time_ms~ : Double = 16.0,
 ) -> Unit {
+  if !self.pointer_events_allow(node_id) {
+    return
+  }
   self.emit(node_id, PointerMove(x, y, time_ms))
 }
 

@@ -271,31 +271,53 @@ priv enum ActiveAnim {
 }
 
 ///|
-/// Reactive animated scalar value (`@effect/ui-native/kit/Animation`).
-/// Reading `get()` inside a reactive prop binding updates native widgets in O(1) without VDOM re-renders.
-pub struct AnimValue {
+/// Per-session animation registry isolating active `AnimValue` instances,
+/// wakeups, and batched frame stepping across independent `UiHostSession`s.
+pub struct AnimRegistry {
   priv id : Int32
-  priv signal : @Reactive.Signal[Double]
-  priv mut current : Double
-  priv mut target_val : Double
-  priv mut vel : Double
-  priv mut state : ActiveAnim
-  priv mut on_complete : (() -> Unit)?
+  priv active : Map[Int32, AnimValue]
+  priv wakeup_listeners : Map[Int32, () -> Unit]
+  priv mut disposed : Bool
 }
 
 ///|
-let active_anim_registry : Map[Int32, AnimValue] = Map([])
-
-///|
-let anim_wakeup_listeners : Map[Int32, () -> Unit] = Map([])
+let next_registry_id_ref : Ref[Int32] = Ref(1)
 
 ///|
 let next_anim_id_ref : Ref[Int32] = Ref(1)
 
 ///|
-fn notify_anim_wakeup() -> Unit {
+let global_anim_registry : AnimRegistry = {
+  id: 0,
+  active: Map([]),
+  wakeup_listeners: Map([]),
+  disposed: false,
+}
+
+///|
+let active_registry_stack : Array[AnimRegistry] = []
+
+///|
+/// Create a new isolated per-session `AnimRegistry`.
+pub fn AnimRegistry::new() -> AnimRegistry {
+  let id = next_registry_id_ref.val
+  next_registry_id_ref.val += 1
+  { id, active: Map([]), wakeup_listeners: Map([]), disposed: false, }
+}
+
+///|
+/// Return the unique numeric ID of this registry.
+pub fn AnimRegistry::id(self : AnimRegistry) -> Int32 {
+  self.id
+}
+
+///|
+fn AnimRegistry::notify_wakeup(self : AnimRegistry) -> Unit {
+  if self.disposed || self.wakeup_listeners.is_empty() {
+    return
+  }
   let snap : Array[() -> Unit] = []
-  for _, cb in anim_wakeup_listeners {
+  for _, cb in self.wakeup_listeners {
     snap.push(cb)
   }
   for cb in snap {
@@ -304,46 +326,312 @@ fn notify_anim_wakeup() -> Unit {
 }
 
 ///|
-/// Register a callback invoked whenever an `AnimValue` starts running (used by `UiNativeReconciler` to start native frame timers).
+/// Register a wakeup callback invoked whenever an `AnimValue` in `self` starts running.
 /// Returns an unsubscribe closure.
-pub fn on_animation_wakeup(cb : () -> Unit) -> () -> Unit {
+pub fn AnimRegistry::on_wakeup(
+  self : AnimRegistry,
+  cb : () -> Unit,
+) -> () -> Unit {
   let id = next_anim_id_ref.val
   next_anim_id_ref.val += 1
-  anim_wakeup_listeners[id] = cb
-  () => anim_wakeup_listeners.remove(id)
+  self.wakeup_listeners[id] = cb
+  () => self.wakeup_listeners.remove(id)
 }
 
 ///|
-/// Whether any registered `AnimValue` is currently animating.
-pub fn has_active_animations() -> Bool {
-  !active_anim_registry.is_empty()
+/// Whether any `AnimValue` attached to `self` is currently animating.
+pub fn AnimRegistry::has_active(self : AnimRegistry) -> Bool {
+  !self.disposed && !self.active.is_empty()
 }
 
 ///|
-/// Advance all active `AnimValue`s by `dt_ms` milliseconds. Returns `true` if any remain running.
-pub fn advance_animations_ms(dt_ms : Double) -> Bool {
-  if active_anim_registry.is_empty() {
+/// Number of currently running `AnimValue`s tracked by `self`.
+pub fn AnimRegistry::active_count(self : AnimRegistry) -> Int32 {
+  if self.disposed {
+    0
+  } else {
+    self.active.length()
+  }
+}
+
+///|
+/// Attach `av` to this registry so its running state and frame steps are owned by `self`.
+pub fn AnimRegistry::attach(self : AnimRegistry, av : AnimValue) -> Unit {
+  av.bind_registry(self)
+}
+
+///|
+/// Detach `av` from this registry.
+pub fn AnimRegistry::detach(self : AnimRegistry, av : AnimValue) -> Unit {
+  av.unbind_registry(self)
+}
+
+///|
+/// Clear active animations and wakeup listeners on `self` (used on session dispose).
+pub fn AnimRegistry::clear(self : AnimRegistry) -> Unit {
+  self.active.clear()
+  self.wakeup_listeners.clear()
+}
+
+///|
+/// Mark `self` disposed and release all active animations and listeners.
+pub fn AnimRegistry::dispose(self : AnimRegistry) -> Unit {
+  self.disposed = true
+  self.active.clear()
+  self.wakeup_listeners.clear()
+  let mut i = active_registry_stack.length() - 1
+  while i >= 0 {
+    if active_registry_stack[i].id == self.id {
+      ignore(active_registry_stack.remove(i))
+    }
+    i -= 1
+  }
+}
+
+///|
+/// Push `reg` as the ambient active `AnimRegistry` so any `AnimValue::get()`
+/// evaluated inside the dynamic scope automatically binds to `reg`.
+pub fn push_active_anim_registry(reg : AnimRegistry) -> Unit {
+  active_registry_stack.push(reg)
+}
+
+///|
+/// Pop the most recently pushed ambient `AnimRegistry`.
+pub fn pop_active_anim_registry() -> Unit {
+  ignore(active_registry_stack.pop())
+}
+
+///|
+/// Remove the most recent matching `reg` entry from the ambient `AnimRegistry`
+/// stack, preserving other sessions' active scopes under interleaved
+/// `begin_batch` / `end_batch` / `dispose` orderings.
+pub fn remove_active_anim_registry(reg : AnimRegistry) -> Unit {
+  let mut i = active_registry_stack.length() - 1
+  while i >= 0 {
+    if active_registry_stack[i].id == reg.id {
+      ignore(active_registry_stack.remove(i))
+      return
+    }
+    i -= 1
+  }
+}
+
+///|
+/// Run `body` with `reg` installed as the ambient active `AnimRegistry`.
+pub fn[R] with_anim_registry(reg : AnimRegistry, body : () -> R) -> R {
+  push_active_anim_registry(reg)
+  defer remove_active_anim_registry(reg)
+  body()
+}
+
+///|
+fn step_anim_snapshot_batched(snap : Array[AnimValue], dt_ms : Double) -> Unit {
+  if snap.is_empty() {
+    return
+  }
+  if snap.length() == 1 {
+    let av = snap[0]
+    av.graph.batch(fn() { ignore(av.step(dt_ms)) })
+    return
+  }
+  // Collect distinct Reactive graphs so all signal updates in each graph flush
+  // together inside a single `@Reactive.Graph::batch` transaction.
+  let first_graph = snap[0].graph
+  let mut same_graph = true
+  for i in 1..<snap.length() {
+    if !physical_equal(snap[i].graph, first_graph) {
+      same_graph = false
+      break
+    }
+  }
+  if same_graph {
+    first_graph.batch(fn() {
+      for av in snap {
+        ignore(av.step(dt_ms))
+      }
+    })
+  } else {
+    let graphs : Array[@Reactive.Graph] = [first_graph]
+    for i in 1..<snap.length() {
+      let g = snap[i].graph
+      let mut found = false
+      for existing in graphs {
+        if physical_equal(existing, g) {
+          found = true
+          break
+        }
+      }
+      if !found {
+        graphs.push(g)
+      }
+    }
+    fn run_nested(idx : Int32) -> Unit {
+      if idx >= graphs.length() {
+        for av in snap {
+          ignore(av.step(dt_ms))
+        }
+      } else {
+        graphs[idx].batch(fn() { run_nested(idx + 1) })
+      }
+    }
+    run_nested(0)
+  }
+}
+
+///|
+/// Advance all active `AnimValue`s registered in `self` by `dt_ms` milliseconds
+/// inside a single `@Reactive.Graph::batch` per graph. Returns `true` if any remain running.
+pub fn AnimRegistry::advance_ms(self : AnimRegistry, dt_ms : Double) -> Bool {
+  if self.disposed || self.active.is_empty() {
     return false
   }
-  let snap : Array[AnimValue] = []
-  for _, av in active_anim_registry {
+  let snap : Array[AnimValue] = Array(capacity=self.active.length())
+  for _, av in self.active {
     snap.push(av)
   }
-  for av in snap {
-    ignore(av.step(dt_ms))
-  }
-  !active_anim_registry.is_empty()
+  step_anim_snapshot_batched(snap, dt_ms)
+  !self.disposed && !self.active.is_empty()
 }
 
 ///|
-/// Create a new `AnimValue` initialized at `initial`.
-pub fn AnimValue::new(initial : Double, graph? : @Reactive.Graph) -> AnimValue {
+/// Reactive animated scalar value (`@effect/ui-native/kit/Animation`).
+/// Reading `get()` inside a reactive prop binding updates native widgets in O(1) without VDOM re-renders.
+pub struct AnimValue {
+  priv id : Int32
+  priv graph : @Reactive.Graph
+  priv signal : @Reactive.Signal[Double]
+  priv registries : Array[AnimRegistry]
+  priv mut current : Double
+  priv mut target_val : Double
+  priv mut vel : Double
+  priv mut state : ActiveAnim
+  priv mut on_complete : (() -> Unit)?
+}
+
+///|
+fn AnimValue::prune_disposed_registries(self : AnimValue) -> Unit {
+  let mut has_disposed = false
+  for reg in self.registries {
+    if reg.disposed {
+      has_disposed = true
+      break
+    }
+  }
+  if has_disposed {
+    let kept : Array[AnimRegistry] = []
+    for reg in self.registries {
+      if !reg.disposed {
+        kept.push(reg)
+      }
+    }
+    self.registries.clear()
+    for reg in kept {
+      self.registries.push(reg)
+    }
+  }
+}
+
+///|
+fn AnimValue::register_active(self : AnimValue) -> Unit {
+  self.prune_disposed_registries()
+  if self.registries.is_empty() {
+    global_anim_registry.active[self.id] = self
+    global_anim_registry.notify_wakeup()
+  } else {
+    global_anim_registry.active.remove(self.id)
+    for reg in self.registries {
+      if !reg.disposed {
+        reg.active[self.id] = self
+        reg.notify_wakeup()
+      }
+    }
+  }
+}
+
+///|
+fn AnimValue::unregister_active(self : AnimValue) -> Unit {
+  global_anim_registry.active.remove(self.id)
+  for reg in self.registries {
+    reg.active.remove(self.id)
+  }
+}
+
+///|
+/// Bind this `AnimValue` to a per-session `AnimRegistry` so it no longer uses
+/// the process-global fallback registry.
+pub fn AnimValue::bind_registry(self : AnimValue, reg : AnimRegistry) -> Unit {
+  if reg.disposed {
+    return
+  }
+  self.prune_disposed_registries()
+  for existing in self.registries {
+    if existing.id == reg.id {
+      return
+    }
+  }
+  self.registries.push(reg)
+  if self.is_running() {
+    global_anim_registry.active.remove(self.id)
+    reg.active[self.id] = self
+    reg.notify_wakeup()
+  }
+}
+
+///|
+/// Unbind this `AnimValue` from `reg`.
+pub fn AnimValue::unbind_registry(self : AnimValue, reg : AnimRegistry) -> Unit {
+  reg.active.remove(self.id)
+  let kept : Array[AnimRegistry] = []
+  for existing in self.registries {
+    if existing.id != reg.id && !existing.disposed {
+      kept.push(existing)
+    }
+  }
+  self.registries.clear()
+  for existing in kept {
+    self.registries.push(existing)
+  }
+}
+
+///|
+/// Register a callback invoked whenever a global/unbound `AnimValue` starts running.
+/// Returns an unsubscribe closure.
+pub fn on_animation_wakeup(cb : () -> Unit) -> () -> Unit {
+  global_anim_registry.on_wakeup(cb)
+}
+
+///|
+/// Whether any registered global/unbound `AnimValue` is currently animating.
+pub fn has_active_animations() -> Bool {
+  global_anim_registry.has_active()
+}
+
+///|
+/// Advance all active global/unbound `AnimValue`s by `dt_ms` milliseconds.
+/// Returns `true` if any remain running.
+pub fn advance_animations_ms(dt_ms : Double) -> Bool {
+  global_anim_registry.advance_ms(dt_ms)
+}
+
+///|
+/// Create a new `AnimValue` initialized at `initial`, optionally bound to a per-session `registry`.
+pub fn AnimValue::new(
+  initial : Double,
+  graph? : @Reactive.Graph,
+  registry? : AnimRegistry,
+) -> AnimValue {
   let g = graph.unwrap_or(@Reactive.Graph::default_graph())
   let id = next_anim_id_ref.val
   next_anim_id_ref.val += 1
+  let registries : Array[AnimRegistry] = match registry {
+    Some(reg) if !reg.disposed => [reg]
+    _ => []
+  }
   {
     id,
+    graph: g,
     signal: g.signal(initial),
+    registries,
     current: initial,
     target_val: initial,
     vel: 0.0,
@@ -354,7 +642,13 @@ pub fn AnimValue::new(initial : Double, graph? : @Reactive.Graph) -> AnimValue {
 
 ///|
 /// Read the current value with reactive dependency tracking.
+/// When evaluated inside a `UiHostSession` batch/mount scope, automatically binds
+/// this `AnimValue` to that session's `AnimRegistry`.
 pub fn AnimValue::get(self : AnimValue) -> Double {
+  let stack_len = active_registry_stack.length()
+  if stack_len > 0 {
+    self.bind_registry(active_registry_stack[stack_len - 1])
+  }
   self.signal.get()
 }
 
@@ -398,7 +692,7 @@ pub fn AnimValue::set(self : AnimValue, value : Double) -> Unit {
   self.target_val = value
   self.vel = 0.0
   self.on_complete = Option::None
-  active_anim_registry.remove(self.id)
+  self.unregister_active()
   self.write_value(value)
 }
 
@@ -409,7 +703,7 @@ pub fn AnimValue::stop(self : AnimValue) -> Unit {
   self.target_val = self.current
   self.vel = 0.0
   self.on_complete = Option::None
-  active_anim_registry.remove(self.id)
+  self.unregister_active()
 }
 
 ///|
@@ -426,7 +720,7 @@ pub fn AnimValue::animate(
       self.state = Idle
       self.vel = 0.0
       self.on_complete = Option::None
-      active_anim_registry.remove(self.id)
+      self.unregister_active()
       self.write_value(to)
       match on_complete {
         Some(f) => f()
@@ -447,8 +741,7 @@ pub fn AnimValue::animate(
           delay_ms=delay_ms.max(0.0),
           easing~,
         )
-        active_anim_registry[self.id] = self
-        notify_anim_wakeup()
+        self.register_active()
       }
     Spring(stiffness~, damping~, mass~, velocity~) => {
       let eff_mass = if mass <= 0.0 { 1.0 } else { mass }
@@ -464,8 +757,7 @@ pub fn AnimValue::animate(
         damping=eff_damping,
         mass=eff_mass,
       )
-      active_anim_registry[self.id] = self
-      notify_anim_wakeup()
+      self.register_active()
     }
   }
 }
@@ -522,7 +814,7 @@ pub fn AnimValue::step(self : AnimValue, dt_ms : Double) -> Bool {
       if duration_ms <= 0.0 || active_t >= duration_ms {
         self.state = Idle
         self.vel = 0.0
-        active_anim_registry.remove(self.id)
+        self.unregister_active()
         self.write_value(to)
         let cb = self.on_complete
         self.on_complete = Option::None
@@ -564,7 +856,7 @@ pub fn AnimValue::step(self : AnimValue, dt_ms : Double) -> Bool {
       if disp_err < 0.001 && vel_err < 0.001 {
         self.state = Idle
         self.vel = 0.0
-        active_anim_registry.remove(self.id)
+        self.unregister_active()
         self.write_value(to)
         let cb = self.on_complete
         self.on_complete = Option::None

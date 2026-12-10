@@ -23,7 +23,9 @@ priv struct UIKitGpuCallbacks {
 }
 
 ///|
-fn uikit_to_mtl_pixel_format(fmt : @UiGpu.GpuPixelFormat) -> @Metal.MTLPixelFormat {
+fn uikit_to_mtl_pixel_format(
+  fmt : @UiGpu.GpuPixelFormat,
+) -> @Metal.MTLPixelFormat {
   match fmt {
     Bgra8Unorm => @Metal.MTLPixelFormat::bgra8_unorm()
     Bgra8UnormSrgb => @Metal.MTLPixelFormat::bgra8_unorms_rgb()
@@ -237,7 +239,7 @@ pub fn register_gpu_view(
   }
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
-  let registry : UIKitGpuRegistry = { states, cbs, has_device }
+  let registry : UIKitGpuRegistry = { states, cbs, has_device, }
 
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,

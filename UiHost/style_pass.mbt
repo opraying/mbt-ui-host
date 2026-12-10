@@ -167,43 +167,320 @@ fn resolve_effective_visual_transition(
 }
 
 ///|
-priv struct StyleState {
+priv struct AnimatedChannelOverrides {
+  mut opacity : Double?
+  mut translate_x : Double?
+  mut translate_y : Double?
+  mut scale_x : Double?
+  mut scale_y : Double?
+}
+
+///|
+fn AnimatedChannelOverrides::empty() -> AnimatedChannelOverrides {
+  {
+    opacity: None,
+    translate_x: None,
+    translate_y: None,
+    scale_x: None,
+    scale_y: None,
+  }
+}
+
+///|
+fn AnimatedChannelOverrides::is_empty(self : AnimatedChannelOverrides) -> Bool {
+  self.opacity is None &&
+  self.translate_x is None &&
+  self.translate_y is None &&
+  self.scale_x is None &&
+  self.scale_y is None
+}
+
+///|
+fn apply_animated_overrides(
+  vis : @FabricStyle.NodeVisuals,
+  ov : AnimatedChannelOverrides,
+) -> @FabricStyle.NodeVisuals {
+  let has_op = ov.opacity is Some(_)
+  let has_tr = ov.translate_x is Some(_) ||
+    ov.translate_y is Some(_) ||
+    ov.scale_x is Some(_) ||
+    ov.scale_y is Some(_)
+  if !has_op && !has_tr {
+    return vis
+  }
+  let next_opacity = ov.opacity.unwrap_or(vis.view.opacity)
+  let next_tr : @FabricStyle.Transform2D = if has_tr {
+    let base = vis.view.transform
+    {
+      tx: ov.translate_x.unwrap_or(base.tx),
+      ty: ov.translate_y.unwrap_or(base.ty),
+      sx: ov.scale_x.unwrap_or(base.sx),
+      sy: ov.scale_y.unwrap_or(base.sy),
+      rotate_deg: base.rotate_deg,
+    }
+  } else {
+    vis.view.transform
+  }
+  let next_ops = if has_tr { [] } else { vis.view.transform_ops }
+  let next_view : @FabricStyle.ViewVisuals = {
+    ..vis.view,
+    opacity: next_opacity,
+    transform: next_tr,
+    transform_ops: next_ops,
+  }
+  let next_rare = match (has_tr, vis.rare) {
+    (true, Some(r)) => Some({ ..r, transform: next_tr, })
+    _ => vis.rare
+  }
+  { ..vis, view: next_view, rare: next_rare, }
+}
+
+///|
+fn node_uses_host_measure(kind : @UiHostCore.NativeKind) -> Bool {
+  match kind {
+    Root
+    | VStack
+    | HStack
+    | ZStack
+    | Grid
+    | Scroll
+    | RowButton
+    | Spacer
+    | Divider
+    | RefreshControl => false
+    _ => true
+  }
+}
+
+///|
+fn[Node] node_z_index(live : HostNode[Node]) -> Int32 {
+  match live.resolved_layout {
+    Some(rl) => rl.z_index
+    None => 0
+  }
+}
+
+///|
+priv struct StyleState[Node] {
   engine : @FabricStyle.StyleEngine
   scoped_engines : Map[String, (@FabricStyle.StyleEngine, Bool?)]
   transitions : @FabricStyle.TransitionTracker
+  animated_overrides : Map[Int32, AnimatedChannelOverrides]
+  pending_visual_applies : Array[
+    (HostNode[Node], @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch),
+  ]
+  pending_motion_visuals : Array[
+    (
+      HostNode[Node],
+      @FabricStyle.NodeVisuals,
+      @FabricStyle.NodeVisuals,
+      @FabricStyle.VisualPatch,
+      @UiHostCore.AnimTransition,
+    ),
+  ]
+  z_dirty_parents : Array[HostNode[Node]]
   mut dark : Bool
   mut window_active : Bool
   mut reduce_motion : Bool
   mut rtl : Bool
   mut safe_area : (Double, Double, Double, Double)
+  mut last_vw : Double
+  mut last_vh : Double
   mut dirty : Bool
+  mut full_dirty : Bool
+  mut defer_visuals_until_post_layout : Bool
+  mut focus_within_tracked_count : Int32
   mut patches_applied : Int32
   mut pending_tx_anim : @UiHostCore.AnimTransition?
   mut active_pan_id : Int32?
 }
 
 ///|
-fn StyleState::new(
+fn[Node] StyleState::new(
   design? : @TailwindTokens.DesignSystemSpec,
   dark~ : Bool = false,
   window_active~ : Bool = true,
   reduce_motion~ : Bool = false,
   rtl~ : Bool = false,
   safe_area~ : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0),
-) -> StyleState {
+) -> StyleState[Node] {
   {
     engine: @FabricStyle.StyleEngine::new(design?),
     scoped_engines: Map([]),
     transitions: @FabricStyle.TransitionTracker::new(),
+    animated_overrides: Map([]),
+    pending_visual_applies: [],
+    pending_motion_visuals: [],
+    z_dirty_parents: [],
     dark,
     window_active,
     reduce_motion,
     rtl,
     safe_area,
+    last_vw: -1.0,
+    last_vh: -1.0,
     dirty: false,
+    full_dirty: true,
+    defer_visuals_until_post_layout: false,
+    focus_within_tracked_count: 0,
     patches_applied: 0,
     pending_tx_anim: None,
     active_pan_id: None,
+  }
+}
+
+///|
+fn[Node] mark_z_order_dirty(
+  style_state : StyleState[Node],
+  parent : HostNode[Node],
+) -> Unit {
+  if !parent.z_order_dirty {
+    parent.z_order_dirty = true
+    style_state.z_dirty_parents.push(parent)
+  }
+}
+
+///|
+fn[Node] update_node_tracked_states(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+  ensure_listener : (HostNode[Node]) -> Unit,
+  live : HostNode[Node],
+  next_tracked : UInt32,
+) -> Unit {
+  if live.tracked_states != next_tracked {
+    let had_fw = (live.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U
+    let has_fw = (next_tracked & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U
+    if !had_fw && has_fw {
+      style_state.focus_within_tracked_count += 1
+    } else if had_fw && !has_fw && style_state.focus_within_tracked_count > 0 {
+      style_state.focus_within_tracked_count -= 1
+    }
+    live.tracked_states = next_tracked
+    (host.set_tracked_states)(live.node, next_tracked)
+    ensure_listener(live)
+  }
+}
+
+///|
+fn[Node] finalize_pending_visuals(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+) -> Unit {
+  if !style_state.pending_visual_applies.is_empty() {
+    let pending = style_state.pending_visual_applies.copy()
+    style_state.pending_visual_applies.clear()
+    for item in pending {
+      let (live, vis, patch) = item
+      if !live.disposed {
+        (host.apply_visuals)(live.node, vis, patch)
+      }
+    }
+  }
+  if !style_state.pending_motion_visuals.is_empty() {
+    let pending_m = style_state.pending_motion_visuals.copy()
+    style_state.pending_motion_visuals.clear()
+    match host.motion {
+      Some(m) =>
+        for item in pending_m {
+          let (live, prev_vis, next_vis, patch, tr) = item
+          if !live.disposed {
+            (m.animate_visuals)(live.node, prev_vis, next_vis, patch, tr)
+          }
+        }
+      None => ()
+    }
+  }
+}
+
+///|
+fn[Node] sync_z_order_parents(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+) -> Unit {
+  if style_state.z_dirty_parents.is_empty() {
+    return
+  }
+  let dirty_list = style_state.z_dirty_parents.copy()
+  style_state.z_dirty_parents.clear()
+  for parent in dirty_list {
+    if parent.disposed || !parent.z_order_dirty {
+      continue
+    }
+    parent.z_order_dirty = false
+    let n = parent.children.length()
+    if n <= 1 {
+      if n == 1 {
+        let single_z = node_z_index(parent.children[0])
+        if single_z != 0 {
+          parent.has_custom_z_order = true
+          parent.native_child_order.clear()
+          parent.native_child_order.push(parent.children[0].id)
+        } else {
+          parent.has_custom_z_order = false
+          parent.native_child_order.clear()
+        }
+      } else {
+        parent.has_custom_z_order = false
+        parent.native_child_order.clear()
+      }
+      continue
+    }
+    let mut any_nonzero = false
+    for c in parent.children {
+      if node_z_index(c) != 0 {
+        any_nonzero = true
+        break
+      }
+    }
+    if !any_nonzero && !parent.has_custom_z_order {
+      continue
+    }
+    if !parent.has_custom_z_order {
+      parent.native_child_order.clear()
+      for c in parent.children {
+        parent.native_child_order.push(c.id)
+      }
+      parent.has_custom_z_order = true
+    }
+    // Stable insertion sort ascending by z_index (preserves DOM order for ties).
+    let desired : Array[HostNode[Node]] = Array(capacity=n)
+    for c in parent.children {
+      desired.push(c)
+    }
+    for i in 1..<n {
+      let cur = desired[i]
+      let cur_z = node_z_index(cur)
+      let mut j = i
+      while j > 0 && node_z_index(desired[j - 1]) > cur_z {
+        desired[j] = desired[j - 1]
+        j -= 1
+      }
+      desired[j] = cur
+    }
+    // Find longest already-matching prefix between native_child_order and desired.
+    let same_len = parent.native_child_order.length() == n
+    let mut prefix = 0
+    if same_len {
+      while prefix < n &&
+            parent.native_child_order[prefix] == desired[prefix].id {
+        prefix += 1
+      }
+    }
+    if prefix < n {
+      let start_idx = if same_len { prefix + 1 } else { 1 }
+      for j in start_idx..<n {
+        (host.bring_to_front)(parent.node, desired[j].node)
+      }
+      parent.native_child_order.clear()
+      for c in desired {
+        parent.native_child_order.push(c.id)
+      }
+    }
+    if !any_nonzero {
+      parent.has_custom_z_order = false
+      parent.native_child_order.clear()
+    }
   }
 }
 
@@ -453,26 +730,17 @@ fn base_patch_from_legacy_props(
 }
 
 ///|
-fn[Node] collect_focus_within(
-  nodes : Array[HostNode[Node]],
+fn[Node] collect_focus_within_from_active(
+  active_focused : HostNode[Node]?,
   out : Map[Int32, Bool],
-) -> Bool {
-  let mut any = false
-  for live in nodes {
-    if live.disposed {
-      continue
-    }
-    let child_has = if !live.children.is_empty() {
-      collect_focus_within(live.children, out)
-    } else {
-      false
-    }
-    if live.focused || child_has {
+) -> Unit {
+  let mut cur = active_focused
+  while cur is Some(live) {
+    if !live.disposed {
       out[live.id] = true
-      any = true
     }
+    cur = live.parent
   }
-  any
 }
 
 ///|
@@ -557,13 +825,8 @@ fn is_style_trigger_prop(key : String) -> Bool {
     | "justify"
     | "wrap"
     | "corner_radius"
-    | "opacity"
     | "font_size"
-    | "font_weight"
-    | "translate_x"
-    | "translate_y"
-    | "scale_x"
-    | "scale_y" => true
+    | "font_weight" => true
     _ => false
   }
 }
@@ -599,7 +862,7 @@ fn taffy_geometry_equal(
 ///|
 fn[Node] resolve_single_styled_node(
   host : @UiHostCore.HostOps[Node],
-  style_state : StyleState,
+  style_state : StyleState[Node],
   node_engine : @FabricStyle.StyleEngine,
   node_scope : String?,
   mark_needs_layout : (() -> Unit)?,
@@ -632,21 +895,29 @@ fn[Node] resolve_single_styled_node(
     default_row=default_row_for_kind(live.kind, live.props),
   )
   live.last_child_inherited = Some(resolved.child_inherited)
-  if live.tracked_states != resolved.tracked_states {
-    live.tracked_states = resolved.tracked_states
-    (host.set_tracked_states)(live.node, resolved.tracked_states)
-    ensure_listener(live)
-  }
+  update_node_tracked_states(
+    host,
+    style_state,
+    ensure_listener,
+    live,
+    resolved.tracked_states,
+  )
   let prev_visuals = live.committed_visuals
   // Tailwind `hidden` lowers to `LayoutDisplay::DisplayNone` (layout only), while
   // native hosts hide views via `NodeVisuals.view.hidden`; mirror it so
   // `display: none` subtrees do not keep painting at their stale frames.
-  let resolved_visuals : @FabricStyle.NodeVisuals = if resolved.layout.display ==
+  let hidden_synced_visuals : @FabricStyle.NodeVisuals = if resolved.layout.display ==
     @Taffy.LayoutDisplay::DisplayNone &&
     !resolved.visuals.view.hidden {
     { ..resolved.visuals, view: { ..resolved.visuals.view, hidden: true, }, }
   } else {
     resolved.visuals
+  }
+  // Apply active per-session AnimValue / direct visual channel overrides ON TOP
+  // of Tailwind classes so `run_style_pass` never clobbers animated channels.
+  let resolved_visuals = match style_state.animated_overrides.get(live.id) {
+    Some(ov) => apply_animated_overrides(hidden_synced_visuals, ov)
+    None => hidden_synced_visuals
   }
   let pan_tracking = style_state.active_pan_id == Some(live.id)
   let (effective_visuals, vpatch, vchanged, delegated_tr) = match host.motion {
@@ -719,18 +990,12 @@ fn[Node] resolve_single_styled_node(
         target_vis,
         reduce_motion=style_state.reduce_motion || pan_tracking,
       )
-      let (vp, vc) = @FabricStyle.diff_visuals(prev_visuals, eff)
-      (eff, vp, vc, None)
-    }
-  }
-  if vchanged {
-    live.committed_visuals = Some(effective_visuals)
-    style_state.patches_applied += 1
-    (host.apply_visuals)(live.node, effective_visuals, vpatch)
-    match (host.motion, prev_visuals, delegated_tr) {
-      (Some(m), Some(prev_vis), Some(tr)) =>
-        (m.animate_visuals)(live.node, prev_vis, effective_visuals, vpatch, tr)
-      _ => ()
+      let eff_final = match style_state.animated_overrides.get(live.id) {
+        Some(ov) => apply_animated_overrides(eff, ov)
+        None => eff
+      }
+      let (vp, vc) = @FabricStyle.diff_visuals(prev_visuals, eff_final)
+      (eff_final, vp, vc, None)
     }
   }
   let visual_only = if !vchanged {
@@ -751,10 +1016,42 @@ fn[Node] resolve_single_styled_node(
       }
     }
   }
+  if vchanged {
+    live.committed_visuals = Some(effective_visuals)
+    style_state.patches_applied += 1
+    let defer_apply = style_state.defer_visuals_until_post_layout &&
+      (visual_only || !node_uses_host_measure(live.kind))
+    if defer_apply {
+      style_state.pending_visual_applies.push((live, effective_visuals, vpatch))
+    } else {
+      (host.apply_visuals)(live.node, effective_visuals, vpatch)
+    }
+    match (host.motion, prev_visuals, delegated_tr) {
+      (Some(_m), Some(prev_vis), Some(tr)) =>
+        style_state.pending_motion_visuals.push(
+          (live, prev_vis, effective_visuals, vpatch, tr),
+        )
+      _ => ()
+    }
+  }
   let next_layout : @Taffy.LayoutStyle? = if self_styled {
     Some(resolved.layout)
   } else {
     None
+  }
+  let prev_z = node_z_index(live)
+  let next_z = match next_layout {
+    Some(rl) => rl.z_index
+    None => 0
+  }
+  if prev_z != next_z || next_z != 0 {
+    match live.parent {
+      Some(p) =>
+        if prev_z != next_z || !p.has_custom_z_order {
+          mark_z_order_dirty(style_state, p)
+        }
+      None => ()
+    }
   }
   let geom_changed = if live.resolved_layout != next_layout {
     let gc = !taffy_geometry_equal(live.resolved_layout, next_layout)
@@ -771,6 +1068,7 @@ fn[Node] resolve_single_styled_node(
     if !visual_only {
       live.content_dirty = true
     }
+    mark_node_layout_dirty(live)
     layout_changed = true
     match mark_needs_layout {
       Some(f) => f()
@@ -831,6 +1129,7 @@ fn[Node] resolve_single_styled_node(
         (host.set_prop)(live.node, CustomProp("__rich_resolved", Str(encoded)))
         live.content_dirty = true
         live.style_dirty = true
+        mark_node_layout_dirty(live)
         layout_changed = true
         match mark_needs_layout {
           Some(f) => f()
@@ -844,6 +1143,7 @@ fn[Node] resolve_single_styled_node(
         (host.set_prop)(live.node, CustomProp("__rich_resolved", Str("")))
         live.content_dirty = true
         live.style_dirty = true
+        mark_node_layout_dirty(live)
         layout_changed = true
         match mark_needs_layout {
           Some(f) => f()
@@ -857,7 +1157,7 @@ fn[Node] resolve_single_styled_node(
 ///|
 fn[Node] resolve_style_subtree(
   host : @UiHostCore.HostOps[Node],
-  style_state : StyleState,
+  style_state : StyleState[Node],
   active_engine : @FabricStyle.StyleEngine,
   active_scope : String?,
   mark_needs_layout : (() -> Unit)?,
@@ -866,6 +1166,8 @@ fn[Node] resolve_style_subtree(
   inherited : @FabricStyle.InheritedContext,
   ancestor_styled : Bool,
   focus_within_ids : Map[Int32, Bool],
+  force_subtree : Bool,
+  parent_pos_dirty : Bool,
 ) -> Bool {
   let mut layout_changed = false
   let count = nodes.length()
@@ -876,101 +1178,11 @@ fn[Node] resolve_style_subtree(
     if live.disposed {
       continue
     }
-    let (node_engine, node_inherited, node_scope) = match live.theme_scope {
-      Some(scope) =>
-        match style_state.scoped_engines.get(scope) {
-          Some((scoped_eng, dark_opt)) => {
-            let eff_inh = match dark_opt {
-              Some(d) => { ..inherited, dark: d, }
-              None => inherited
-            }
-            (scoped_eng, eff_inh, Some(scope))
-          }
-          None => (active_engine, inherited, active_scope)
-        }
-      None => (active_engine, inherited, active_scope)
-    }
-    let has_rich = live.props.get("custom:__rich_runs")
-      is Some(CustomProp(_, Str(raw_rich))) &&
-      !raw_rich.is_empty()
-    let self_styled = !live.class_name.is_empty() ||
-      live.chrome_override is Some(_) ||
-      has_rich ||
-      !live.last_rich_resolved.is_empty()
-    let apply_inherited_label = !self_styled &&
-      has_inherited_text &&
-      (live.kind == Label || live.kind == Paragraph)
-    if !self_styled && !apply_inherited_label {
-      live.last_node_inherited = None
-      live.last_child_inherited = None
-      live.last_scope = node_scope
-      let mut reset_affects_layout = false
-      if live.committed_visuals is Some(prev_vis) {
-        style_state.transitions.remove_node(live.id)
-        let reset_vis : @FabricStyle.NodeVisuals = {
-          ..@FabricStyle.NodeVisuals::default(),
-          chrome_mode: default_chrome_for_kind(live.kind, live.props),
-        }
-        let (vpatch, vchanged) = @FabricStyle.diff_visuals(
-          Some(prev_vis),
-          reset_vis,
-        )
-        if vchanged {
-          reset_affects_layout = !vpatch.is_visual_only_from(Some(prev_vis))
-          style_state.patches_applied += 1
-          (host.apply_visuals)(live.node, reset_vis, vpatch)
-        }
-        live.committed_visuals = None
-      }
-      if live.resolved_layout is Some(_) {
-        live.resolved_layout = None
-        (host.apply_layout)(live.node, None)
-        if !host.engine_layout {
-          for k, prop in live.props {
-            if k != "class" && k != "chrome" && is_layout_style_prop(k) {
-              (host.set_prop)(live.node, prop)
-            }
-          }
-        }
-        live.style_dirty = true
-        if reset_affects_layout {
-          live.content_dirty = true
-        }
-        layout_changed = true
-        match mark_needs_layout {
-          Some(f) => f()
-          None => ()
-        }
-      } else if reset_affects_layout {
-        live.style_dirty = true
-        live.content_dirty = true
-        layout_changed = true
-        match mark_needs_layout {
-          Some(f) => f()
-          None => ()
-        }
-      }
-      if live.tracked_states != 0U {
-        live.tracked_states = 0U
-        (host.set_tracked_states)(live.node, 0U)
-        ensure_listener(live)
-      }
-      if !live.children.is_empty() {
-        if resolve_style_subtree(
-            host,
-            style_state,
-            node_engine,
-            node_scope,
-            mark_needs_layout,
-            ensure_listener,
-            live.children,
-            node_inherited,
-            ancestor_styled,
-            focus_within_ids,
-          ) {
-          layout_changed = true
-        }
-      }
+    // G-01 fast path: skip completely untouched subtrees in O(1).
+    if !force_subtree &&
+      !parent_pos_dirty &&
+      !live.node_style_dirty &&
+      !live.descendant_style_dirty {
       continue
     }
     let mut pos_mask : UInt32 = 0U
@@ -988,6 +1200,162 @@ fn[Node] resolve_style_subtree(
     } else {
       pos_mask = pos_mask | @Tailwind.TW_POS_EVEN
     }
+    let pos_changed = parent_pos_dirty && live.last_pos_mask != pos_mask
+    let (node_engine, node_inherited, node_scope) = match live.theme_scope {
+      Some(scope) =>
+        match style_state.scoped_engines.get(scope) {
+          Some((scoped_eng, dark_opt)) => {
+            let eff_inh = match dark_opt {
+              Some(d) => { ..inherited, dark: d, }
+              None => inherited
+            }
+            (scoped_eng, eff_inh, Some(scope))
+          }
+          None => (active_engine, inherited, active_scope)
+        }
+      None => (active_engine, inherited, active_scope)
+    }
+    // Descendant-only dirty fast path: skip resolving `live` itself and walk
+    // straight into its children with cached inherited context.
+    if !force_subtree && !live.node_style_dirty && !pos_changed {
+      let child_pos_dirty = live.children_pos_dirty
+      live.descendant_style_dirty = false
+      live.children_pos_dirty = false
+      if !live.children.is_empty() {
+        let next_inh = live.last_child_inherited.unwrap_or(node_inherited)
+        let next_anc_styled = live.last_child_inherited is Some(_) ||
+          ancestor_styled
+        if resolve_style_subtree(
+            host,
+            style_state,
+            node_engine,
+            node_scope,
+            mark_needs_layout,
+            ensure_listener,
+            live.children,
+            next_inh,
+            next_anc_styled,
+            focus_within_ids,
+            false,
+            child_pos_dirty,
+          ) {
+          layout_changed = true
+        }
+      }
+      continue
+    }
+    let prev_child_inherited = live.last_child_inherited
+    let prev_scope = live.last_scope
+    let prev_ancestor_styled = live.last_ancestor_styled
+    let child_pos_dirty = live.children_pos_dirty
+    live.node_style_dirty = false
+    live.descendant_style_dirty = false
+    live.children_pos_dirty = false
+    live.last_ancestor_styled = ancestor_styled
+    let has_rich = live.props.get("custom:__rich_runs")
+      is Some(CustomProp(_, Str(raw_rich))) &&
+      !raw_rich.is_empty()
+    let self_styled = !live.class_name.is_empty() ||
+      live.chrome_override is Some(_) ||
+      has_rich ||
+      !live.last_rich_resolved.is_empty()
+    let apply_inherited_label = !self_styled &&
+      has_inherited_text &&
+      (live.kind == Label || live.kind == Paragraph)
+    if !self_styled && !apply_inherited_label {
+      live.last_node_inherited = None
+      live.last_child_inherited = None
+      live.last_pos_mask = pos_mask
+      live.last_scope = node_scope
+      let mut reset_affects_layout = false
+      if live.committed_visuals is Some(prev_vis) {
+        style_state.transitions.remove_node(live.id)
+        let base_reset : @FabricStyle.NodeVisuals = {
+          ..@FabricStyle.NodeVisuals::default(),
+          chrome_mode: default_chrome_for_kind(live.kind, live.props),
+        }
+        let reset_vis = match style_state.animated_overrides.get(live.id) {
+          Some(ov) => apply_animated_overrides(base_reset, ov)
+          None => base_reset
+        }
+        let (vpatch, vchanged) = @FabricStyle.diff_visuals(
+          Some(prev_vis),
+          reset_vis,
+        )
+        if vchanged {
+          reset_affects_layout = !vpatch.is_visual_only_from(Some(prev_vis))
+          style_state.patches_applied += 1
+          let defer_apply = style_state.defer_visuals_until_post_layout &&
+            (!reset_affects_layout || !node_uses_host_measure(live.kind))
+          if defer_apply {
+            style_state.pending_visual_applies.push((live, reset_vis, vpatch))
+          } else {
+            (host.apply_visuals)(live.node, reset_vis, vpatch)
+          }
+        }
+        live.committed_visuals = None
+      }
+      if live.resolved_layout is Some(prev_rl) {
+        if prev_rl.z_index != 0 {
+          match live.parent {
+            Some(p) => mark_z_order_dirty(style_state, p)
+            None => ()
+          }
+        }
+        live.resolved_layout = None
+        (host.apply_layout)(live.node, None)
+        if !host.engine_layout {
+          for k, prop in live.props {
+            if k != "class" && k != "chrome" && is_layout_style_prop(k) {
+              (host.set_prop)(live.node, prop)
+            }
+          }
+        }
+        live.style_dirty = true
+        if reset_affects_layout {
+          live.content_dirty = true
+        }
+        mark_node_layout_dirty(live)
+        layout_changed = true
+        match mark_needs_layout {
+          Some(f) => f()
+          None => ()
+        }
+      } else if reset_affects_layout {
+        live.style_dirty = true
+        live.content_dirty = true
+        mark_node_layout_dirty(live)
+        layout_changed = true
+        match mark_needs_layout {
+          Some(f) => f()
+          None => ()
+        }
+      }
+      update_node_tracked_states(host, style_state, ensure_listener, live, 0U)
+      let child_force = force_subtree ||
+        prev_child_inherited is Some(_) ||
+        prev_scope != node_scope ||
+        prev_ancestor_styled != ancestor_styled
+      if !live.children.is_empty() {
+        if resolve_style_subtree(
+            host,
+            style_state,
+            node_engine,
+            node_scope,
+            mark_needs_layout,
+            ensure_listener,
+            live.children,
+            node_inherited,
+            ancestor_styled,
+            focus_within_ids,
+            child_force,
+            child_pos_dirty,
+          ) {
+          layout_changed = true
+        }
+      }
+      continue
+    }
     let (node_layout_changed, child_inherited) = resolve_single_styled_node(
       host,
       style_state,
@@ -1003,6 +1371,9 @@ fn[Node] resolve_style_subtree(
     if node_layout_changed {
       layout_changed = true
     }
+    let child_force = force_subtree ||
+      prev_child_inherited != Some(child_inherited) ||
+      prev_scope != node_scope
     if !live.children.is_empty() {
       if resolve_style_subtree(
           host,
@@ -1015,6 +1386,8 @@ fn[Node] resolve_style_subtree(
           child_inherited,
           true,
           focus_within_ids,
+          child_force,
+          child_pos_dirty,
         ) {
         layout_changed = true
       }
@@ -1026,7 +1399,7 @@ fn[Node] resolve_style_subtree(
 ///|
 fn[Node] run_targeted_style_pass(
   host : @UiHostCore.HostOps[Node],
-  style_state : StyleState,
+  style_state : StyleState[Node],
   mark_needs_layout : (() -> Unit)?,
   ensure_listener : (HostNode[Node]) -> Unit,
   live : HostNode[Node],
@@ -1057,6 +1430,7 @@ fn[Node] run_targeted_style_pass(
     None => style_state.engine
   }
   let prev_child_inherited = live.last_child_inherited
+  live.node_style_dirty = false
   let (layout_changed, child_inherited) = resolve_single_styled_node(
     host,
     style_state,
@@ -1082,6 +1456,8 @@ fn[Node] run_targeted_style_pass(
         child_inherited,
         true,
         Map([]),
+        true,
+        false,
       ) {
       any_layout_changed = true
     }
@@ -1092,16 +1468,33 @@ fn[Node] run_targeted_style_pass(
 ///|
 fn[Node] run_style_pass(
   host : @UiHostCore.HostOps[Node],
-  style_state : StyleState,
+  style_state : StyleState[Node],
   mark_needs_layout : (() -> Unit)?,
   ensure_listener : (HostNode[Node]) -> Unit,
-  root_children : Array[HostNode[Node]],
+  root_live : HostNode[Node],
+  active_focused : HostNode[Node]?,
 ) -> Bool {
-  if !style_state.dirty {
+  let (vw, vh, _scale) = (host.viewport_size)()
+  let viewport_changed = style_state.last_vw != vw || style_state.last_vh != vh
+  if viewport_changed {
+    style_state.last_vw = vw
+    style_state.last_vh = vh
+    style_state.full_dirty = true
+    style_state.dirty = true
+  }
+  if !style_state.dirty &&
+    !style_state.full_dirty &&
+    !root_live.descendant_style_dirty &&
+    !root_live.children_pos_dirty {
     return false
   }
+  let force_full = style_state.full_dirty
+  let root_pos_dirty = root_live.children_pos_dirty
   style_state.dirty = false
-  let (vw, vh, _scale) = (host.viewport_size)()
+  style_state.full_dirty = false
+  root_live.node_style_dirty = false
+  root_live.descendant_style_dirty = false
+  root_live.children_pos_dirty = false
   let base_inherited : @FabricStyle.InheritedContext = {
     ..@FabricStyle.InheritedContext::default(),
     dark: style_state.dark,
@@ -1114,7 +1507,7 @@ fn[Node] run_style_pass(
     safe_area: style_state.safe_area,
   }
   let focus_within_ids : Map[Int32, Bool] = Map([])
-  ignore(collect_focus_within(root_children, focus_within_ids))
+  collect_focus_within_from_active(active_focused, focus_within_ids)
   resolve_style_subtree(
     host,
     style_state,
@@ -1122,17 +1515,19 @@ fn[Node] run_style_pass(
     None,
     mark_needs_layout,
     ensure_listener,
-    root_children,
+    root_live.children,
     base_inherited,
     false,
     focus_within_ids,
+    force_full,
+    root_pos_dirty,
   )
 }
 
 ///|
 fn[Node] step_style_transitions(
   host : @UiHostCore.HostOps[Node],
-  style_state : StyleState,
+  style_state : StyleState[Node],
   nodes_by_id : Map[Int32, HostNode[Node]],
   dt_ms : Double,
 ) -> Bool {
@@ -1141,9 +1536,13 @@ fn[Node] step_style_transitions(
   }
   let updates = style_state.transitions.step(dt_ms)
   for pair in updates {
-    let (id, next_vis) = pair
+    let (id, next_vis_raw) = pair
     match nodes_by_id.get(id) {
       Some(live) if !live.disposed => {
+        let next_vis = match style_state.animated_overrides.get(id) {
+          Some(ov) => apply_animated_overrides(next_vis_raw, ov)
+          None => next_vis_raw
+        }
         let (patch, changed) = @FabricStyle.diff_visuals(
           live.committed_visuals,
           next_vis,

@@ -76,9 +76,12 @@ test "UiHostSession drives imperative retained tree, Tailwind cascade, Taffy lay
   let reported_w = Ref(0.0)
   session.set_layout_listener(btn, Some(fn(r) { reported_w.val = r.w }))
   session.relayout()
+  assert_true(reported_w.val > 0.0)
 
   session.dispose()
   assert_eq(session.node_count(), 0)
+  assert_eq(mock.live_node_count(), 0)
+  assert_eq(mock.children_of(mock.root_id()).length(), 0)
 }
 
 ///|

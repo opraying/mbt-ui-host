@@ -6,7 +6,7 @@
 /// transitions.
 pub struct HostNode[Node] {
   id : Int32
-  node : Node
+  mut node : Node
   kind : @UiHostCore.NativeKind
   props : Map[String, @UiHostCore.HostProp]
   mut parent : HostNode[Node]?
@@ -46,6 +46,83 @@ pub struct HostNode[Node] {
   mut last_rich_resolved : String
   mut event_listener : ((@UiHostCore.HostEvent) -> Unit)?
   mut layout_listener : ((@Taffy.Rect) -> Unit)?
+  priv mut node_style_dirty : Bool
+  priv mut descendant_style_dirty : Bool
+  priv mut descendant_layout_dirty : Bool
+  priv mut children_pos_dirty : Bool
+  priv mut layout_children_dirty : Bool
+  priv mut last_parent_origin : (Double, Double)?
+  priv mut last_self_origin : (Double, Double)?
+  priv mut last_ancestor_styled : Bool
+  priv mut z_order_dirty : Bool
+  priv mut has_custom_z_order : Bool
+  priv native_child_order : Array[Int32]
+  priv mut host_view_alive : Bool
+}
+
+///|
+fn[Node] mark_node_style_dirty(live : HostNode[Node]) -> Unit {
+  live.node_style_dirty = true
+  let mut cur = live.parent
+  while cur is Some(p) {
+    if p.descendant_style_dirty {
+      break
+    }
+    p.descendant_style_dirty = true
+    cur = p.parent
+  }
+}
+
+///|
+fn[Node] mark_ancestors_style_dirty(live : HostNode[Node]) -> Unit {
+  let mut cur = live.parent
+  while cur is Some(p) {
+    p.node_style_dirty = true
+    p.descendant_style_dirty = true
+    cur = p.parent
+  }
+}
+
+///|
+fn[Node] mark_node_layout_dirty(live : HostNode[Node]) -> Unit {
+  let mut cur = live.parent
+  while cur is Some(p) {
+    if p.descendant_layout_dirty {
+      break
+    }
+    p.descendant_layout_dirty = true
+    cur = p.parent
+  }
+}
+
+///|
+fn[Node] node_pointer_events(
+  live : HostNode[Node],
+) -> @FabricStyle.PointerEventsMode {
+  match live.committed_visuals {
+    Some(vis) => vis.view.pointer_events.unwrap_or(Auto)
+    None => Auto
+  }
+}
+
+///|
+fn[Node] node_allows_pointer_event(live : HostNode[Node]) -> Bool {
+  if !node_pointer_events(live).allows_self_hit() {
+    return false
+  }
+  let mut cur = live.parent
+  while cur is Some(p) {
+    if !node_pointer_events(p).allows_children_hit() {
+      return false
+    }
+    cur = p.parent
+  }
+  true
+}
+
+///|
+fn[Node] node_is_disabled(live : HostNode[Node]) -> Bool {
+  live.props.get("disabled") is Some(Disabled(true))
 }
 
 ///|
@@ -119,7 +196,7 @@ fn[Node] sync_pan_recognizer(live : HostNode[Node]) -> Unit {
 /// (`NativeSession` & `HermesSession`), or standalone imperative callers.
 pub struct UiHostSession[Node] {
   priv host : @UiHostCore.HostOps[Node]
-  priv style_state : StyleState
+  priv style_state : StyleState[Node]
   priv layout_driver : LayoutDriver[Node]?
   priv host_flip : HostFlipState?
   priv root_live : HostNode[Node]
@@ -131,6 +208,7 @@ pub struct UiHostSession[Node] {
   priv active_pan_owner : Ref[HostNode[Node]?]
   priv active_pressed : Ref[HostNode[Node]?]
   priv active_focused : Ref[HostNode[Node]?]
+  priv hovered_node : Ref[HostNode[Node]?]
   priv pending_tx_anim : Ref[@UiHostCore.AnimTransition?]
   priv ev_input_start_us : Ref[Int64?]
   priv flush_start_us : Ref[Int64?]
@@ -138,6 +216,14 @@ pub struct UiHostSession[Node] {
   priv batch_nodes_created : Ref[Int32]
   priv batch_nodes_patched : Ref[Int32]
   priv mut batch_depth : Int32
+  priv mut in_end_batch : Bool
+  priv mut needs_followup_flush : Bool
+  priv anim_registry : @UiHostCore.AnimRegistry
+  priv mut anim_registry_pushed : Bool
+  priv recycle_pool : HostViewRecyclePool[Node]
+  priv retiring_nodes : Map[Int32, Bool]
+  priv mut display_mode_val : DisplayMode
+  priv mut needs_resume_flush : Bool
   priv in_advance_frame : Ref[Bool]
   priv adv_reconcile_us : Ref[Int64]
   priv adv_style_us : Ref[Int64]
@@ -236,7 +322,7 @@ pub fn[Node] UiHostSession::new(
     Some(hub) => clamp_safe_area_insets(hub.state().safe_area)
     None => (0.0, 0.0, 0.0, 0.0)
   }
-  let style_state = StyleState::new(
+  let style_state : StyleState[Node] = StyleState::new(
     design?=initial_design,
     dark=initial_dark,
     window_active=initial_window_active,
@@ -244,6 +330,7 @@ pub fn[Node] UiHostSession::new(
     rtl=initial_rtl,
     safe_area=initial_safe_area,
   )
+  style_state.defer_visuals_until_post_layout = layout_driver is Some(_)
   let root_live : HostNode[Node] = {
     id: 0,
     node: (host.root_node)(),
@@ -286,6 +373,18 @@ pub fn[Node] UiHostSession::new(
     last_rich_resolved: "",
     event_listener: None,
     layout_listener: None,
+    node_style_dirty: false,
+    descendant_style_dirty: false,
+    descendant_layout_dirty: false,
+    children_pos_dirty: false,
+    layout_children_dirty: false,
+    last_parent_origin: None,
+    last_self_origin: None,
+    last_ancestor_styled: false,
+    z_order_dirty: false,
+    has_custom_z_order: false,
+    native_child_order: [],
+    host_view_alive: true,
   }
   let host_flip : HostFlipState? = if layout_driver is None &&
     host.motion is Some(_) {
@@ -297,6 +396,7 @@ pub fn[Node] UiHostSession::new(
     Some(d) => Some(d.mark_needs_layout)
     None => None
   }
+  let anim_registry = @UiHostCore.AnimRegistry::new()
   let session : UiHostSession[Node] = {
     host,
     style_state,
@@ -311,6 +411,7 @@ pub fn[Node] UiHostSession::new(
     active_pan_owner: Ref(None),
     active_pressed: Ref(None),
     active_focused: Ref(None),
+    hovered_node: Ref(None),
     pending_tx_anim: Ref(None),
     ev_input_start_us: Ref(None),
     flush_start_us: Ref(None),
@@ -318,6 +419,14 @@ pub fn[Node] UiHostSession::new(
     batch_nodes_created: Ref(0),
     batch_nodes_patched: Ref(0),
     batch_depth: 0,
+    in_end_batch: false,
+    needs_followup_flush: false,
+    anim_registry,
+    anim_registry_pushed: false,
+    recycle_pool: HostViewRecyclePool::new(),
+    retiring_nodes: Map([]),
+    display_mode_val: Visible,
+    needs_resume_flush: false,
     in_advance_frame: Ref(false),
     adv_reconcile_us: Ref(0L),
     adv_style_us: Ref(0L),
@@ -342,7 +451,7 @@ pub fn[Node] UiHostSession::new(
     dispose_hooks: [],
     disposed: Ref(false),
   }
-  session.anim_wakeup_unsub = @UiHostCore.on_animation_wakeup(fn() {
+  session.anim_wakeup_unsub = session.anim_registry.on_wakeup(fn() {
     session.schedule_anim_tick()
   })
   match device {
@@ -358,11 +467,10 @@ fn[Node] UiHostSession::wire_device_hub(
   hub : @UiHostCore.HostDeviceHub,
 ) -> Unit {
   let notify_or_restyle = fn() {
+    self.style_state.full_dirty = true
+    self.style_state.dirty = true
     match self.on_async_style_dirty {
-      Some(cb) => {
-        self.style_state.dirty = true
-        cb()
-      }
+      Some(cb) => cb()
       None => self.restyle_and_commit()
     }
   }
@@ -609,11 +717,31 @@ fn[Node] UiHostSession::take_input_us(self : UiHostSession[Node]) -> Int64 {
 }
 
 ///|
-/// Return `true` if any `AnimValue`, `LayoutAnimation`, or Tailwind CSS transition is active.
+/// Return the session-scoped `AnimRegistry` owning `AnimValue`s bound to `self`.
+pub fn[Node] UiHostSession::anim_registry(
+  self : UiHostSession[Node],
+) -> @UiHostCore.AnimRegistry {
+  self.anim_registry
+}
+
+///|
+/// Explicitly bind an `AnimValue` to this session's isolated `AnimRegistry`.
+pub fn[Node] UiHostSession::attach_anim_value(
+  self : UiHostSession[Node],
+  av : @UiHostCore.AnimValue,
+) -> Unit {
+  av.bind_registry(self.anim_registry)
+}
+
+///|
+/// Return `true` if any `AnimValue` bound to `self`, `LayoutAnimation`, or Tailwind CSS transition is active.
 pub fn[Node] UiHostSession::has_active_animations(
   self : UiHostSession[Node],
 ) -> Bool {
-  if @UiHostCore.has_active_animations() ||
+  if self.disposed.val {
+    return false
+  }
+  if self.anim_registry.has_active() ||
     self.style_state.transitions.has_active() {
     return true
   }
@@ -631,7 +759,7 @@ pub fn[Node] UiHostSession::advance_frame_ms(
   self : UiHostSession[Node],
   dt_ms : Double,
 ) -> Bool {
-  if self.disposed.val {
+  if self.disposed.val || self.display_mode_val != Visible {
     return false
   }
   self.in_advance_frame.val = true
@@ -642,7 +770,17 @@ pub fn[Node] UiHostSession::advance_frame_ms(
   self.adv_patched.val = 0
   self.adv_created.val = 0
   let t0 = (self.now_us)()
-  let mut still_running = @UiHostCore.advance_animations_ms(dt_ms)
+  // B-P1-16: batch all reactive AnimValue updates for this frame inside ONE
+  // begin_batch/end_batch scope so N active animations trigger at most one
+  // style/layout/commit cycle instead of N per frame.
+  let was_outer = self.batch_depth == 0 && !self.in_end_batch
+  if was_outer {
+    self.begin_batch()
+  }
+  let mut still_running = self.anim_registry.advance_ms(dt_ms)
+  if was_outer {
+    self.finish_outer_batch(do_commit=false)
+  }
   self.style_state.patches_applied = 0
   let t_sty0 = (self.now_us)()
   if step_style_transitions(
@@ -690,7 +828,9 @@ pub fn[Node] UiHostSession::advance_frame_ms(
 
 ///|
 fn[Node] UiHostSession::schedule_anim_tick(self : UiHostSession[Node]) -> Unit {
-  if self.disposed.val || self.frame_scheduled.val {
+  if self.disposed.val ||
+    self.display_mode_val != Visible ||
+    self.frame_scheduled.val {
     return
   }
   if !self.has_active_animations() {
@@ -702,7 +842,7 @@ fn[Node] UiHostSession::schedule_anim_tick(self : UiHostSession[Node]) -> Unit {
       self.frame_scheduled.val = true
       sched(fn(now_ms : Double) {
         self.frame_scheduled.val = false
-        if self.disposed.val {
+        if self.disposed.val || self.display_mode_val != Visible {
           self.prev_frame_ts.val = None
           return
         }
@@ -762,6 +902,10 @@ pub fn[Node] UiHostSession::relayout(self : UiHostSession[Node]) -> Unit {
   if self.disposed.val {
     return
   }
+  if self.display_mode_val != Visible {
+    self.needs_resume_flush = true
+    return
+  }
   match self.layout_driver {
     Some(d) => {
       let prev_passes = (d.layout_pass_count)()
@@ -804,24 +948,45 @@ pub fn[Node] UiHostSession::measure_content_size(
 }
 
 ///|
-/// Mark any `focus-within` tracked node check across live nodes.
-fn[Node] UiHostSession::has_focus_within_tracked(
+/// Side-effect-free measurement of the retained tree under `(width, height)`
+/// constraints. Unlike `measure_content_size`, this uses a scratch layout tree
+/// and never poisons engine caches, mutates `last_frame`, increments
+/// `layout_pass_count`, or invokes `host.set_frame` / `host.commit`.
+pub fn[Node] UiHostSession::measure(
   self : UiHostSession[Node],
-) -> Bool {
-  for _id, n in self.nodes_by_id {
-    if !n.disposed && (n.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U {
-      return true
-    }
+  width : Double,
+  height : Double,
+) -> (Double, Double) {
+  if self.disposed.val {
+    return (0.0, 0.0)
   }
-  false
+  measure_tree_readonly(
+    self.host,
+    self.style_state,
+    self.root_live.children,
+    width,
+    height,
+  )
 }
 
 ///|
-/// Re-run the full style cascade, layout pass, and host commit.
-pub fn[Node] UiHostSession::restyle_and_commit(
+/// O(1) check for whether any live node tracks `:focus-within`.
+fn[Node] UiHostSession::has_focus_within_tracked(
+  self : UiHostSession[Node],
+) -> Bool {
+  self.style_state.focus_within_tracked_count > 0
+}
+
+///|
+/// Re-run dirty style paths, sync z-order, layout, finalize deferred visuals, and commit.
+fn[Node] UiHostSession::run_dirty_style_and_commit(
   self : UiHostSession[Node],
 ) -> Unit {
   if self.disposed.val {
+    return
+  }
+  if self.display_mode_val != Visible {
+    self.needs_resume_flush = true
     return
   }
   let inp_us = self.take_input_us()
@@ -846,8 +1011,10 @@ pub fn[Node] UiHostSession::restyle_and_commit(
     self.style_state,
     self.mark_needs_layout,
     fn(n) { self.ensure_node_listener(n) },
-    self.root_live.children,
+    self.root_live,
+    self.active_focused.val,
   )
+  sync_z_order_parents(self.host, self.style_state)
   let t_sty1 = (self.now_us)()
   let prev_passes = self.current_layout_passes()
   if layout_changed {
@@ -873,6 +1040,7 @@ pub fn[Node] UiHostSession::restyle_and_commit(
         }
     }
   }
+  finalize_pending_visuals(self.host, self.style_state)
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
   if self.style_state.transitions.has_active() {
@@ -895,6 +1063,19 @@ pub fn[Node] UiHostSession::restyle_and_commit(
 }
 
 ///|
+/// Re-run the full style cascade, layout pass, and host commit.
+pub fn[Node] UiHostSession::restyle_and_commit(
+  self : UiHostSession[Node],
+) -> Unit {
+  if self.disposed.val {
+    return
+  }
+  self.style_state.full_dirty = true
+  self.style_state.dirty = true
+  self.run_dirty_style_and_commit()
+}
+
+///|
 fn[Node] UiHostSession::restyle_node_and_commit(
   self : UiHostSession[Node],
   changed : HostNode[Node],
@@ -902,10 +1083,15 @@ fn[Node] UiHostSession::restyle_node_and_commit(
   if self.disposed.val {
     return
   }
-  if self.style_state.dirty ||
-    changed.last_node_inherited is None ||
-    self.has_focus_within_tracked() {
-    self.restyle_and_commit()
+  if self.display_mode_val != Visible {
+    mark_node_style_dirty(changed)
+    self.style_state.dirty = true
+    self.needs_resume_flush = true
+    return
+  }
+  if self.style_state.dirty || changed.last_node_inherited is None {
+    mark_node_style_dirty(changed)
+    self.run_dirty_style_and_commit()
     return
   }
   let inp_us = self.take_input_us()
@@ -918,6 +1104,7 @@ fn[Node] UiHostSession::restyle_node_and_commit(
     fn(n) { self.ensure_node_listener(n) },
     changed,
   )
+  sync_z_order_parents(self.host, self.style_state)
   let t_sty1 = (self.now_us)()
   let prev_passes = self.current_layout_passes()
   if layout_changed {
@@ -929,6 +1116,7 @@ fn[Node] UiHostSession::restyle_node_and_commit(
       None => ()
     }
   }
+  finalize_pending_visuals(self.host, self.style_state)
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
   if self.style_state.transitions.has_active() {
@@ -951,10 +1139,34 @@ fn[Node] UiHostSession::restyle_node_and_commit(
 }
 
 ///|
+fn[Node] UiHostSession::dispatch_node_event(
+  self : UiHostSession[Node],
+  target : HostNode[Node],
+  mapped : @UiHostCore.HostEvent,
+) -> Unit {
+  match target.event_listener {
+    Some(cb) => cb(mapped)
+    None => ()
+  }
+  match self.global_event_sink {
+    Some(sink) => sink(target.id, mapped)
+    None => ()
+  }
+  if !self.global_event_sinks.is_empty() {
+    for entry in self.global_event_sinks.copy() {
+      (entry.1)(target.id, mapped)
+    }
+  }
+}
+
+///|
 fn[Node] UiHostSession::ensure_node_listener(
   self : UiHostSession[Node],
   live : HostNode[Node],
 ) -> Unit {
+  if !live.host_view_alive {
+    return
+  }
   let has_pan = live.pan_recognizer is Some(_)
   let has_custom_on_event = match live.kind {
     Custom(name) =>
@@ -993,19 +1205,7 @@ fn[Node] UiHostSession::ensure_node_listener(
         target : HostNode[Node],
         mapped : @UiHostCore.HostEvent,
       ) -> Unit {
-        match target.event_listener {
-          Some(cb) => cb(mapped)
-          None => ()
-        }
-        match self.global_event_sink {
-          Some(sink) => sink(target.id, mapped)
-          None => ()
-        }
-        if !self.global_event_sinks.is_empty() {
-          for entry in self.global_event_sinks.copy() {
-            (entry.1)(target.id, mapped)
-          }
-        }
+        self.dispatch_node_event(target, mapped)
       }
       fn cancel_active_pan() -> Unit {
         match self.active_pan_owner.val {
@@ -1031,6 +1231,7 @@ fn[Node] UiHostSession::ensure_node_listener(
             pressed_node.pressed = false
             if was_pressed &&
               (pressed_node.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
+              mark_node_style_dirty(pressed_node)
               self.restyle_node_and_commit(pressed_node)
             }
             emit_to(pressed_node, PressOut)
@@ -1091,19 +1292,25 @@ fn[Node] UiHostSession::ensure_node_listener(
           }
           if was_pressed &&
             (live.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
+            mark_node_style_dirty(live)
             self.restyle_node_and_commit(live)
           }
-          emit_to(live, Press)
-        }
-        PressIn => {
-          let changed = !live.pressed
-          live.pressed = true
-          self.active_pressed.val = Some(live)
-          if changed && (live.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
-            self.restyle_node_and_commit(live)
+          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+            emit_to(live, Press)
           }
-          emit_to(live, PressIn)
         }
+        PressIn =>
+          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+            let changed = !live.pressed
+            live.pressed = true
+            self.active_pressed.val = Some(live)
+            if changed &&
+              (live.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
+              mark_node_style_dirty(live)
+              self.restyle_node_and_commit(live)
+            }
+            emit_to(live, PressIn)
+          }
         PressOut => {
           let changed = live.pressed
           live.pressed = false
@@ -1112,24 +1319,37 @@ fn[Node] UiHostSession::ensure_node_listener(
             _ => ()
           }
           if changed && (live.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
+            mark_node_style_dirty(live)
             self.restyle_node_and_commit(live)
           }
           emit_to(live, PressOut)
         }
-        Hover(entered) => {
-          let changed = live.hovered != entered
-          live.hovered = entered
-          if changed && (live.tracked_states & @Tailwind.TW_STATE_HOVERED) != 0U {
-            self.restyle_node_and_commit(live)
+        Hover(entered) =>
+          if !entered || node_allows_pointer_event(live) {
+            let changed = live.hovered != entered
+            live.hovered = entered
+            if entered {
+              self.hovered_node.val = Some(live)
+            } else {
+              match self.hovered_node.val {
+                Some(cur) if cur.id == live.id => self.hovered_node.val = None
+                _ => ()
+              }
+            }
+            if changed &&
+              (live.tracked_states & @Tailwind.TW_STATE_HOVERED) != 0U {
+              mark_node_style_dirty(live)
+              self.restyle_node_and_commit(live)
+            }
+            emit_to(live, Hover(entered))
           }
-          emit_to(live, Hover(entered))
-        }
         Focus(is_focused) => {
           let focus_mask = @Tailwind.TW_STATE_FOCUSED |
             @Tailwind.TW_STATE_FOCUS_VISIBLE |
             @Tailwind.TW_STATE_FOCUS_WITHIN
           let mut changed = false
-          let mut prev_to_restyle : HostNode[Node]? = None
+          let mut prev_node : HostNode[Node]? = None
+          let mut prev_needs_restyle = false
           if is_focused {
             match self.active_focused.val {
               Some(prev) if prev.id != live.id =>
@@ -1137,8 +1357,9 @@ fn[Node] UiHostSession::ensure_node_listener(
                   prev.focused = false
                   prev.focus_visible = false
                   changed = true
+                  prev_node = Some(prev)
                   if (prev.tracked_states & focus_mask) != 0U {
-                    prev_to_restyle = Some(prev)
+                    prev_needs_restyle = true
                   }
                 }
               _ => ()
@@ -1160,37 +1381,57 @@ fn[Node] UiHostSession::ensure_node_listener(
               _ => ()
             }
           }
-          match prev_to_restyle {
-            Some(prev) => self.restyle_node_and_commit(prev)
-            None => ()
-          }
+          let has_fw = self.has_focus_within_tracked()
           if changed &&
             (
+              prev_needs_restyle ||
               (live.tracked_states & focus_mask) != 0U ||
-              self.has_focus_within_tracked()
+              has_fw
             ) {
-            self.restyle_node_and_commit(live)
+            if has_fw || prev_needs_restyle {
+              match prev_node {
+                Some(prev) => {
+                  mark_node_style_dirty(prev)
+                  if has_fw {
+                    mark_ancestors_style_dirty(prev)
+                  }
+                }
+                None => ()
+              }
+              mark_node_style_dirty(live)
+              if has_fw {
+                mark_ancestors_style_dirty(live)
+              }
+              self.run_dirty_style_and_commit()
+            } else {
+              mark_node_style_dirty(live)
+              self.restyle_node_and_commit(live)
+            }
           }
           emit_to(live, Focus(is_focused))
         }
         Refresh => emit_to(live, Refresh)
         PointerDown(x, y, t) =>
-          match live.pan_recognizer {
-            Some(rec) =>
-              match rec.on_down(x, y, t) {
-                Some((phase, g)) => emit_pan_phase(phase, g)
-                None => ()
-              }
-            None => ()
+          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+            match live.pan_recognizer {
+              Some(rec) =>
+                match rec.on_down(x, y, t) {
+                  Some((phase, g)) => emit_pan_phase(phase, g)
+                  None => ()
+                }
+              None => ()
+            }
           }
         PointerMove(x, y, t) =>
-          match live.pan_recognizer {
-            Some(rec) =>
-              match rec.on_move(x, y, t) {
-                Some((phase, g)) => emit_pan_phase(phase, g)
-                None => ()
-              }
-            None => ()
+          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+            match live.pan_recognizer {
+              Some(rec) =>
+                match rec.on_move(x, y, t) {
+                  Some((phase, g)) => emit_pan_phase(phase, g)
+                  None => ()
+                }
+              None => ()
+            }
           }
         PointerUp(x, y, t) =>
           match live.pan_recognizer {
@@ -1214,6 +1455,7 @@ fn[Node] UiHostSession::ensure_node_listener(
           }
           if was_pressed &&
             (live.tracked_states & @Tailwind.TW_STATE_PRESSED) != 0U {
+            mark_node_style_dirty(live)
             self.restyle_node_and_commit(live)
           }
           if was_pressed || was_active_pressed {
@@ -1228,7 +1470,14 @@ fn[Node] UiHostSession::ensure_node_listener(
             None => ()
           }
         }
-        Pan(phase, g) => emit_pan_phase(phase, g)
+        Pan(phase, g) =>
+          match phase {
+            Start | Move =>
+              if node_allows_pointer_event(live) && !node_is_disabled(live) {
+                emit_pan_phase(phase, g)
+              }
+            End | Cancel => emit_pan_phase(phase, g)
+          }
         Dismiss => emit_to(live, Dismiss)
         KeyDown(k) => emit_to(live, KeyDown(k))
         Edit(s) => {
@@ -1279,9 +1528,14 @@ pub fn[Node] UiHostSession::begin_batch(self : UiHostSession[Node]) -> Unit {
   if self.disposed.val {
     return
   }
+  let prev_depth = self.batch_depth
   self.batch_depth += 1
-  if self.batch_depth > 1 {
+  if prev_depth > 0 {
     return
+  }
+  if !self.anim_registry_pushed {
+    self.anim_registry_pushed = true
+    @UiHostCore.push_active_anim_registry(self.anim_registry)
   }
   if self.flush_start_us.val is None {
     self.batch_start_us.val = (self.now_us)()
@@ -1307,23 +1561,10 @@ pub fn[Node] UiHostSession::begin_batch(self : UiHostSession[Node]) -> Unit {
 }
 
 ///|
-/// End the current batch transaction, resolving Tailwind style cascade, running
-/// `@Taffy.LayoutTree` or FLIP motion transitions, dispatching layout reports,
-/// invoking `host.commit()`, and recording frame telemetry.
-pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
-  if self.batch_depth > 1 {
-    self.batch_depth -= 1
-    return
-  }
-  self.batch_depth = 0
-  if self.disposed.val {
-    self.flush_start_us.val = None
-    self.batch_nodes_patched.val = 0
-    self.batch_nodes_created.val = 0
-    self.style_state.patches_applied = 0
-    (self.host.commit)()
-    return
-  }
+fn[Node] UiHostSession::run_single_commit_pass(
+  self : UiHostSession[Node],
+  do_commit : Bool,
+) -> Unit {
   let inp_us = if self.in_advance_frame.val { 0L } else { self.take_input_us() }
   let start_us = match self.flush_start_us.val {
     Some(t) => {
@@ -1353,9 +1594,11 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
       self.style_state,
       self.mark_needs_layout,
       fn(n) { self.ensure_node_listener(n) },
-      self.root_live.children,
+      self.root_live,
+      self.active_focused.val,
     ),
   )
+  sync_z_order_parents(self.host, self.style_state)
   self.style_state.pending_tx_anim = None
   let t_sty1 = (self.now_us)()
   if self.style_state.transitions.has_active() {
@@ -1371,8 +1614,12 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
       if (d.sync_and_layout)(self.root_live) {
         self.schedule_anim_tick()
       }
+      // B-P1-17: finalize deferred visuals & compositor visual animations AFTER
+      // layout so bounds-dependent decoration layers and simultaneous frame +
+      // transform animations observe post-layout geometry.
+      finalize_pending_visuals(self.host, self.style_state)
     }
-    None =>
+    None => {
       match (self.host.motion, self.host_flip) {
         (Some(m), Some(hf)) =>
           run_host_layout_flip_pass(
@@ -1385,6 +1632,8 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
           )
         _ => ()
       }
+      finalize_pending_visuals(self.host, self.style_state)
+    }
   }
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
@@ -1394,7 +1643,9 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
   self.batch_nodes_patched.val = 0
   self.batch_nodes_created.val = 0
   self.style_state.patches_applied = 0
-  (self.host.commit)()
+  if do_commit {
+    (self.host.commit)()
+  }
   for entry in self.after_flush_hooks.copy() {
     (entry.1)()
   }
@@ -1424,12 +1675,225 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
 }
 
 ///|
+fn[Node] UiHostSession::finish_outer_batch(
+  self : UiHostSession[Node],
+  do_commit~ : Bool = true,
+) -> Unit {
+  // B-P1-17: hold `batch_depth = 1` while `in_end_batch = true` so re-entrant
+  // `begin_batch`/`end_batch`/`flush` calls inside `layout_listener` or
+  // `after_flush_hooks` coalesce cleanly into a follow-up iteration instead of
+  // interleaving partial commits.
+  self.batch_depth = 1
+  self.in_end_batch = true
+  let mut iter = 0
+  for ;; {
+    self.needs_followup_flush = false
+    iter += 1
+    if self.disposed.val {
+      self.flush_start_us.val = None
+      self.batch_nodes_patched.val = 0
+      self.batch_nodes_created.val = 0
+      self.style_state.patches_applied = 0
+      if do_commit {
+        (self.host.commit)()
+      }
+      break
+    }
+    if self.display_mode_val != Visible {
+      self.needs_resume_flush = true
+      self.flush_start_us.val = None
+      self.batch_nodes_patched.val = 0
+      self.batch_nodes_created.val = 0
+      self.style_state.patches_applied = 0
+      break
+    }
+    self.run_single_commit_pass(do_commit)
+    if !self.needs_followup_flush || self.disposed.val || iter >= 32 {
+      break
+    }
+  }
+  self.in_end_batch = false
+  self.batch_depth = 0
+  self.needs_followup_flush = false
+  if self.anim_registry_pushed {
+    self.anim_registry_pushed = false
+    @UiHostCore.remove_active_anim_registry(self.anim_registry)
+  }
+}
+
+///|
+/// End the current batch transaction, resolving Tailwind style cascade, running
+/// `@Taffy.LayoutTree` or FLIP motion transitions, finalizing deferred visuals,
+/// dispatching layout reports, invoking `host.commit()`, and recording telemetry.
+pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
+  if self.in_end_batch {
+    if self.batch_depth > 2 {
+      self.batch_depth -= 1
+      return
+    }
+    if self.batch_depth == 2 {
+      self.batch_depth = 1
+    }
+    self.needs_followup_flush = true
+    return
+  }
+  if self.batch_depth > 1 {
+    self.batch_depth -= 1
+    return
+  }
+  self.finish_outer_batch(do_commit=true)
+}
+
+///|
 /// Re-resolve dirty styles/layout and commit immediately (convenience alias for `end_batch` when outside a batch).
 pub fn[Node] UiHostSession::flush(self : UiHostSession[Node]) -> Unit {
+  if self.in_end_batch {
+    self.needs_followup_flush = true
+    return
+  }
   if self.batch_depth == 0 {
     self.begin_batch()
   }
   self.end_batch()
+}
+
+///|
+fn[Node] mark_descendant_style_dirty(live : HostNode[Node]) -> Unit {
+  let mut cur : HostNode[Node]? = Some(live)
+  while cur is Some(p) {
+    if p.descendant_style_dirty {
+      break
+    }
+    p.descendant_style_dirty = true
+    cur = p.parent
+  }
+}
+
+///|
+fn[Node] UiHostSession::acquire_or_create_os_view(
+  self : UiHostSession[Node],
+  kind : @UiHostCore.NativeKind,
+) -> Node {
+  match self.recycle_pool.acquire(kind) {
+    Some(reused) => {
+      (self.host.on_reuse_recycled)(kind, reused)
+      reused
+    }
+    None =>
+      match kind {
+        Custom(name) =>
+          match self.host.custom_views.get(name) {
+            Some(spec) => (spec.create)()
+            None => (self.host.create_node)(kind)
+          }
+        _ => (self.host.create_node)(kind)
+      }
+  }
+}
+
+///|
+fn[Node] UiHostSession::destroy_os_view(
+  self : UiHostSession[Node],
+  kind : @UiHostCore.NativeKind,
+  node : Node,
+) -> Unit {
+  match kind {
+    Custom(name) =>
+      match self.host.custom_views.get(name) {
+        Some(spec) => {
+          (spec.destroy)(node)
+          (self.host.destroy_node)(node)
+        }
+        None => (self.host.destroy_node)(node)
+      }
+    _ => (self.host.destroy_node)(node)
+  }
+}
+
+///|
+fn[Node] UiHostSession::set_animated_override(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+  prop : @UiHostCore.HostProp,
+) -> Bool {
+  let ov = match self.style_state.animated_overrides.get(live.id) {
+    Some(existing) => existing
+    None => AnimatedChannelOverrides::empty()
+  }
+  let matched = match prop {
+    Opacity(v) => {
+      ov.opacity = Some(v)
+      true
+    }
+    TranslateX(v) => {
+      ov.translate_x = Some(v)
+      true
+    }
+    TranslateY(v) => {
+      ov.translate_y = Some(v)
+      true
+    }
+    ScaleX(v) => {
+      ov.scale_x = Some(v)
+      true
+    }
+    ScaleY(v) => {
+      ov.scale_y = Some(v)
+      true
+    }
+    _ => false
+  }
+  if matched {
+    self.style_state.animated_overrides[live.id] = ov
+    match live.committed_visuals {
+      Some(vis) =>
+        live.committed_visuals = Some(apply_animated_overrides(vis, ov))
+      None => ()
+    }
+  }
+  matched
+}
+
+///|
+fn[Node] UiHostSession::clear_animated_override(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+  key : String,
+) -> Bool {
+  match self.style_state.animated_overrides.get(live.id) {
+    Some(ov) => {
+      let cleared = match key {
+        "opacity" => {
+          ov.opacity = None
+          true
+        }
+        "translate_x" => {
+          ov.translate_x = None
+          true
+        }
+        "translate_y" => {
+          ov.translate_y = None
+          true
+        }
+        "scale_x" => {
+          ov.scale_x = None
+          true
+        }
+        "scale_y" => {
+          ov.scale_y = None
+          true
+        }
+        _ => false
+      }
+      if cleared {
+        if ov.is_empty() {
+          self.style_state.animated_overrides.remove(live.id)
+        }
+      }
+      cleared
+    }
+    None => false
+  }
 }
 
 ///|
@@ -1441,13 +1905,11 @@ pub fn[Node] UiHostSession::create_host_node(
   self.batch_nodes_created.val += 1
   let id = self.next_live_id.val
   self.next_live_id.val += 1
-  let host_node = match kind {
-    Custom(name) =>
-      match self.host.custom_views.get(name) {
-        Some(spec) => (spec.create)()
-        None => (self.host.create_node)(kind)
-      }
-    _ => (self.host.create_node)(kind)
+  let materialize = self.display_mode_val != Hidden
+  let host_node = if materialize {
+    self.acquire_or_create_os_view(kind)
+  } else {
+    (self.host.root_node)()
   }
   let live : HostNode[Node] = {
     id,
@@ -1491,27 +1953,43 @@ pub fn[Node] UiHostSession::create_host_node(
     last_rich_resolved: "",
     event_listener: None,
     layout_listener: None,
+    node_style_dirty: true,
+    descendant_style_dirty: false,
+    descendant_layout_dirty: false,
+    children_pos_dirty: false,
+    layout_children_dirty: false,
+    last_parent_origin: None,
+    last_self_origin: None,
+    last_ancestor_styled: false,
+    z_order_dirty: false,
+    has_custom_z_order: false,
+    native_child_order: [],
+    host_view_alive: materialize,
   }
   self.nodes_by_id[id] = live
   match self.layout_driver {
     Some(d) => (d.attach_node)(live)
     None => ()
   }
-  match kind {
-    Scroll => self.ensure_node_listener(live)
-    Custom(name) =>
-      match self.host.custom_views.get(name) {
-        Some(spec) => {
-          self.ensure_node_listener(live)
-          match spec.attach {
-            Some(attach_fn) =>
-              attach_fn(live.node, fn(ev) { self.emit_node_event(live.id, ev) })
-            None => ()
+  if materialize {
+    match kind {
+      Scroll => self.ensure_node_listener(live)
+      Custom(name) =>
+        match self.host.custom_views.get(name) {
+          Some(spec) => {
+            self.ensure_node_listener(live)
+            match spec.attach {
+              Some(attach_fn) =>
+                attach_fn(live.node, fn(ev) {
+                  self.emit_node_event(live.id, ev)
+                })
+              None => ()
+            }
           }
+          None => ()
         }
-        None => ()
-      }
-    _ => ()
+      _ => ()
+    }
   }
   live
 }
@@ -1555,13 +2033,51 @@ pub fn[Node] UiHostSession::insert_before_nodes(
     None => parent.children.push(child)
   }
   child.parent = Some(parent)
-  (self.host.insert_before)(
-    parent.node,
-    child.node,
-    anchor.map(fn(a) { a.node }),
-  )
+  if parent.host_view_alive && child.host_view_alive {
+    (self.host.insert_before)(
+      parent.node,
+      child.node,
+      anchor.map(fn(a) { a.node }),
+    )
+  }
+  if parent.has_custom_z_order {
+    let ord = parent.native_child_order
+    for i = 0; i < ord.length(); i = i + 1 {
+      if ord[i] == child.id {
+        ignore(ord.remove(i))
+        break
+      }
+    }
+    match anchor {
+      Some(a) => {
+        let mut ins = false
+        for i = 0; i < ord.length(); i = i + 1 {
+          if ord[i] == a.id {
+            ord.insert(i, child.id)
+            ins = true
+            break
+          }
+        }
+        if !ins {
+          ord.push(child.id)
+        }
+      }
+      None => ord.push(child.id)
+    }
+    mark_z_order_dirty(self.style_state, parent)
+  } else if node_z_index(child) != 0 {
+    mark_z_order_dirty(self.style_state, parent)
+  }
+  parent.children_pos_dirty = true
+  parent.layout_children_dirty = true
+  child.style_dirty = true
+  mark_node_style_dirty(child)
+  mark_node_layout_dirty(child)
   match self.layout_driver {
-    Some(d) => (d.mark_children_dirty)()
+    Some(d) => {
+      (d.mark_children_dirty)()
+      (d.mark_needs_layout)()
+    }
     None => ()
   }
   self.style_state.dirty = true
@@ -1597,7 +2113,17 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     }
   }
   child.parent = None
-  if !self.style_state.reduce_motion {
+  if parent.has_custom_z_order {
+    let ord = parent.native_child_order
+    for i = 0; i < ord.length(); i = i + 1 {
+      if ord[i] == child.id {
+        ignore(ord.remove(i))
+        break
+      }
+    }
+    mark_z_order_dirty(self.style_state, parent)
+  }
+  if child.host_view_alive && !self.style_state.reduce_motion {
     match (self.host.motion, self.layout_driver, self.host_flip) {
       (Some(m), Some(d), _) =>
         match node_matched_geometry_spec(child.props) {
@@ -1612,9 +2138,19 @@ pub fn[Node] UiHostSession::remove_child_nodes(
       _ => ()
     }
   }
-  (self.host.detach_node)(child.node)
+  if child.host_view_alive {
+    (self.host.detach_node)(child.node)
+  }
+  parent.children_pos_dirty = true
+  parent.layout_children_dirty = true
+  parent.descendant_layout_dirty = true
+  mark_descendant_style_dirty(parent)
+  mark_node_layout_dirty(parent)
   match self.layout_driver {
-    Some(d) => (d.mark_children_dirty)()
+    Some(d) => {
+      (d.mark_children_dirty)()
+      (d.mark_needs_layout)()
+    }
     None => ()
   }
   self.style_state.dirty = true
@@ -1640,6 +2176,9 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   self : UiHostSession[Node],
   live : HostNode[Node],
 ) -> Bool {
+  guard live.host_view_alive && self.display_mode_val == Visible else {
+    return false
+  }
   guard self.host.motion is Some(m) && !self.style_state.reduce_motion else {
     return false
   }
@@ -1663,20 +2202,47 @@ pub fn[Node] UiHostSession::will_retire_host_node(
         }
       }
       live.parent = None
+      if parent.has_custom_z_order {
+        let ord = parent.native_child_order
+        for i = 0; i < ord.length(); i = i + 1 {
+          if ord[i] == live.id {
+            ignore(ord.remove(i))
+            break
+          }
+        }
+        mark_z_order_dirty(self.style_state, parent)
+      }
+      parent.children_pos_dirty = true
+      parent.layout_children_dirty = true
+      parent.descendant_layout_dirty = true
+      mark_descendant_style_dirty(parent)
+      mark_node_layout_dirty(parent)
       match self.layout_driver {
-        Some(d) => (d.mark_children_dirty)()
+        Some(d) => {
+          (d.mark_children_dirty)()
+          (d.mark_needs_layout)()
+        }
         None => ()
       }
     }
     None => ()
   }
   let cleanup_fns : Array[() -> Unit] = []
+  let retiring = self.retiring_nodes
   fn detach_subtree(cur : HostNode[Node]) -> Unit {
     for child in cur.children {
       detach_subtree(child)
     }
     cur.children.clear()
     cur.parent = None
+    // Never allow retiring / exiting nodes to enter the view recycle pool.
+    retiring[cur.id] = true
+    if (cur.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
+      self.style_state.focus_within_tracked_count > 0 {
+      self.style_state.focus_within_tracked_count -= 1
+    }
+    cur.tracked_states = 0U
+    self.style_state.animated_overrides.remove(cur.id)
     match (self.layout_driver, self.host_flip) {
       (Some(d), _) =>
         match node_matched_geometry_spec(cur.props) {
@@ -1704,6 +2270,10 @@ pub fn[Node] UiHostSession::will_retire_host_node(
         self.active_pressed.val = None
       _ => ()
     }
+    match self.hovered_node.val {
+      Some(h) if h.id == cur.id => self.hovered_node.val = None
+      _ => ()
+    }
     if cur.focused || cur.focus_visible {
       cur.focused = false
       cur.focus_visible = false
@@ -1728,10 +2298,13 @@ pub fn[Node] UiHostSession::will_retire_host_node(
       Some(hf) => hf.entered_nodes.remove(cur.id)
       None => ()
     }
+    let cur_id = cur.id
     let hnode = cur.node
     let hkind = cur.kind
+    cur.host_view_alive = false
     let host_ops = self.host
     cleanup_fns.push(fn() {
+      retiring.remove(cur_id)
       (m.cancel_node)(hnode)
       match hkind {
         Custom(name) =>
@@ -1762,16 +2335,26 @@ pub fn[Node] UiHostSession::will_retire_host_node(
 }
 
 ///|
-/// Destroy `live` immediately (after cleanup of listeners, animations, and layout state).
+/// Destroy `live` immediately (after cleanup of listeners, animations, and layout state),
+/// or recycle its OS view into the session `ViewRecyclePool` when opted in and eligible.
 pub fn[Node] UiHostSession::destroy_host_node(
   self : UiHostSession[Node],
   live : HostNode[Node],
 ) -> Unit {
+  if live.disposed {
+    return
+  }
   live.disposed = true
   live.event_listener = None
   live.layout_listener = None
+  if (live.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
+    self.style_state.focus_within_tracked_count > 0 {
+    self.style_state.focus_within_tracked_count -= 1
+  }
+  live.tracked_states = 0U
   self.nodes_by_id.remove(live.id)
   self.style_state.transitions.remove_node(live.id)
+  self.style_state.animated_overrides.remove(live.id)
   match self.active_pan_owner.val {
     Some(owner) if owner.id == live.id => self.active_pan_owner.val = None
     _ => ()
@@ -1781,6 +2364,12 @@ pub fn[Node] UiHostSession::destroy_host_node(
       self.active_pressed.val = None
     _ => ()
   }
+  match self.hovered_node.val {
+    Some(h) if h.id == live.id => self.hovered_node.val = None
+    _ => ()
+  }
+  live.pressed = false
+  live.hovered = false
   if live.focused || live.focus_visible {
     live.focused = false
     live.focus_visible = false
@@ -1790,12 +2379,18 @@ pub fn[Node] UiHostSession::destroy_host_node(
       self.active_focused.val = None
     _ => ()
   }
-  if live.kind == TextField || live.kind == SearchField {
-    ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
-  }
-  if live.listening {
-    live.listening = false
-    (self.host.set_listener)(live.node, None)
+  if live.host_view_alive {
+    if live.kind == TextField || live.kind == SearchField {
+      ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
+    }
+    if live.listening {
+      live.listening = false
+      (self.host.set_listener)(live.node, None)
+    }
+    match self.host.motion {
+      Some(m) => (m.cancel_node)(live.node)
+      None => ()
+    }
   }
   match self.layout_driver {
     Some(d) => (d.detach_node)(live)
@@ -1805,21 +2400,47 @@ pub fn[Node] UiHostSession::destroy_host_node(
     Some(hf) => hf.entered_nodes.remove(live.id)
     None => ()
   }
-  match self.host.motion {
-    Some(m) => (m.cancel_node)(live.node)
-    None => ()
+  if !live.host_view_alive {
+    return
   }
-  match live.kind {
-    Custom(name) =>
-      match self.host.custom_views.get(name) {
-        Some(spec) => {
-          (spec.destroy)(live.node)
-          (self.host.destroy_node)(live.node)
+  live.host_view_alive = false
+  let can_recycle = !self.disposed.val &&
+    self.display_mode_val == Visible &&
+    !self.retiring_nodes.contains(live.id) &&
+    live.children.is_empty() &&
+    (match live.kind {
+      Custom(name) =>
+        match self.host.custom_views.get(name) {
+          Some(spec) =>
+            match spec.should_recycle {
+              Some(f) => f(live.node)
+              None => (self.host.should_recycle)(live.kind, live.node)
+            }
+          None => (self.host.should_recycle)(live.kind, live.node)
         }
-        None => (self.host.destroy_node)(live.node)
-      }
-    _ => (self.host.destroy_node)(live.node)
+      _ => (self.host.should_recycle)(live.kind, live.node)
+    })
+  if can_recycle {
+    (self.host.detach_node)(live.node)
+    match live.kind {
+      Custom(name) =>
+        match self.host.custom_views.get(name) {
+          Some(spec) => {
+            match spec.prepare_for_recycle {
+              Some(f) => f(live.node)
+              None => ()
+            }
+            (self.host.prepare_for_recycle)(live.kind, live.node)
+          }
+          None => (self.host.prepare_for_recycle)(live.kind, live.node)
+        }
+      _ => (self.host.prepare_for_recycle)(live.kind, live.node)
+    }
+    if self.recycle_pool.try_push(live.kind, live.node) {
+      return
+    }
   }
+  self.destroy_os_view(live.kind, live.node)
 }
 
 ///|
@@ -1849,20 +2470,71 @@ pub fn[Node] UiHostSession::set_prop_on_node(
 ) -> Unit {
   self.batch_nodes_patched.val += 1
   live.props[key] = prop
+  // B-P1-16: direct-prop bypass for animated visual channels. Write straight to
+  // the host view and record an override so `run_style_pass` never clobbers it,
+  // without dirtying `style_state` or triggering a full cascade/layout pass.
+  if self.set_animated_override(live, prop) {
+    if live.host_view_alive {
+      (self.host.set_prop)(live.node, prop)
+      match live.kind {
+        Custom(name) =>
+          match self.host.custom_views.get(name) {
+            Some(spec) => (spec.set_prop)(live.node, prop)
+            None => ()
+          }
+        _ => ()
+      }
+    }
+    return
+  }
   match prop {
     ClassName(s) => {
       live.class_name = s
+      mark_node_style_dirty(live)
       self.style_state.dirty = true
     }
     Chrome(m) => {
       live.chrome_override = Some(m)
+      mark_node_style_dirty(live)
       self.style_state.dirty = true
+    }
+    Disabled(true) => {
+      mark_node_style_dirty(live)
+      self.style_state.dirty = true
+      // B-P1-06: disabling a node mid-press must immediately cancel active press
+      // and emit `PressOut` so press state cannot stay stuck.
+      let was_active_pressed = match self.active_pressed.val {
+        Some(cur) if cur.id == live.id => {
+          self.active_pressed.val = None
+          true
+        }
+        _ => false
+      }
+      if live.pressed || was_active_pressed {
+        live.pressed = false
+        self.dispatch_node_event(live, PressOut)
+      }
+      match self.active_pan_owner.val {
+        Some(owner) if owner.id == live.id => {
+          self.active_pan_owner.val = None
+          match live.pan_recognizer {
+            Some(rec) =>
+              match rec.cancel() {
+                Some((_, g)) => self.dispatch_node_event(live, Pan(Cancel, g))
+                None => ()
+              }
+            None => ()
+          }
+        }
+        _ => ()
+      }
     }
     CustomProp(ck, cv) =>
       if ck == "theme_scope" {
         match cv {
           Str(s) => {
             live.theme_scope = if s.is_empty() { None } else { Some(s) }
+            mark_node_style_dirty(live)
             self.style_state.dirty = true
           }
           _ => ()
@@ -1871,14 +2543,20 @@ pub fn[Node] UiHostSession::set_prop_on_node(
         match cv {
           Str(s) => {
             live.data_state = s
+            mark_node_style_dirty(live)
             self.style_state.dirty = true
           }
           _ => ()
         }
       } else if ck.has_prefix("__motion") || ck == "__rich_runs" {
+        mark_node_style_dirty(live)
         self.style_state.dirty = true
       }
-    _ => if is_style_trigger_prop(key) { self.style_state.dirty = true }
+    _ =>
+      if is_style_trigger_prop(key) {
+        mark_node_style_dirty(live)
+        self.style_state.dirty = true
+      }
   }
   if is_controlled_prop_key(live.kind, key) {
     live.has_controlled_prop = true
@@ -1902,7 +2580,7 @@ pub fn[Node] UiHostSession::set_prop_on_node(
       ScrollOffsetY(y) => live.scroll_offset_y = y
       _ => ()
     }
-    if live.kind == Scroll {
+    if live.kind == Scroll && live.host_view_alive {
       (self.host.set_scroll_offset)(
         live.node,
         live.scroll_offset_x,
@@ -1914,14 +2592,16 @@ pub fn[Node] UiHostSession::set_prop_on_node(
       }
     }
   }
-  (self.host.set_prop)(live.node, prop)
-  match live.kind {
-    Custom(name) =>
-      match self.host.custom_views.get(name) {
-        Some(spec) => (spec.set_prop)(live.node, prop)
-        None => ()
-      }
-    _ => ()
+  if live.host_view_alive {
+    (self.host.set_prop)(live.node, prop)
+    match live.kind {
+      Custom(name) =>
+        match self.host.custom_views.get(name) {
+          Some(spec) => (spec.set_prop)(live.node, prop)
+          None => ()
+        }
+      _ => ()
+    }
   }
   match self.layout_driver {
     Some(d) => (d.mark_prop_dirty)(live, key)
@@ -1990,19 +2670,28 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
     live.props.remove("custom:" + key)
     key
   }
+  let cleared_anim = self.clear_animated_override(live, key)
   if key == "class" {
     live.class_name = ""
+    mark_node_style_dirty(live)
     self.style_state.dirty = true
   } else if key == "chrome" {
     live.chrome_override = None
+    mark_node_style_dirty(live)
     self.style_state.dirty = true
   } else if key == "custom:theme_scope" {
     live.theme_scope = None
+    mark_node_style_dirty(live)
     self.style_state.dirty = true
   } else if key == "custom:data_state" {
     live.data_state = ""
+    mark_node_style_dirty(live)
     self.style_state.dirty = true
-  } else if is_style_trigger_prop(key) {
+  } else if cleared_anim ||
+    is_style_trigger_prop(key) ||
+    raw_key.has_prefix("__motion") ||
+    raw_key == "__rich_runs" {
+    mark_node_style_dirty(live)
     self.style_state.dirty = true
   }
   if is_controlled_prop_key(live.kind, key) {
@@ -2019,14 +2708,16 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   }
   match @UiHostCore.default_reset_prop(key) {
     Some(reset_prop) => {
-      (self.host.set_prop)(live.node, reset_prop)
-      match live.kind {
-        Custom(name) =>
-          match self.host.custom_views.get(name) {
-            Some(spec) => (spec.set_prop)(live.node, reset_prop)
-            None => ()
-          }
-        _ => ()
+      if live.host_view_alive {
+        (self.host.set_prop)(live.node, reset_prop)
+        match live.kind {
+          Custom(name) =>
+            match self.host.custom_views.get(name) {
+              Some(spec) => (spec.set_prop)(live.node, reset_prop)
+              None => ()
+            }
+          _ => ()
+        }
       }
       match self.layout_driver {
         Some(d) => (d.mark_prop_dirty)(live, key)
@@ -2034,17 +2725,19 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
       }
     }
     None => {
-      match live.kind {
-        Custom(name) =>
-          match self.host.custom_views.get(name) {
-            Some(spec) =>
-              match spec.unset_prop {
-                Some(u) => u(live.node, raw_key)
-                None => ()
-              }
-            None => ()
-          }
-        _ => ()
+      if live.host_view_alive {
+        match live.kind {
+          Custom(name) =>
+            match self.host.custom_views.get(name) {
+              Some(spec) =>
+                match spec.unset_prop {
+                  Some(u) => u(live.node, raw_key)
+                  None => ()
+                }
+              None => ()
+            }
+          _ => ()
+        }
       }
       match self.layout_driver {
         Some(d) => (d.mark_prop_dirty)(live, key)
@@ -2139,6 +2832,16 @@ pub fn[Node] UiHostSession::set_layout_listener(
 ) -> Unit {
   guard self.get_node(id) is Some(live) else { return }
   live.layout_listener = cb
+  // B-P1-HOST-01: reset deduplication so attaching a listener after initial
+  // layout guarantees delivery on the next relayout / flush pass.
+  live.last_reported_layout = None
+  if cb is Some(_) {
+    mark_node_layout_dirty(live)
+    match self.layout_driver {
+      Some(d) => (d.mark_needs_layout)()
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -2166,8 +2869,14 @@ pub fn[Node] UiHostSession::blur_host_node(
       self.active_focused.val = None
     _ => ()
   }
-  ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
+  if live.host_view_alive {
+    ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
+  }
   if was_focused && !live.disposed {
+    mark_node_style_dirty(live)
+    if self.has_focus_within_tracked() {
+      mark_ancestors_style_dirty(live)
+    }
     self.style_state.dirty = true
   }
 }
@@ -2395,19 +3104,25 @@ pub fn[Node] UiHostSession::run_host_effect_on_live(
     "native_focus" =>
       match target_live {
         Some(live) => {
-          let res = (self.host.run_host_effect)(kind, Some(live.node), arg)
+          let res = if live.host_view_alive {
+            (self.host.run_host_effect)(kind, Some(live.node), arg)
+          } else {
+            "false"
+          }
           if res != "false" {
             let focus_mask = @Tailwind.TW_STATE_FOCUSED |
               @Tailwind.TW_STATE_FOCUS_VISIBLE |
               @Tailwind.TW_STATE_FOCUS_WITHIN
             let mut changed = false
             let mut needs_restyle = false
+            let mut prev_node : HostNode[Node]? = None
             match self.active_focused.val {
               Some(prev) if prev.id != live.id =>
                 if prev.focused || prev.focus_visible {
                   prev.focused = false
                   prev.focus_visible = false
                   changed = true
+                  prev_node = Some(prev)
                   if (prev.tracked_states & focus_mask) != 0U {
                     needs_restyle = true
                   }
@@ -2420,13 +3135,27 @@ pub fn[Node] UiHostSession::run_host_effect_on_live(
               changed = true
             }
             self.active_focused.val = Some(live)
+            let has_fw = self.has_focus_within_tracked()
             if changed &&
               (
                 needs_restyle ||
                 (live.tracked_states & focus_mask) != 0U ||
-                self.has_focus_within_tracked()
+                has_fw
               ) {
-              self.restyle_and_commit()
+              match prev_node {
+                Some(prev) => {
+                  mark_node_style_dirty(prev)
+                  if has_fw {
+                    mark_ancestors_style_dirty(prev)
+                  }
+                }
+                None => ()
+              }
+              mark_node_style_dirty(live)
+              if has_fw {
+                mark_ancestors_style_dirty(live)
+              }
+              self.run_dirty_style_and_commit()
             }
           }
           res
@@ -2436,7 +3165,11 @@ pub fn[Node] UiHostSession::run_host_effect_on_live(
     "native_blur" =>
       match target_live {
         Some(live) => {
-          let res = (self.host.run_host_effect)(kind, Some(live.node), arg)
+          let res = if live.host_view_alive {
+            (self.host.run_host_effect)(kind, Some(live.node), arg)
+          } else {
+            "false"
+          }
           let focus_mask = @Tailwind.TW_STATE_FOCUSED |
             @Tailwind.TW_STATE_FOCUS_VISIBLE |
             @Tailwind.TW_STATE_FOCUS_WITHIN
@@ -2449,12 +3182,13 @@ pub fn[Node] UiHostSession::run_host_effect_on_live(
             Some(cur) if cur.id == live.id => self.active_focused.val = None
             _ => ()
           }
-          if was_focused &&
-            (
-              (live.tracked_states & focus_mask) != 0U ||
-              self.has_focus_within_tracked()
-            ) {
-            self.restyle_and_commit()
+          let has_fw = self.has_focus_within_tracked()
+          if was_focused && ((live.tracked_states & focus_mask) != 0U || has_fw) {
+            mark_node_style_dirty(live)
+            if has_fw {
+              mark_ancestors_style_dirty(live)
+            }
+            self.run_dirty_style_and_commit()
           }
           res
         }
@@ -2657,18 +3391,289 @@ pub fn[Node] UiHostSession::run_host_effect(
 }
 
 ///|
-/// Unsubscribe device listeners, clear transitions/caches, and release the layout driver.
+/// Return the current session `DisplayMode` (`Visible`, `Suspended`, or `Hidden`).
+pub fn[Node] UiHostSession::display_mode(
+  self : UiHostSession[Node],
+) -> DisplayMode {
+  self.display_mode_val
+}
+
+///|
+/// Return session view recycle pool counters (hits, misses, pooled, evicted, current size).
+pub fn[Node] UiHostSession::recycle_pool_stats(
+  self : UiHostSession[Node],
+) -> RecyclePoolStats {
+  self.recycle_pool.stats()
+}
+
+///|
+/// Configure the per-`NativeKind` capacity cap for this session's `ViewRecyclePool`.
+/// Pass `0` to disable pooling and immediately drain all pooled OS views.
+pub fn[Node] UiHostSession::set_recycle_pool_max_per_kind(
+  self : UiHostSession[Node],
+  max_per_kind : Int32,
+) -> Unit {
+  for item in self.recycle_pool.set_max_per_kind(max_per_kind) {
+    self.destroy_os_view(item.0, item.1)
+  }
+}
+
+///|
+/// Destroy all OS views currently sitting in this session's `ViewRecyclePool`
+/// (e.g. on OS memory pressure / `Hidden` mode / `dispose()`).
+pub fn[Node] UiHostSession::drain_recycle_pool(
+  self : UiHostSession[Node],
+) -> Unit {
+  for item in self.recycle_pool.drain_all() {
+    self.destroy_os_view(item.0, item.1)
+  }
+}
+
+///|
+fn[Node] UiHostSession::teardown_os_views_hidden(
+  self : UiHostSession[Node],
+) -> Unit {
+  fn walk(live : HostNode[Node]) -> Unit {
+    for child in live.children {
+      walk(child)
+    }
+    live.pressed = false
+    live.hovered = false
+    live.focused = false
+    live.focus_visible = false
+    live.tracked_states = 0U
+    live.last_frame = None
+    live.last_parent_origin = None
+    live.last_self_origin = None
+    live.last_reported_layout = None
+    live.last_scroll_size = None
+    live.last_popover_size = None
+    live.committed_visuals = None
+    live.z_order_dirty = false
+    live.has_custom_z_order = false
+    live.native_child_order.clear()
+    if live.host_view_alive {
+      if live.kind == TextField || live.kind == SearchField {
+        ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
+      }
+      if live.listening {
+        live.listening = false
+        (self.host.set_listener)(live.node, None)
+      }
+      match self.host.motion {
+        Some(m) => (m.cancel_node)(live.node)
+        None => ()
+      }
+      (self.host.detach_node)(live.node)
+      self.destroy_os_view(live.kind, live.node)
+      live.host_view_alive = false
+    }
+  }
+  for child in self.root_live.children {
+    walk(child)
+  }
+  // Also release any detached live nodes still allocated in `nodes_by_id`.
+  for _id, live in self.nodes_by_id {
+    if live.host_view_alive {
+      walk(live)
+    }
+  }
+  self.root_live.z_order_dirty = false
+  self.root_live.has_custom_z_order = false
+  self.root_live.native_child_order.clear()
+}
+
+///|
+fn[Node] UiHostSession::rematerialize_os_views(
+  self : UiHostSession[Node],
+) -> Unit {
+  fn walk(parent : HostNode[Node]) -> Unit {
+    for live in parent.children {
+      if live.disposed {
+        continue
+      }
+      if !live.host_view_alive {
+        live.node = self.acquire_or_create_os_view(live.kind)
+        live.host_view_alive = true
+        for _k, prop in live.props {
+          (self.host.set_prop)(live.node, prop)
+          match live.kind {
+            Custom(name) =>
+              match self.host.custom_views.get(name) {
+                Some(spec) => (spec.set_prop)(live.node, prop)
+                None => ()
+              }
+            _ => ()
+          }
+        }
+        if live.kind == Scroll &&
+          (live.scroll_offset_x != 0.0 || live.scroll_offset_y != 0.0) {
+          (self.host.set_scroll_offset)(
+            live.node,
+            live.scroll_offset_x,
+            live.scroll_offset_y,
+          )
+        }
+        (self.host.insert_before)(parent.node, live.node, None)
+        match live.kind {
+          Custom(name) =>
+            match self.host.custom_views.get(name) {
+              Some(spec) =>
+                match spec.attach {
+                  Some(attach_fn) =>
+                    attach_fn(live.node, fn(ev) {
+                      self.emit_node_event(live.id, ev)
+                    })
+                  None => ()
+                }
+              None => ()
+            }
+          _ => ()
+        }
+        self.ensure_node_listener(live)
+        live.style_dirty = true
+        live.content_dirty = true
+        live.node_style_dirty = true
+        live.descendant_style_dirty = !live.children.is_empty()
+        live.descendant_layout_dirty = !live.children.is_empty()
+        live.layout_children_dirty = !live.children.is_empty()
+      }
+      walk(live)
+    }
+  }
+  walk(self.root_live)
+  self.root_live.layout_children_dirty = true
+  self.root_live.descendant_layout_dirty = true
+  self.root_live.descendant_style_dirty = true
+  self.root_live.children_pos_dirty = true
+}
+
+///|
+/// Switch surface lifecycle mode:
+/// - `Visible`: active rendering, layout, and animation ticks.
+/// - `Suspended`: keeps OS views mounted, pauses frame ticks, and defers commits until resumed.
+/// - `Hidden`: tears down all mounted OS views and drains the recycle pool (0 live OS views)
+///   while preserving the retained tree so returning to `Visible` re-materializes cleanly.
+pub fn[Node] UiHostSession::set_display_mode(
+  self : UiHostSession[Node],
+  mode : DisplayMode,
+) -> Unit {
+  if self.disposed.val || self.display_mode_val == mode {
+    return
+  }
+  let prev = self.display_mode_val
+  self.display_mode_val = mode
+  match (prev, mode) {
+    (_, Suspended) => self.prev_frame_ts.val = None
+    (_, Hidden) => {
+      self.prev_frame_ts.val = None
+      self.style_state.transitions.clear()
+      self.style_state.pending_visual_applies.clear()
+      self.style_state.pending_motion_visuals.clear()
+      self.style_state.z_dirty_parents.clear()
+      self.style_state.focus_within_tracked_count = 0
+      match self.active_focused.val {
+        Some(f) if !f.disposed => {
+          f.focused = false
+          f.focus_visible = false
+          if f.host_view_alive {
+            ignore((self.host.run_host_effect)("native_blur", Some(f.node), ""))
+          }
+        }
+        _ => ()
+      }
+      self.active_focused.val = None
+      self.active_pressed.val = None
+      self.active_pan_owner.val = None
+      self.hovered_node.val = None
+      self.teardown_os_views_hidden()
+      self.drain_recycle_pool()
+      self.needs_resume_flush = true
+      (self.host.commit)()
+    }
+    (Suspended, Visible) => {
+      if self.needs_resume_flush ||
+        self.style_state.dirty ||
+        self.root_live.descendant_style_dirty ||
+        self.root_live.descendant_layout_dirty {
+        self.needs_resume_flush = false
+        self.flush()
+      }
+      if self.has_active_animations() {
+        self.schedule_anim_tick()
+      }
+    }
+    (Hidden, Visible) => {
+      self.rematerialize_os_views()
+      self.style_state.full_dirty = true
+      self.style_state.dirty = true
+      match self.layout_driver {
+        Some(d) => {
+          (d.mark_children_dirty)()
+          (d.mark_needs_layout)()
+        }
+        None => ()
+      }
+      self.needs_resume_flush = false
+      self.flush()
+      if self.has_active_animations() {
+        self.schedule_anim_tick()
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+/// Unsubscribe device listeners, tear down all mounted & pooled OS views bottom-up,
+/// reset active focus/press/pan/hover & animation state, and release the layout driver.
 pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   if self.disposed.val {
     return
   }
   self.disposed.val = true
+  if self.anim_registry_pushed {
+    self.anim_registry_pushed = false
+    @UiHostCore.remove_active_anim_registry(self.anim_registry)
+  }
   (self.anim_wakeup_unsub)()
+  self.anim_registry.dispose()
   for unsub in self.device_unsubs {
     unsub()
   }
   self.device_unsubs.clear()
   self.style_state.transitions.clear()
+  self.style_state.animated_overrides.clear()
+  self.style_state.pending_visual_applies.clear()
+  self.style_state.pending_motion_visuals.clear()
+  self.style_state.z_dirty_parents.clear()
+  self.style_state.focus_within_tracked_count = 0
+  // B-P0-09: blur and clear all active interaction pointers before teardown.
+  match self.active_focused.val {
+    Some(f) if !f.disposed => {
+      f.focused = false
+      f.focus_visible = false
+      if f.host_view_alive {
+        ignore((self.host.run_host_effect)("native_blur", Some(f.node), ""))
+      }
+    }
+    _ => ()
+  }
+  self.active_focused.val = None
+  match self.active_pressed.val {
+    Some(p) => p.pressed = false
+    None => ()
+  }
+  self.active_pressed.val = None
+  self.active_pan_owner.val = None
+  match self.hovered_node.val {
+    Some(h) => h.hovered = false
+    None => ()
+  }
+  self.hovered_node.val = None
+  self.pending_tx_anim.val = None
+  self.frame_scheduled.val = false
+  self.prev_frame_ts.val = None
   self.global_event_sink = None
   self.global_event_sinks.clear()
   for cb in self.dispose_hooks.copy() {
@@ -2678,8 +3683,62 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   self.after_flush_hooks.clear()
   self.op_handlers.clear()
   self.op_prefix_handlers.clear()
-  self.nodes_by_id.clear()
+  // B-P0-09: tear down all still-mounted (and detached live) nodes bottom-up so
+  // zero OS views, listeners, or compositor animations leak past `dispose()`.
+  fn teardown_bottom_up(live : HostNode[Node]) -> Unit {
+    for child in live.children.copy() {
+      teardown_bottom_up(child)
+    }
+    live.children.clear()
+    live.parent = None
+    if live.disposed {
+      return
+    }
+    live.disposed = true
+    live.pressed = false
+    live.hovered = false
+    live.focused = false
+    live.focus_visible = false
+    live.tracked_states = 0U
+    live.event_listener = None
+    live.layout_listener = None
+    self.nodes_by_id.remove(live.id)
+    if live.host_view_alive {
+      if live.kind == TextField || live.kind == SearchField {
+        ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))
+      }
+      if live.listening {
+        live.listening = false
+        (self.host.set_listener)(live.node, None)
+      }
+      match self.host.motion {
+        Some(m) => (m.cancel_node)(live.node)
+        None => ()
+      }
+      (self.host.detach_node)(live.node)
+      self.destroy_os_view(live.kind, live.node)
+      live.host_view_alive = false
+    }
+    match self.layout_driver {
+      Some(d) => (d.detach_node)(live)
+      None => ()
+    }
+  }
+  for child in self.root_live.children.copy() {
+    teardown_bottom_up(child)
+  }
   self.root_live.children.clear()
+  self.root_live.native_child_order.clear()
+  let detached : Array[HostNode[Node]] = []
+  for _id, live in self.nodes_by_id {
+    detached.push(live)
+  }
+  for live in detached {
+    teardown_bottom_up(live)
+  }
+  self.nodes_by_id.clear()
+  self.retiring_nodes.clear()
+  self.drain_recycle_pool()
   match self.layout_driver {
     Some(d) => (d.dispose)()
     None => ()

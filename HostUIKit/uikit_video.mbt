@@ -108,7 +108,11 @@ fn uikit_video_apply_src(
       Err(msg)
     }
     Ok(valid) => {
-      let url_str = if valid.has_prefix("/") { "file://\{valid}" } else { valid }
+      let url_str = if valid.has_prefix("/") {
+        "file://\{valid}"
+      } else {
+        valid
+      }
       match @Foundation.NSURL::url_with_string(url_str) {
         Some(nsurl) => {
           let item = @AVFoundation.AVPlayerItem::player_item_with_url(nsurl)
