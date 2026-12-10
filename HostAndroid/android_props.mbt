@@ -247,12 +247,26 @@ fn AndroidSurface::apply_prop_to_node(
       node.opacity = clamp_double(op, 0.0, 1.0)
       AndroidSurface::apply_opacity(node)
     }
-    TranslateX(tx) =>
+    TranslateX(tx) => {
+      node.transform_base = { ..node.transform_base, tx, }
+      node.transform_ops = []
       outer.set_translation_x(Float::from_double(self.px(tx).to_double()))
-    TranslateY(ty) =>
+    }
+    TranslateY(ty) => {
+      node.transform_base = { ..node.transform_base, ty, }
+      node.transform_ops = []
       outer.set_translation_y(Float::from_double(self.px(ty).to_double()))
-    ScaleX(sx) => outer.set_scale_x(Float::from_double(sx))
-    ScaleY(sy) => outer.set_scale_y(Float::from_double(sy))
+    }
+    ScaleX(sx) => {
+      node.transform_base = { ..node.transform_base, sx, }
+      node.transform_ops = []
+      outer.set_scale_x(Float::from_double(sx))
+    }
+    ScaleY(sy) => {
+      node.transform_base = { ..node.transform_base, sy, }
+      node.transform_ops = []
+      outer.set_scale_y(Float::from_double(sy))
+    }
     TextRole(role) => {
       node.text_role = role
       match node.widget {

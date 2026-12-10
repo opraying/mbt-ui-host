@@ -530,7 +530,10 @@ fn UIKitSurface::apply_visuals(
       node.view.set_user_interaction_enabled(!pe_none)
     }
   }
-  if full || !(patch.transform is Keep) {
+  if full ||
+    !(patch.transform is Keep) ||
+    !(patch.transform_ops is Keep) ||
+    !(patch.transform_origin is Keep) {
     let tr = visuals.view.transform
     if node.translate_x != tr.tx ||
       node.translate_y != tr.ty ||
@@ -544,7 +547,7 @@ fn UIKitSurface::apply_visuals(
       node.scale_x = tr.sx
       node.scale_y = tr.sy
       node.rotate_deg = tr.rotate_deg
-      node.transform_ops = visuals.view.transform_ops
+      node.transform_ops = visuals.view.transform_ops.copy()
       node.transform_origin = visuals.view.transform_origin
       apply_node_transform(node)
     }

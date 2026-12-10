@@ -237,7 +237,11 @@ fn sync_appkit_focus_ring_radius(node : AppKitNode, eff_rad : Double) -> Unit {
         ignore(v.set_focus_ring_corner_radius(None))
         node.focus_ring_rad_set = false
       }
-    None => ()
+    None =>
+      if node.focus_ring_rad_set {
+        ignore(node.view.set_focus_ring_corner_radius(None))
+        node.focus_ring_rad_set = false
+      }
   }
 }
 
@@ -1361,19 +1365,29 @@ fn AppKitSurface::apply_visuals_on_node(
     apply_appkit_cursor_mode(node, visuals.view.cursor)
   }
   if full || !(patch.tab_index is Keep) {
+    let prev_focusable = node.tab_index_focusable
     match visuals.view.tab_index {
       Some(ti) => {
         let focusable = ti >= 0
+        node.tab_index_override = true
         node.tab_index_focusable = focusable
         ignore(node.view.set_accepts_first_responder(Some(focusable)))
         ignore(node.view.set_needs_panel_to_become_key(Some(false)))
       }
       None =>
-        if node.tab_index_focusable {
+        if node.tab_index_override {
+          node.tab_index_override = false
           node.tab_index_focusable = false
           ignore(node.view.set_accepts_first_responder(None))
           ignore(node.view.set_needs_panel_to_become_key(None))
         }
+    }
+    if node.tab_index_focusable != prev_focusable {
+      let (fw, fh) = node_layout_size(node)
+      sync_appkit_focus_ring_radius(
+        node,
+        clamp_appkit_corner_radius(node.corner_radius, fw, fh),
+      )
     }
   }
   if full ||

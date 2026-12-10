@@ -921,3 +921,130 @@ test "bring_to_front syncs parent.children and ViewRecyclePool cleanly resets re
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave 3.1b audit regressions: tab_index Some(-1)/Some(0) cleanup and Button recycle reset" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=280.0)
+  let session = @UiHost.UiHostSession::new(surface.host_ops())
+
+  session.begin_batch()
+  let parent_id = session.create_node(VStack)
+  let btn_id = session.create_node(Button)
+  session.set_prop(btn_id, TestId("rec-btn"))
+  session.set_prop(btn_id, Title("Accent"))
+  session.set_prop(btn_id, Variant("accent"))
+  session.set_prop(btn_id, FontSize(22.0))
+  let tab_box_id = session.create_node(VStack)
+  session.set_prop(tab_box_id, TestId("tab-box"))
+  session.set_class(tab_box_id, "w-[120px] h-[40px] rounded-lg")
+  session.insert_before(session.root_node().id, parent_id)
+  session.insert_before(parent_id, btn_id)
+  session.insert_before(parent_id, tab_box_id)
+  session.end_batch()
+
+  // 1. tab_index = Some(-1) installs overrides; returning to None clears BOTH overrides.
+  let tab_hid = surface.node_by_testid("tab-box").unwrap()
+  let tab_node = surface.nodes.get(tab_hid).unwrap()
+  let base_vis = @FabricStyle.NodeVisuals::default()
+  let neg_vis : @FabricStyle.NodeVisuals = {
+    ..base_vis,
+    view: { ..base_vis.view, tab_index: Some(-1), },
+  }
+  surface.apply_visuals(
+    tab_hid,
+    neg_vis,
+    @FabricStyle.diff_visuals(None, neg_vis).0,
+  )
+  assert_true(tab_node.tab_index_override)
+  assert_false(tab_node.tab_index_focusable)
+  assert_false(tab_node.view.as_nsresponder().accepts_first_responder())
+  assert_false(tab_node.view.needs_panel_to_become_key())
+
+  // Clear back to None -> tab_index_override must clear even when tab_index was -1.
+  surface.apply_visuals(
+    tab_hid,
+    base_vis,
+    @FabricStyle.diff_visuals(Some(neg_vis), base_vis).0,
+  )
+  assert_false(tab_node.tab_index_override)
+  assert_false(tab_node.tab_index_focusable)
+
+  // tab_index = Some(0) on a rounded view sets focus ring corner radius; returning to None clears it.
+  let pos_vis : @FabricStyle.NodeVisuals = {
+    ..base_vis,
+    view: {
+      ..base_vis.view,
+      tab_index: Some(0),
+      corner_radii: Some(@TailwindTokens.CornerRadiiSpec::all(8.0)),
+    },
+  }
+  surface.apply_visuals(
+    tab_hid,
+    pos_vis,
+    @FabricStyle.diff_visuals(Some(base_vis), pos_vis).0,
+  )
+  assert_true(tab_node.tab_index_override)
+  assert_true(tab_node.tab_index_focusable)
+  assert_true(tab_node.view.as_nsresponder().accepts_first_responder())
+  assert_true(tab_node.focus_ring_rad_set)
+  surface.apply_visuals(
+    tab_hid,
+    base_vis,
+    @FabricStyle.diff_visuals(Some(pos_vis), base_vis).0,
+  )
+  assert_false(tab_node.tab_index_override)
+  assert_false(tab_node.tab_index_focusable)
+  assert_false(tab_node.focus_ring_rad_set)
+
+  // Apply tab_index = Some(-1) right before recycle -> prepare_for_recycle clears override cleanly.
+  surface.apply_visuals(
+    tab_hid,
+    neg_vis,
+    @FabricStyle.diff_visuals(Some(base_vis), neg_vis).0,
+  )
+  assert_true(tab_node.tab_index_override)
+
+  // 2. Customize Button bezel_color, control_size, and font, then recycle & reuse.
+  let btn_hid = surface.node_by_testid("rec-btn").unwrap()
+  let btn_node = surface.nodes.get(btn_hid).unwrap()
+  let btn = btn_node.button.unwrap()
+  btn.as_nscontrol().set_control_size(@AppKit.NSControlSize::mini())
+  assert_true(btn.bezel_color() is Some(_))
+  assert_eq(btn.as_nscontrol().control_size(), @AppKit.NSControlSize::mini())
+  assert_true(
+    (btn.as_nscontrol().font().unwrap().point_size() - 22.0).abs() < 0.01,
+  )
+
+  session.begin_batch()
+  session.destroy_node(btn_id)
+  session.destroy_node(tab_box_id)
+  session.end_batch()
+  assert_eq(session.recycle_pool_stats().recycled, 2L)
+  assert_false(tab_node.tab_index_override)
+  assert_false(tab_node.tab_index_focusable)
+
+  // Reuse recycled Button and VStack: verify bezel_color, control_size, font, and tab_index are reset.
+  session.begin_batch()
+  let btn2_id = session.create_node(Button)
+  session.set_prop(btn2_id, TestId("rec-btn-2"))
+  session.set_prop(btn2_id, Title("Plain"))
+  let tab2_id = session.create_node(VStack)
+  session.set_prop(tab2_id, TestId("tab-box-2"))
+  session.insert_before(parent_id, btn2_id)
+  session.insert_before(parent_id, tab2_id)
+  session.end_batch()
+
+  assert_eq(session.recycle_pool_stats().hits, 2L)
+  assert_eq(surface.node_by_testid("rec-btn-2"), Some(btn_hid))
+  assert_eq(surface.node_by_testid("tab-box-2"), Some(tab_hid))
+  assert_true(btn.bezel_color() is None)
+  assert_eq(btn.as_nscontrol().control_size(), @AppKit.NSControlSize::regular())
+  assert_true(
+    (btn.as_nscontrol().font().unwrap().point_size() - 13.0).abs() < 0.01,
+  )
+  assert_false(tab_node.tab_index_override)
+  assert_false(tab_node.tab_index_focusable)
+
+  session.dispose()
+  surface.close()
+}

@@ -85,6 +85,7 @@ fn AndroidSurface::set_frame(
       Some(n) => n
       None => return
     }
+    let size_changed = node.frame_w != w || node.frame_h != h
     node.frame_x = x
     node.frame_y = y
     node.frame_w = w
@@ -98,6 +99,9 @@ fn AndroidSurface::set_frame(
     lp.set_gravity(@AndroidView.Gravity_TOP | @AndroidView.Gravity_LEFT)
     lp.set_margins(self.px(x), self.px(y), 0, 0)
     node.outer_view().set_layout_params(lp)
+    if size_changed && !node.transform_ops.is_empty() {
+      self.apply_node_transform(node)
+    }
   })
 }
 

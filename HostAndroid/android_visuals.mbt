@@ -235,6 +235,25 @@ fn AndroidSurface::apply_visuals(
 }
 
 ///|
+fn AndroidSurface::apply_node_transform(
+  self : AndroidSurface,
+  node : AndroidNode,
+) -> Unit {
+  let v = node.outer_view()
+  let vis : @FabricStyle.ViewVisuals = {
+    ..@FabricStyle.ViewVisuals::default(),
+    transform: node.transform_base,
+    transform_ops: node.transform_ops,
+  }
+  let tr = vis.resolve_transform_2d(node.frame_w, node.frame_h)
+  v.set_translation_x(Float::from_double(self.px(tr.tx).to_double()))
+  v.set_translation_y(Float::from_double(self.px(tr.ty).to_double()))
+  v.set_scale_x(Float::from_double(tr.sx))
+  v.set_scale_y(Float::from_double(tr.sy))
+  v.set_rotation(Float::from_double(tr.rotate_deg))
+}
+
+///|
 #inline(never)
 fn AndroidSurface::apply_visuals_to_node(
   self : AndroidSurface,
@@ -252,12 +271,9 @@ fn AndroidSurface::apply_visuals_to_node(
   let op = clamp_double(visuals.view.opacity, 0.0, 1.0)
   node.opacity = op
   v.set_alpha(Float::from_double(op))
-  let tr = visuals.view.resolve_transform_2d(node.frame_w, node.frame_h)
-  v.set_translation_x(Float::from_double(self.px(tr.tx).to_double()))
-  v.set_translation_y(Float::from_double(self.px(tr.ty).to_double()))
-  v.set_scale_x(Float::from_double(tr.sx))
-  v.set_scale_y(Float::from_double(tr.sy))
-  v.set_rotation(Float::from_double(tr.rotate_deg))
+  node.transform_base = visuals.view.transform
+  node.transform_ops = visuals.view.transform_ops.copy()
+  self.apply_node_transform(node)
   match visuals.chrome_mode {
     Styled => {
       let bg = visuals.view.background

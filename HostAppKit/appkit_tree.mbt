@@ -1063,8 +1063,10 @@ fn AppKitSurface::prepare_for_recycle(
     ignore(node.view.set_focus_ring_corner_radius(None))
     node.focus_ring_rad_set = false
   }
-  if node.tab_index_focusable {
+  if node.tab_index_override || node.tab_index_focusable {
     ignore(node.view.set_accepts_first_responder(None))
+    ignore(node.view.set_needs_panel_to_become_key(None))
+    node.tab_index_override = false
     node.tab_index_focusable = false
   }
   match kind {
@@ -1093,10 +1095,12 @@ fn AppKitSurface::prepare_for_recycle(
         layer.set_background_color(None)
         layer.set_corner_radius(0.0)
         layer.set_masked_corners(all_ca_corners())
+        apply_appkit_corner_curve(layer, Circular)
         layer.set_masks_to_bounds(false)
         layer.set_border_width(0.0)
         layer.set_border_color(None)
         layer.set_shadow_opacity(0.0)
+        layer.set_shadow_path(None)
         layer.set_filters(None)
         layer.set_background_filters(None)
         layer.set_compositing_filter(None)
@@ -1178,6 +1182,11 @@ fn AppKitSurface::prepare_for_recycle(
           btn.set_image_position(@AppKit.NSCellImagePosition::no_image())
           btn.set_bordered(true)
           btn.set_bezel_style(@AppKit.NSBezelStyle::push())
+          btn.set_bezel_color(None)
+          btn.as_nscontrol().set_control_size(@AppKit.NSControlSize::regular())
+          btn
+          .as_nscontrol()
+          .set_font(Some(@AppKit.NSFont::system_font_of_size(13.0)))
           btn.as_nscontrol().set_enabled(true)
           btn.set_content_tint_color(Some(resolve_color(Primary)))
           node.button_variant = ""

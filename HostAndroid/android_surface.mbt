@@ -77,6 +77,8 @@ priv struct AndroidNode {
   mut corner_radius : Double
   mut has_border : Bool
   mut opacity : Double
+  mut transform_base : @FabricStyle.Transform2D
+  mut transform_ops : Array[@TailwindTokens.TransformOp]
   mut pressed : Bool
   mut pressed_surface : @UiHostCore.SurfaceToken?
   mut pressed_opacity : Double?
@@ -207,6 +209,8 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     corner_radius: 0.0,
     has_border: false,
     opacity: 1.0,
+    transform_base: @FabricStyle.Transform2D::identity(),
+    transform_ops: [],
     pressed: false,
     pressed_surface: None,
     pressed_opacity: None,

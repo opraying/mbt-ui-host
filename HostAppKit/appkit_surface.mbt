@@ -94,6 +94,7 @@ priv struct AppKitNode {
   mut pointer_events : @AppKit.PointerEvents
   mut cursor_mode : @FabricStyle.CursorMode?
   mut focus_ring_rad_set : Bool
+  mut tab_index_override : Bool
   mut tab_index_focusable : Bool
   mut user_scrolling : Bool
   mut pan_enabled : Bool
@@ -319,6 +320,7 @@ fn make_base_node(
     pointer_events: @AppKit.PointerEvents::Auto,
     cursor_mode: None,
     focus_ring_rad_set: false,
+    tab_index_override: false,
     tab_index_focusable: false,
     user_scrolling: false,
     pan_enabled: false,
