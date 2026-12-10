@@ -27,7 +27,7 @@ test "UI-R2-3 & UI-R2-4 host-safe: logical point image sizing and corner mask re
   assert_eq(h4, 24.0)
 
   // Independent 4-corner radii -> maskedCorners in UIKit top-down coordinates
-  let (r_top, m_top) = resolve_uikit_corner_radii_and_mask(
+  let (r_top, m_top, c_top) = resolve_uikit_corner_radii_and_mask(
     Some(
       @TailwindTokens.CornerRadiiSpec::from_corners(
         tl=12.0,
@@ -38,13 +38,14 @@ test "UI-R2-3 & UI-R2-4 host-safe: logical point image sizing and corner mask re
     ),
   )
   assert_eq(r_top, 12.0)
+  assert_eq(c_top, @TailwindTokens.CornerCurve::Circular)
   assert_eq(
     m_top,
     @QuartzCore.CACornerMask::layer_min_x_min_y_corner() |
     @QuartzCore.CACornerMask::layer_max_x_min_y_corner(),
   )
 
-  let (r_bot, m_bot) = resolve_uikit_corner_radii_and_mask(
+  let (r_bot, m_bot, _) = resolve_uikit_corner_radii_and_mask(
     Some(
       @TailwindTokens.CornerRadiiSpec::from_corners(
         tl=0.0,
@@ -61,11 +62,16 @@ test "UI-R2-3 & UI-R2-4 host-safe: logical point image sizing and corner mask re
     @QuartzCore.CACornerMask::layer_min_x_max_y_corner(),
   )
 
-  let (r_sq, m_sq) = resolve_uikit_corner_radii_and_mask(
+  let (r_sq, m_sq, c_sq) = resolve_uikit_corner_radii_and_mask(
     Some(@TailwindTokens.CornerRadiiSpec::all(10.0, curve=Square)),
   )
   assert_eq(r_sq, 0.0)
+  assert_eq(c_sq, @TailwindTokens.CornerCurve::Square)
   assert_eq(m_sq, all_ca_corners())
+
+  // Clamping radius to min(w/2, h/2)
+  assert_eq(clamp_uikit_corner_radius(9999.0, 100.0, 32.0), 16.0)
+  assert_eq(clamp_uikit_corner_radius(8.0, 100.0, 32.0), 8.0)
 }
 
 ///|

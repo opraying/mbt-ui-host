@@ -677,6 +677,14 @@ pub fn bind_window_lifecycle(
       )
     None => ()
   }
+  surface.add_window_sub(
+    window.on_did_change_backing_properties(fn(_win) {
+      if !surface.closed {
+        surface.sync_backing_scale()
+        on_relayout()
+      }
+    }),
+  )
 }
 
 ///|

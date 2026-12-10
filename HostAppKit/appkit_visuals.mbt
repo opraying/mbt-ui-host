@@ -8,6 +8,240 @@ fn surface_target_view(node : AppKitNode) -> @AppKit.NSView {
 }
 
 ///|
+fn configure_decoration_layer(
+  layer : @QuartzCore.CALayer,
+  scale : Double,
+) -> Unit {
+  layer.disable_implicit_actions()
+  layer.set_contents_scale(if scale > 0.0 { scale } else { 2.0 })
+}
+
+///|
+fn node_effective_scale(node : AppKitNode, target : @AppKit.NSView) -> Double {
+  match target.window() {
+    Some(win) => {
+      let s = win.backing_scale_factor()
+      if s > 0.0 {
+        s
+      } else if node.backing_scale > 0.0 {
+        node.backing_scale
+      } else {
+        2.0
+      }
+    }
+    None => if node.backing_scale > 0.0 { node.backing_scale } else { 2.0 }
+  }
+}
+
+///|
+fn sync_layer_tree_scale(layer : @QuartzCore.CALayer, scale : Double) -> Unit {
+  layer.set_contents_scale(scale)
+  match layer.mask() {
+    Some(m) => m.set_contents_scale(scale)
+    None => ()
+  }
+  match layer.sublayers() {
+    Some(subs) =>
+      for child in subs.to_array() {
+        child.set_contents_scale(scale)
+      }
+    None => ()
+  }
+}
+
+///|
+fn sync_node_decoration_scales(
+  node : AppKitNode,
+  scale : Double,
+  rebuild_tiles~ : Bool = false,
+) -> Unit {
+  let s = if scale > 0.0 { scale } else { 2.0 }
+  match node.border_layers {
+    Some(arr) =>
+      for i in 0..<4 {
+        match arr[i] {
+          Some(l) => l.set_contents_scale(s)
+          None => ()
+        }
+      }
+    None => ()
+  }
+  match node.border_dash_layer {
+    Some(l) => l.as_calayer().set_contents_scale(s)
+    None => ()
+  }
+  match node.outer_shadow_layer {
+    Some(l) => sync_layer_tree_scale(l, s)
+    None => ()
+  }
+  match node.inset_shadow_layer {
+    Some(l) => sync_layer_tree_scale(l, s)
+    None => ()
+  }
+  match node.outline_layer {
+    Some(l) => l.as_calayer().set_contents_scale(s)
+    None => ()
+  }
+  match node.gradient_layer {
+    Some(l) => l.as_calayer().set_contents_scale(s)
+    None => ()
+  }
+  match node.cover_layer {
+    Some(l) => l.set_contents_scale(s)
+    None => ()
+  }
+  if node.paint_tiled && rebuild_tiles {
+    sync_appkit_paint(node, rebuild=true)
+  } else {
+    for l in node.paint_layers {
+      l.set_contents_scale(s)
+    }
+  }
+}
+
+///|
+fn can_use_clip_container(kind : @UiHostCore.NativeKind) -> Bool {
+  match kind {
+    Root | VStack | HStack | ZStack | Grid | RowButton | Popover | Custom(_) =>
+      true
+    _ => false
+  }
+}
+
+///|
+fn node_children_host(node : AppKitNode) -> @AppKit.NSView {
+  match node.clip_container {
+    Some(cc) => cc
+    None => node.content_view
+  }
+}
+
+///|
+fn ensure_clip_container(node : AppKitNode) -> @AppKit.NSView {
+  match node.clip_container {
+    Some(cc) => cc
+    None => {
+      let cc = make_flipped_container_view()
+      cc.set_wants_layer(true)
+      cc.set_clips_to_bounds(true)
+      ignore(cc.set_pointer_events(@AppKit.PointerEvents::BoxNone))
+      ignore(
+        cc.set_first_mouse_behavior(
+          @AppKit.FirstMouseBehavior::PropagateToSuperview,
+        ),
+      )
+      let (fw, fh) = node_layout_size(node)
+      cc.set_frame(
+        @CoreFoundation.CGRect::new(0.0, 0.0, fw.max(0.0), fh.max(0.0)),
+      )
+      let host = node.content_view
+      let existing_subs = host.subviews()
+      let to_move : Array[@AppKit.NSView] = []
+      for i in 0..<existing_subs.len() {
+        match existing_subs.get_as(i) {
+          Some(v) => {
+            let is_backdrop = match node.backdrop_view {
+              Some(bv) => bv == v
+              None => false
+            }
+            let is_border = match node.border_box {
+              Some(bx) => bx.as_nsview() == v
+              None => false
+            }
+            if !is_backdrop && !is_border {
+              to_move.push(v)
+            }
+          }
+          None => ()
+        }
+      }
+      match node.border_box {
+        Some(bx) =>
+          host.add_subview_positioned(
+            cc,
+            @AppKit.NSWindowOrderingMode::below(),
+            relative_to=bx.as_nsview(),
+          )
+        None => host.add_subview(cc)
+      }
+      for v in to_move {
+        v.remove_from_superview()
+        cc.add_subview(v)
+      }
+      node.clip_container = Some(cc)
+      cc
+    }
+  }
+}
+
+///|
+fn teardown_clip_container(node : AppKitNode) -> Unit {
+  guard node.clip_container is Some(cc) else { return }
+  node.clip_container = None
+  let host = node.content_view
+  let subs = cc.subviews()
+  let to_move : Array[@AppKit.NSView] = []
+  for i in 0..<subs.len() {
+    match subs.get_as(i) {
+      Some(v) => to_move.push(v)
+      None => ()
+    }
+  }
+  cc.remove_from_superview()
+  for v in to_move {
+    v.remove_from_superview()
+    match node.border_box {
+      Some(bx) =>
+        host.add_subview_positioned(
+          v,
+          @AppKit.NSWindowOrderingMode::below(),
+          relative_to=bx.as_nsview(),
+        )
+      None => host.add_subview(v)
+    }
+  }
+}
+
+///|
+fn sync_appkit_focus_ring_radius(node : AppKitNode, eff_rad : Double) -> Unit {
+  let ring_view_opt : @AppKit.NSView? = match node.field {
+    Some(tf) if node.kind == TextField || node.kind == SearchField =>
+      Some(tf.as_nsview())
+    _ =>
+      if node.kind == RowButton ||
+        node.kind == Button ||
+        node.kind == Checkbox ||
+        node.kind == Switch ||
+        node.kind == Segmented ||
+        node.kind == Slider ||
+        node.kind == MenuButton ||
+        node.kind == Popover ||
+        node.tab_index_focusable {
+        Some(node.view)
+      } else {
+        None
+      }
+  }
+  match ring_view_opt {
+    Some(v) =>
+      if v.focus_ring_type() != @AppKit.NSFocusRingType::none() {
+        if eff_rad > 0.0 {
+          if v.set_focus_ring_corner_radius(Some(eff_rad)) {
+            node.focus_ring_rad_set = true
+          }
+        } else if node.focus_ring_rad_set {
+          ignore(v.set_focus_ring_corner_radius(None))
+          node.focus_ring_rad_set = false
+        }
+      } else if node.focus_ring_rad_set {
+        ignore(v.set_focus_ring_corner_radius(None))
+        node.focus_ring_rad_set = false
+      }
+    None => ()
+  }
+}
+
+///|
 fn clamp_appkit_corner_radius(raw : Double, w : Double, h : Double) -> Double {
   let r = if raw > 0.0 { raw } else { 0.0 }
   if r <= 0.0 {
@@ -85,27 +319,125 @@ fn apply_appkit_corner_curve(
 }
 
 ///|
-fn sync_appkit_corner_radius(node : AppKitNode, w : Double, h : Double) -> Unit {
+fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
   if node.kind == Spacer {
     return
   }
-  if node.corner_radius <= 0.0 && !node_has_outer_decoration(node) {
-    return
-  }
-  let eff = clamp_appkit_corner_radius(node.corner_radius, w, h)
   let target = surface_target_view(node)
+  let (fw, fh) = node_layout_size(node)
+  let eff = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
   let clips = node_should_clip_bounds(node)
-  target.set_corner_radius(eff, masks_to_bounds=clips)
-  target.set_clips_to_bounds(clips)
+  let has_outer_dec = node_has_outer_decoration(node)
+  if clips && has_outer_dec {
+    if can_use_clip_container(node.kind) {
+      let cc = ensure_clip_container(node)
+      cc.set_frame(
+        @CoreFoundation.CGRect::new(0.0, 0.0, fw.max(0.0), fh.max(0.0)),
+      )
+      cc.set_clips_to_bounds(true)
+      cc.set_corner_radius(eff, masks_to_bounds=true)
+      match cc.layer() {
+        Some(cc_layer) => {
+          cc_layer.set_masked_corners(node.corner_mask)
+          apply_appkit_corner_curve(cc_layer, node.corner_curve)
+        }
+        None => ()
+      }
+      target.set_corner_radius(eff, masks_to_bounds=false)
+      target.set_clips_to_bounds(false)
+    } else if node.kind == Scroll {
+      match node.clip_view {
+        Some(clip) => {
+          let cv = clip.as_nsview()
+          cv.set_clips_to_bounds(true)
+          cv.set_corner_radius(eff, masks_to_bounds=true)
+          match cv.layer() {
+            Some(cl) => {
+              cl.set_masked_corners(node.corner_mask)
+              apply_appkit_corner_curve(cl, node.corner_curve)
+            }
+            None => ()
+          }
+        }
+        None => ()
+      }
+      target.set_corner_radius(eff, masks_to_bounds=false)
+      target.set_clips_to_bounds(false)
+    } else if node.kind == Image {
+      match node.image_view {
+        Some(iv) => {
+          let iv_v = iv.as_nsview()
+          iv_v.set_clips_to_bounds(true)
+          iv_v.set_corner_radius(eff, masks_to_bounds=true)
+          match iv_v.layer() {
+            Some(il) => {
+              il.set_masked_corners(node.corner_mask)
+              apply_appkit_corner_curve(il, node.corner_curve)
+            }
+            None => ()
+          }
+        }
+        None => ()
+      }
+      target.set_corner_radius(eff, masks_to_bounds=false)
+      target.set_clips_to_bounds(false)
+    } else {
+      match node.field {
+        Some(tf) if node.kind == TextField =>
+          tf.as_nsview().set_clips_to_bounds(true)
+        _ => ()
+      }
+      target.set_corner_radius(eff, masks_to_bounds=false)
+      target.set_clips_to_bounds(false)
+    }
+  } else {
+    teardown_clip_container(node)
+    if node.kind == Scroll {
+      match node.clip_view {
+        Some(clip) => {
+          let cv = clip.as_nsview()
+          cv.set_clips_to_bounds(true)
+          cv.set_corner_radius(0.0, masks_to_bounds=true)
+        }
+        None => ()
+      }
+    } else if node.kind == Image {
+      match node.image_view {
+        Some(iv) => {
+          let iv_v = iv.as_nsview()
+          iv_v.set_clips_to_bounds(true)
+          iv_v.set_corner_radius(eff, masks_to_bounds=true)
+          match iv_v.layer() {
+            Some(il) => {
+              il.set_masked_corners(node.corner_mask)
+              apply_appkit_corner_curve(il, node.corner_curve)
+            }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+    if eff > 0.0 || clips || target.layer() is Some(_) {
+      target.set_corner_radius(eff, masks_to_bounds=clips)
+    }
+    target.set_clips_to_bounds(clips)
+  }
   match target.layer() {
-    Some(layer) => apply_appkit_corner_curve(layer, node.corner_curve)
+    Some(layer) => {
+      layer.set_masked_corners(node.corner_mask)
+      apply_appkit_corner_curve(layer, node.corner_curve)
+    }
     None => ()
   }
   match node.backdrop_view {
     Some(bv) => {
       bv.set_corner_radius(eff)
       match bv.layer() {
-        Some(layer) => apply_appkit_corner_curve(layer, node.corner_curve)
+        Some(layer) => {
+          layer.set_masked_corners(node.corner_mask)
+          apply_appkit_corner_curve(layer, node.corner_curve)
+        }
         None => ()
       }
     }
@@ -114,6 +446,37 @@ fn sync_appkit_corner_radius(node : AppKitNode, w : Double, h : Double) -> Unit 
   match node.border_box {
     Some(bx) => bx.set_corner_radius(eff)
     None => ()
+  }
+  sync_appkit_focus_ring_radius(node, eff)
+}
+
+///|
+fn sync_appkit_corner_radius(
+  node : AppKitNode,
+  _w : Double,
+  _h : Double,
+) -> Unit {
+  if node.kind == Spacer {
+    return
+  }
+  if node.corner_radius <= 0.0 &&
+    !node_has_outer_decoration(node) &&
+    node.clip_container is None &&
+    !node.clips_to_bounds &&
+    node.kind != Image {
+    return
+  }
+  sync_appkit_clipping_and_corners(node)
+}
+
+///|
+fn effective_surface_token(node : AppKitNode) -> @UiHostCore.SurfaceToken {
+  if node.is_pressed && !node.disabled && node.pressed_surface != None {
+    node.pressed_surface
+  } else if node.is_hovered && !node.disabled && node.hover_surface != None {
+    node.hover_surface
+  } else {
+    node.surface_token
   }
 }
 
@@ -132,7 +495,7 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
     }
     None => ()
   }
-  match node.surface_token {
+  match effective_surface_token(node) {
     None | Window => target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
     Sidebar => target.set_background_rgba(0.50, 0.52, 0.56, 0.06)
     Toolbar => target.set_background_rgba(0.50, 0.52, 0.56, 0.08)
@@ -172,16 +535,8 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
         node.backdrop_view = Some(vev)
       }
   }
-  let chrome_clips = node.clips_to_bounds ||
-    node.kind == Image ||
-    node.kind == Scroll ||
-    node.image_fit == Cover
-  target.set_corner_radius(eff_rad, masks_to_bounds=chrome_clips)
-  target.set_clips_to_bounds(chrome_clips)
-  match target.layer() {
-    Some(layer) => layer.set_masked_corners(all_ca_corners())
-    None => ()
-  }
+  node.corner_mask = all_ca_corners()
+  sync_appkit_clipping_and_corners(node)
   clear_appkit_border_layers(node)
   if node.has_border {
     match node.border_box {
@@ -252,27 +607,34 @@ fn all_ca_corners() -> @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask] {
 
 ///|
 fn clear_appkit_inset_shadow(node : AppKitNode) -> Unit {
-  match node.inset_shadow_layer {
-    Some(l) => {
-      l.remove_from_superlayer()
-      node.inset_shadow_layer = None
-    }
-    None => ()
+  if node.inset_shadow_layer is None && node.outer_shadow_layer is None {
+    return
   }
-  match node.outer_shadow_layer {
-    Some(l) => {
-      l.remove_from_superlayer()
-      node.outer_shadow_layer = None
+  @QuartzCore.CATransaction::without_actions(fn() {
+    match node.inset_shadow_layer {
+      Some(l) => {
+        l.remove_from_superlayer()
+        node.inset_shadow_layer = None
+      }
+      None => ()
     }
-    None => ()
-  }
+    match node.outer_shadow_layer {
+      Some(l) => {
+        l.remove_from_superlayer()
+        node.outer_shadow_layer = None
+      }
+      None => ()
+    }
+  })
 }
 
 ///|
 fn clear_appkit_outline(node : AppKitNode) -> Unit {
   match node.outline_layer {
     Some(l) => {
-      l.as_calayer().remove_from_superlayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.as_calayer().remove_from_superlayer()
+      })
       node.outline_layer = None
     }
     None => ()
@@ -283,7 +645,9 @@ fn clear_appkit_outline(node : AppKitNode) -> Unit {
 fn clear_appkit_gradient(node : AppKitNode) -> Unit {
   match node.gradient_layer {
     Some(l) => {
-      l.as_calayer().remove_from_superlayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.as_calayer().remove_from_superlayer()
+      })
       node.gradient_layer = None
     }
     None => ()
@@ -299,17 +663,20 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
   match (node.outline_spec, target.ensure_layer()) {
-    (Some(o), Some(parent_layer)) if o.is_visible() && fw > 0.0 && fh > 0.0 =>
+    (Some(o), Some(parent_layer)) if o.is_visible() && fw > 0.0 && fh > 0.0 => {
+      let scale = node_effective_scale(node, target)
       @QuartzCore.CATransaction::without_actions(fn() {
         let sl = match node.outline_layer {
           Some(existing) => {
             if existing.as_calayer().superlayer() != Some(parent_layer) {
               parent_layer.add_sublayer(existing.as_calayer())
             }
+            existing.as_calayer().set_contents_scale(scale)
             existing
           }
           None => {
             let l = @QuartzCore.CAShapeLayer::layer()
+            configure_decoration_layer(l.as_calayer(), scale)
             l.as_calayer().set_z_position(2.0)
             parent_layer.add_sublayer(l.as_calayer())
             node.outline_layer = Some(l)
@@ -346,6 +713,7 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
           None => sl.set_path(None)
         }
       })
+    }
     _ => clear_appkit_outline(node)
   }
 }
@@ -363,16 +731,19 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
       match g.to_linear() {
         Some(lin) if lin.stops.length() >= 2 => {
           let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
+          let scale = node_effective_scale(node, target)
           @QuartzCore.CATransaction::without_actions(fn() {
             let gl = match node.gradient_layer {
               Some(existing) => {
                 if existing.as_calayer().superlayer() != Some(parent_layer) {
                   parent_layer.add_sublayer(existing.as_calayer())
                 }
+                existing.as_calayer().set_contents_scale(scale)
                 existing
               }
               None => {
                 let l = @QuartzCore.CAGradientLayer::layer()
+                configure_decoration_layer(l.as_calayer(), scale)
                 l.as_calayer().set_z_position(-0.5)
                 parent_layer.add_sublayer(l.as_calayer())
                 node.gradient_layer = Some(l)
@@ -472,15 +843,17 @@ fn resolve_corner_radii_and_mask(
 fn clear_appkit_border_layers(node : AppKitNode) -> Unit {
   match node.border_layers {
     Some(arr) => {
-      for i in 0..<4 {
-        match arr[i] {
-          Some(l) => {
-            l.remove_from_superlayer()
-            arr[i] = None
+      @QuartzCore.CATransaction::without_actions(fn() {
+        for i in 0..<4 {
+          match arr[i] {
+            Some(l) => {
+              l.remove_from_superlayer()
+              arr[i] = None
+            }
+            None => ()
           }
-          None => ()
         }
-      }
+      })
       node.border_layers = None
     }
     None => ()
@@ -493,7 +866,9 @@ fn clear_appkit_border_layers(node : AppKitNode) -> Unit {
 fn clear_appkit_dashed_border(node : AppKitNode) -> Unit {
   match node.border_dash_layer {
     Some(l) => {
-      l.as_calayer().remove_from_superlayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.as_calayer().remove_from_superlayer()
+      })
       node.border_dash_layer = None
     }
     None => ()
@@ -510,6 +885,7 @@ fn sync_appkit_dashed_border(
   w : Double,
   h : Double,
   flipped : Bool,
+  scale : Double,
 ) -> Unit {
   let widths = [bs.top_width, bs.right_width, bs.bottom_width, bs.left_width]
   let colors = [bs.top_color, bs.right_color, bs.bottom_color, bs.left_color]
@@ -535,10 +911,12 @@ fn sync_appkit_dashed_border(
         if existing.as_calayer().superlayer() != Some(parent_layer) {
           parent_layer.add_sublayer(existing.as_calayer())
         }
+        existing.as_calayer().set_contents_scale(scale)
         existing
       }
       None => {
         let l = @QuartzCore.CAShapeLayer::layer()
+        configure_decoration_layer(l.as_calayer(), scale)
         l.as_calayer().set_z_position(1.0)
         parent_layer.add_sublayer(l.as_calayer())
         node.border_dash_layer = Some(l)
@@ -632,6 +1010,7 @@ fn sync_appkit_border_edge(
   y : Double,
   w : Double,
   h : Double,
+  scale : Double,
 ) -> Unit {
   let visible = width > 0.0 && (color_u32 & 0xFFU) > 0U
   if !visible {
@@ -649,10 +1028,12 @@ fn sync_appkit_border_edge(
       if existing.superlayer() != Some(parent_layer) {
         parent_layer.add_sublayer(existing)
       }
+      existing.set_contents_scale(scale)
       existing
     }
     None => {
       let l = @QuartzCore.CALayer::layer()
+      configure_decoration_layer(l, scale)
       l.set_z_position(1.0)
       parent_layer.add_sublayer(l)
       slots[idx] = Some(l)
@@ -674,13 +1055,22 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
   guard node.border_sides_spec is Some(bs) else { return }
   let target = surface_target_view(node)
   guard target.ensure_layer() is Some(parent_layer) else { return }
+  let scale = node_effective_scale(node, target)
   if bs.style is (Dashed | Dotted) {
     let (w, h) = if node.kind == Popover {
       (node.popover_width.max(0.0), node.popover_height.max(0.0))
     } else {
       (node.last_frame.w.max(0.0), node.last_frame.h.max(0.0))
     }
-    sync_appkit_dashed_border(node, bs, parent_layer, w, h, target.is_flipped())
+    sync_appkit_dashed_border(
+      node,
+      bs,
+      parent_layer,
+      w,
+      h,
+      target.is_flipped(),
+      scale,
+    )
     return
   }
   clear_appkit_dashed_border(node)
@@ -710,6 +1100,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
       top_y,
       w,
       bs.top_width,
+      scale,
     )
     sync_appkit_border_edge(
       parent_layer,
@@ -721,6 +1112,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
       0.0,
       bs.right_width,
       h,
+      scale,
     )
     let bot_y = if flipped { (h - bs.bottom_width).max(0.0) } else { 0.0 }
     sync_appkit_border_edge(
@@ -733,6 +1125,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
       bot_y,
       w,
       bs.bottom_width,
+      scale,
     )
     sync_appkit_border_edge(
       parent_layer,
@@ -744,6 +1137,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
       0.0,
       bs.left_width,
       h,
+      scale,
     )
   })
 }
@@ -802,17 +1196,74 @@ fn apply_appkit_border_sides(
 fn sync_node_alpha(node : AppKitNode) -> Unit {
   let is_dimmed_disabled = node.disabled && node.kind == RowButton
   let factor = if is_dimmed_disabled { 0.45 } else { 1.0 }
-  node.view.set_alpha_value(node.opacity * factor)
+  let press_factor = if node.is_pressed &&
+    !node.disabled &&
+    node.pressed_opacity < 1.0 {
+    node.pressed_opacity
+  } else {
+    1.0
+  }
+  node.view.set_alpha_value(node.opacity * factor * press_factor)
 }
 
 ///|
-fn AppKitSurface::resolve_cached_font(
+fn map_pointer_events_mode(
+  mode : @FabricStyle.PointerEventsMode?,
+) -> @AppKit.PointerEvents {
+  match mode {
+    Some(None_) => @AppKit.PointerEvents::None_
+    Some(BoxNone) => @AppKit.PointerEvents::BoxNone
+    Some(BoxOnly) => @AppKit.PointerEvents::BoxOnly
+    None | Some(Auto) => @AppKit.PointerEvents::Auto
+  }
+}
+
+///|
+fn apply_appkit_cursor_mode(
+  node : AppKitNode,
+  cursor : @FabricStyle.CursorMode?,
+) -> Unit {
+  if node.cursor_mode == cursor {
+    return
+  }
+  node.cursor_mode = cursor
+  match cursor {
+    None | Some(Auto) | Some(Default) => node.view.clear_cursor()
+    Some(Pointer) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::PointingHand)
+    Some(Text) => node.view.set_cursor_style(@AppKit.CursorStyle::IBeam)
+    Some(NotAllowed) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::OperationNotAllowed)
+    Some(Grab) | Some(Move) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::OpenHand)
+    Some(Grabbing) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::ClosedHand)
+    Some(EwResize) | Some(ColResize) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::ResizeLeftRight)
+    Some(NsResize) | Some(RowResize) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::ResizeUpDown)
+    Some(NwseResize) =>
+      node.view.set_cursor(@AppKit.NSCursor::frame_resize_nwse())
+    Some(NeswResize) =>
+      node.view.set_cursor(@AppKit.NSCursor::frame_resize_nesw())
+    Some(Crosshair) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::Crosshair)
+    Some(ZoomIn) => node.view.set_cursor_style(@AppKit.CursorStyle::ZoomIn)
+    Some(ZoomOut) => node.view.set_cursor_style(@AppKit.CursorStyle::ZoomOut)
+    Some(None_) => node.view.set_cursor_style(@AppKit.CursorStyle::Invisible)
+    Some(Wait) | Some(Progress) | Some(Help) =>
+      node.view.set_cursor_style(@AppKit.CursorStyle::Arrow)
+  }
+}
+
+///|
+fn AppKitSurface::resolve_cached_font_with_key(
   self : AppKitSurface,
   size : Double,
   weight : Int32,
   family : String?,
   italic : Bool,
-) -> @AppKit.NSFont {
+) -> (@AppKit.NSFont, AppKitFontKey) {
   let font_sz = if size > 0.0 { size } else { 13.0 }
   let key : AppKitFontKey = {
     size_bits: font_sz.reinterpret_as_int64(),
@@ -821,7 +1272,7 @@ fn AppKitSurface::resolve_cached_font(
     italic,
   }
   match self.font_cache.get(key) {
-    Some(cached) => cached
+    Some(cached) => (cached, key)
     None => {
       if self.font_cache.length() >= 256 {
         self.font_cache.clear()
@@ -833,9 +1284,20 @@ fn AppKitSurface::resolve_cached_font(
         italic,
       )
       self.font_cache[key] = resolved
-      resolved
+      (resolved, key)
     }
   }
+}
+
+///|
+fn AppKitSurface::resolve_cached_font(
+  self : AppKitSurface,
+  size : Double,
+  weight : Int32,
+  family : String?,
+  italic : Bool,
+) -> @AppKit.NSFont {
+  self.resolve_cached_font_with_key(size, weight, family, italic).0
 }
 
 ///|
@@ -870,7 +1332,10 @@ fn AppKitSurface::apply_visuals_on_node(
   if full || !(patch.hidden is Keep) {
     node.view.set_hidden(visuals.view.hidden)
     match node.outer_shadow_layer {
-      Some(host) => host.set_hidden(visuals.view.hidden)
+      Some(host) =>
+        @QuartzCore.CATransaction::without_actions(fn() {
+          host.set_hidden(visuals.view.hidden)
+        })
       None => ()
     }
   }
@@ -886,25 +1351,52 @@ fn AppKitSurface::apply_visuals_on_node(
     sync_node_alpha(node)
   }
   if full || !(patch.pointer_events is Keep) {
-    // CSS `pointer-events: none`: the node (and its subtree) stops being a hit
-    // target, so clicks and scrolls reach whatever is behind it.
-    let pass = visuals.view.pointer_events is Some(None_)
-    if pass != node.hit_passthrough && node.view.set_hit_test_passthrough(pass) {
-      node.hit_passthrough = pass
+    // APPKIT-03 / B-P0-18: full 4-mode PointerEvents (Auto/None_/BoxNone/BoxOnly).
+    let mode = map_pointer_events_mode(visuals.view.pointer_events)
+    if mode != node.pointer_events && node.view.set_pointer_events(mode) {
+      node.pointer_events = mode
     }
   }
-  if full || !(patch.transform is Keep) {
+  if full || !(patch.cursor is Keep) {
+    apply_appkit_cursor_mode(node, visuals.view.cursor)
+  }
+  if full || !(patch.tab_index is Keep) {
+    match visuals.view.tab_index {
+      Some(ti) => {
+        let focusable = ti >= 0
+        node.tab_index_focusable = focusable
+        ignore(node.view.set_accepts_first_responder(Some(focusable)))
+        ignore(node.view.set_needs_panel_to_become_key(Some(false)))
+      }
+      None =>
+        if node.tab_index_focusable {
+          node.tab_index_focusable = false
+          ignore(node.view.set_accepts_first_responder(None))
+          ignore(node.view.set_needs_panel_to_become_key(None))
+        }
+    }
+  }
+  if full ||
+    !(patch.transform is Keep) ||
+    !(patch.transform_ops is Keep) ||
+    !(patch.transform_origin is Keep) {
     let tr = visuals.view.transform
+    let ops_changed = node.transform_ops != visuals.view.transform_ops
+    let origin_changed = node.transform_origin != visuals.view.transform_origin
     if node.translate_x != tr.tx ||
       node.translate_y != tr.ty ||
       node.scale_x != tr.sx ||
       node.scale_y != tr.sy ||
-      node.rotate_deg != tr.rotate_deg {
+      node.rotate_deg != tr.rotate_deg ||
+      ops_changed ||
+      origin_changed {
       node.translate_x = tr.tx
       node.translate_y = tr.ty
       node.scale_x = tr.sx
       node.scale_y = tr.sy
       node.rotate_deg = tr.rotate_deg
+      node.transform_ops = visuals.view.transform_ops.copy()
+      node.transform_origin = visuals.view.transform_origin
       apply_node_transform(node)
     }
   }
@@ -985,31 +1477,11 @@ fn AppKitSurface::apply_visuals_on_node(
           visuals.view.corner_radii,
           target.is_flipped(),
         )
-        let (fw, fh) = node_layout_size(node)
-        let eff_rad = clamp_appkit_corner_radius(rad, fw, fh)
         node.corner_radius = rad
+        node.corner_mask = mask
         node.corner_curve = curve
         node.clips_to_bounds = visuals.view.clips
-        let clips = node_should_clip_bounds(node)
-        target.set_corner_radius(eff_rad, masks_to_bounds=clips)
-        match target.layer() {
-          Some(layer) => {
-            layer.set_masked_corners(mask)
-            apply_appkit_corner_curve(layer, curve)
-          }
-          None => ()
-        }
-        target.set_clips_to_bounds(clips)
-        match node.backdrop_view {
-          Some(bv) => {
-            bv.set_corner_radius(eff_rad)
-            match bv.layer() {
-              Some(layer) => apply_appkit_corner_curve(layer, curve)
-              None => ()
-            }
-          }
-          None => ()
-        }
+        sync_appkit_clipping_and_corners(node)
       }
       if full || !(patch.backdrop_filter is Keep) {
         let amounts = backdrop_filter_amounts(visuals.view.backdrop_filter)
@@ -1094,14 +1566,14 @@ fn AppKitSurface::apply_visuals_on_node(
         !(patch.font_family is Keep) ||
         !(patch.italic is Keep)
       if font_dirty && has_text_ctl {
-        let ns_font = self.resolve_cached_font(
+        let (ns_font, font_key) = self.resolve_cached_font_with_key(
           visuals.text.font_size,
           visuals.text.font_weight,
           visuals.text.font_family,
           visuals.text.italic,
         )
         if appkit_node_is_label(node) {
-          appkit_label_set_font(node, ns_font)
+          appkit_label_set_font(node, ns_font, font_key)
         } else {
           match node.field {
             Some(tf) => tf.as_nscontrol().set_font(Some(ns_font))
@@ -1241,18 +1713,17 @@ fn AppKitSurface::apply_visuals_on_node(
         clear_appkit_outline(node)
         clear_appkit_gradient(node)
         clear_appkit_paint(node)
-        let sys_clips = node.kind == Image || node.kind == Scroll
-        target.set_corner_radius(0.0, masks_to_bounds=sys_clips)
-        match target.layer() {
-          Some(layer) => {
-            layer.set_masked_corners(all_ca_corners())
-            apply_appkit_corner_curve(layer, Circular)
-            layer.set_shadow_opacity(0.0)
-            layer.set_shadow_path(None)
+        node.corner_mask = all_ca_corners()
+        sync_appkit_clipping_and_corners(node)
+        @QuartzCore.CATransaction::without_actions(fn() {
+          match target.layer() {
+            Some(layer) => {
+              layer.set_shadow_opacity(0.0)
+              layer.set_shadow_path(None)
+            }
+            None => ()
           }
-          None => ()
-        }
-        target.set_clips_to_bounds(sys_clips)
+        })
         target.set_border_rgba(0.0, 0.0, 0.0, 0.0, width=0.0)
         match node.border_box {
           Some(bx) => {
@@ -1270,7 +1741,7 @@ fn AppKitSurface::apply_visuals_on_node(
         match visuals.system {
           Some(sys) => {
             let cs = map_ns_control_size(sys.control_size)
-            let sys_font = self.resolve_cached_font(
+            let (sys_font, sys_font_key) = self.resolve_cached_font_with_key(
               sys.font_size,
               sys.font_weight,
               sys.font_family,
@@ -1354,7 +1825,7 @@ fn AppKitSurface::apply_visuals_on_node(
             }
             if appkit_node_is_label(node) {
               if sys.font_size > 0.0 {
-                appkit_label_set_font(node, sys_font)
+                appkit_label_set_font(node, sys_font, sys_font_key)
               }
               appkit_label_set_color(
                 node,

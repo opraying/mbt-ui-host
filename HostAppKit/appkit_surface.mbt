@@ -31,10 +31,18 @@ priv struct AppKitNode {
   mut slider : @AppKit.NSSlider?
   mut progress : @AppKit.NSProgressIndicator?
   mut popover : @AppKit.NSPopover?
+  mut clip_container : @AppKit.NSView?
   mut backdrop_view : @AppKit.NSView?
   mut border_box : @AppKit.NSBox?
   mut surface_token : @UiHostCore.SurfaceToken
+  mut pressed_surface : @UiHostCore.SurfaceToken
+  mut hover_surface : @UiHostCore.SurfaceToken
+  mut pressed_opacity : Double
+  mut is_pressed : Bool
+  mut is_hovered : Bool
+  mut backing_scale : Double
   mut corner_radius : Double
+  mut corner_mask : @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask]
   mut corner_curve : @TailwindTokens.CornerCurve
   mut has_border : Bool
   mut insets : @UiHostCore.Insets
@@ -63,6 +71,8 @@ priv struct AppKitNode {
   mut scale_x : Double
   mut scale_y : Double
   mut rotate_deg : Double
+  mut transform_ops : Array[@TailwindTokens.TransformOp]
+  mut transform_origin : String?
   mut clips_to_bounds : Bool
   mut image_fit : @UiHostCore.ImageFit
   mut loaded_image : @AppKit.NSImage?
@@ -81,7 +91,12 @@ priv struct AppKitNode {
   mut paint_layers : Array[@QuartzCore.CALayer]
   mut paint_tiled : Bool
   mut paint_scroll_sub : @Objc2Runtime.Subscription?
-  mut hit_passthrough : Bool
+  mut pointer_events : @AppKit.PointerEvents
+  mut cursor_mode : @FabricStyle.CursorMode?
+  mut focus_ring_rad_set : Bool
+  mut tab_index_focusable : Bool
+  mut user_scrolling : Bool
+  mut pan_enabled : Bool
   mut has_backdrop_blur : Bool
   /// `(blur px, saturate)` the current `backdrop_view` was built with.
   mut backdrop_amounts : (Double, Double)
@@ -124,6 +139,7 @@ priv struct AppKitNode {
   /// Displayed copy of `label_text` after `text-transform`.
   mut label_shown : String
   mut label_font : @AppKit.NSFont?
+  mut font_key : AppKitFontKey
   mut label_color : @AppKit.NSColor?
   mut label_align : @AppKit.NSTextAlignment
   mut label_attr : @Foundation.NSAttributedString?
@@ -144,11 +160,44 @@ priv struct AppKitFontKey {
 }
 
 ///|
+fn default_appkit_font_key() -> AppKitFontKey {
+  {
+    size_bits: (13.0 : Double).reinterpret_as_int64(),
+    weight: 400,
+    family: "",
+    italic: false,
+  }
+}
+
+///|
+#derive(Eq, Hash)
+priv struct AppKitTextMeasureKey {
+  text : String
+  text_transform : Int32
+  font_size_bits : Int64
+  font_weight : Int32
+  font_family : String
+  font_italic : Bool
+  line_height_bits : Int64
+  letter_spacing_bits : Int64
+  max_lines : Int32
+  single_line : Bool
+  has_class : Bool
+  selectable : Bool
+  avail_w_q : Int64
+  scale_q : Int32
+}
+
+///|
+const TEXT_MEASURE_CACHE_HALF_CAP : Int32 = 512
+
+///|
 /// Live macOS AppKit host surface driving an `NSWindow` for `opraying/ui-native`.
 pub struct AppKitSurface {
   priv window : @AppKit.NSWindow?
   priv headless_width : Double
   priv headless_height : Double
+  priv mut backing_scale_val : Double
   priv root_view : @AppKit.NSView
   priv nodes : Map[Int32, AppKitNode]
   priv by_testid : Map[String, Int32]
@@ -165,6 +214,10 @@ pub struct AppKitSurface {
   priv mut frame_sub : @Objc2Runtime.Subscription?
   priv mut occluded : Bool
   priv font_cache : Map[AppKitFontKey, @AppKit.NSFont]
+  priv mut text_measure_hot : Map[AppKitTextMeasureKey, (Double, Double)]
+  priv mut text_measure_warm : Map[AppKitTextMeasureKey, (Double, Double)]
+  priv mut text_measure_hits : Int64
+  priv mut text_measure_misses : Int64
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut share_handler : ((String) -> Bool)?
@@ -182,6 +235,7 @@ fn make_base_node(
   kind : @UiHostCore.NativeKind,
   view : @AppKit.NSView,
   content_view? : @AppKit.NSView,
+  backing_scale~ : Double = 2.0,
 ) -> AppKitNode {
   {
     id,
@@ -198,10 +252,22 @@ fn make_base_node(
     slider: None,
     progress: None,
     popover: None,
+    clip_container: None,
     backdrop_view: None,
     border_box: None,
     surface_token: None,
+    pressed_surface: None,
+    hover_surface: None,
+    pressed_opacity: 1.0,
+    is_pressed: false,
+    is_hovered: false,
+    backing_scale: if backing_scale > 0.0 {
+      backing_scale
+    } else {
+      2.0
+    },
     corner_radius: 0.0,
+    corner_mask: all_ca_corners(),
     corner_curve: Circular,
     has_border: false,
     insets: @UiHostCore.Insets::zero(),
@@ -230,6 +296,8 @@ fn make_base_node(
     scale_x: 1.0,
     scale_y: 1.0,
     rotate_deg: 0.0,
+    transform_ops: [],
+    transform_origin: None,
     clips_to_bounds: false,
     image_fit: Contain,
     loaded_image: None,
@@ -248,7 +316,12 @@ fn make_base_node(
     paint_layers: [],
     paint_tiled: false,
     paint_scroll_sub: None,
-    hit_passthrough: false,
+    pointer_events: @AppKit.PointerEvents::Auto,
+    cursor_mode: None,
+    focus_ring_rad_set: false,
+    tab_index_focusable: false,
+    user_scrolling: false,
+    pan_enabled: false,
     has_backdrop_blur: false,
     backdrop_amounts: (0.0, 1.0),
     image_intrinsic_w: 0.0,
@@ -282,6 +355,7 @@ fn make_base_node(
     label_text: "",
     label_shown: "",
     label_font: None,
+    font_key: default_appkit_font_key(),
     label_color: None,
     label_align: @AppKit.NSTextAlignment::left(),
     label_attr: None,
@@ -317,7 +391,15 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   window.set_initial_first_responder(Some(root_view))
   let b = content.bounds()
 
-  let root_base = make_base_node(0, Root, root_view)
+  let win_scale = {
+    let raw = window.backing_scale_factor()
+    if raw > 0.0 {
+      raw
+    } else {
+      2.0
+    }
+  }
+  let root_base = make_base_node(0, Root, root_view, backing_scale=win_scale)
   let root_node : AppKitNode = {
     ..root_base,
     last_frame: @Taffy.Rect::new(
@@ -334,6 +416,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     window: Some(window),
     headless_width: b.size.width,
     headless_height: b.size.height,
+    backing_scale_val: win_scale,
     root_view,
     nodes,
     by_testid: Map([]),
@@ -350,6 +433,10 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     frame_sub: None,
     occluded: false,
     font_cache: Map([]),
+    text_measure_hot: Map([]),
+    text_measure_warm: Map([]),
+    text_measure_hits: 0L,
+    text_measure_misses: 0L,
     custom_views: Map([]),
     motion_ops: None,
     share_handler: None,
@@ -374,7 +461,7 @@ pub fn AppKitSurface::new_headless(
   let root_view = make_flipped_container_view()
   root_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
   root_view.set_wants_layer(true)
-  let root_base = make_base_node(0, Root, root_view)
+  let root_base = make_base_node(0, Root, root_view, backing_scale=2.0)
   let root_node : AppKitNode = {
     ..root_base,
     last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w~, h~),
@@ -386,6 +473,7 @@ pub fn AppKitSurface::new_headless(
     window: None,
     headless_width: w,
     headless_height: h,
+    backing_scale_val: 2.0,
     root_view,
     nodes,
     by_testid: Map([]),
@@ -402,6 +490,10 @@ pub fn AppKitSurface::new_headless(
     frame_sub: None,
     occluded: false,
     font_cache: Map([]),
+    text_measure_hot: Map([]),
+    text_measure_warm: Map([]),
+    text_measure_hits: 0L,
+    text_measure_misses: 0L,
     custom_views: Map([]),
     motion_ops: None,
     share_handler: None,
@@ -474,16 +566,22 @@ pub fn AppKitSurface::register_view(
 ) -> Int32 {
   let id = self.next_node_id.val
   self.next_node_id.val = id + 1
-  let node = make_base_node(id, Custom("external"), view)
+  let node = make_base_node(
+    id,
+    Custom("external"),
+    view,
+    backing_scale=self.backing_scale(),
+  )
   let weak_view = @Objc2Runtime.WeakRef::new(view)
   let track_sub = view.on_mouse_tracking(
     on_moved=fn(ev) {
       guard weak_view.get() is Some(v) else { return }
-      let pt = v.convert_point_from_view(ev.location_in_window())
-      self.emit_event(id, PointerMove(pt.x, pt.y, ev.timestamp()))
+      let pt = v.convert_layer_point_from_view(ev.location_in_window())
+      self.emit_event(id, PointerMove(pt.x, pt.y, ev.timestamp() * 1000.0))
     },
     on_entered=fn(_) { self.emit_event(id, Hover(true)) },
     on_exited=fn(_) { self.emit_event(id, Hover(false)) },
+    occlusion_guard=true,
   )
   node.subs.push(track_sub)
   self.nodes[id] = node
@@ -504,7 +602,12 @@ pub fn AppKitSurface::create_custom_view(
   let (view, sub) = make_interactive_flipped_view(fn(ev) {
     self.emit_event(id, ev)
   })
-  let node = make_base_node(id, Custom(name), view)
+  let node = make_base_node(
+    id,
+    Custom(name),
+    view,
+    backing_scale=self.backing_scale(),
+  )
   node.subs.push(sub)
   self.nodes[id] = node
   (id, view)
@@ -569,10 +672,102 @@ pub fn AppKitSurface::is_occluded(self : AppKitSurface) -> Bool {
 }
 
 ///|
+/// Return the surface's current backing scale factor (`window.backing_scale_factor()`,
+/// defaulting to `2.0` when headless or offscreen/unknown).
+fn AppKitSurface::backing_scale(self : AppKitSurface) -> Double {
+  match self.window {
+    Some(win) => {
+      let s = win.backing_scale_factor()
+      if s > 0.0 {
+        self.backing_scale_val = s
+        s
+      } else if self.backing_scale_val > 0.0 {
+        self.backing_scale_val
+      } else {
+        2.0
+      }
+    }
+    None =>
+      if self.backing_scale_val > 0.0 {
+        self.backing_scale_val
+      } else {
+        2.0
+      }
+  }
+}
+
+///|
+/// Re-synchronize `contentsScale` on all live standalone decoration layers and
+/// invalidate scale-dependent caches when the window moves between 1x/2x screens.
+fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
+  if self.closed {
+    return
+  }
+  let scale = self.backing_scale()
+  @QuartzCore.CATransaction::without_actions(fn() {
+    for _, node in self.nodes {
+      let changed = (node.backing_scale - scale).abs() > 0.001
+      node.backing_scale = scale
+      if changed {
+        node.label_measures.clear()
+      }
+      sync_node_decoration_scales(node, scale, rebuild_tiles=changed)
+    }
+  })
+  self.sync_device_hub()
+}
+
+///|
+/// Lookup a layout-wise text measurement in the bounded cross-node cache (cap 1024).
+fn AppKitSurface::text_measure_cache_get(
+  self : AppKitSurface,
+  key : AppKitTextMeasureKey,
+) -> (Double, Double)? {
+  match self.text_measure_hot.get(key) {
+    Some(v) => {
+      self.text_measure_hits += 1L
+      Some(v)
+    }
+    None =>
+      match self.text_measure_warm.get(key) {
+        Some(v) => {
+          self.text_measure_hits += 1L
+          if self.text_measure_hot.length() >= TEXT_MEASURE_CACHE_HALF_CAP {
+            self.text_measure_warm = self.text_measure_hot
+            self.text_measure_hot = Map([])
+          }
+          self.text_measure_hot[key] = v
+          Some(v)
+        }
+        None => {
+          self.text_measure_misses += 1L
+          None
+        }
+      }
+  }
+}
+
+///|
+/// Store a layout-wise text measurement in the bounded cross-node cache (cap 1024).
+fn AppKitSurface::text_measure_cache_put(
+  self : AppKitSurface,
+  key : AppKitTextMeasureKey,
+  size : (Double, Double),
+) -> Unit {
+  if self.text_measure_hot.length() >= TEXT_MEASURE_CACHE_HALF_CAP {
+    self.text_measure_warm = self.text_measure_hot
+    self.text_measure_hot = Map([])
+  }
+  self.text_measure_hot[key] = size
+}
+
+///|
 /// Release cached `NSFont` and memoized text measurement tables to reclaim
 /// memory while idle or occluded.
 pub fn AppKitSurface::trim_caches(self : AppKitSurface) -> Unit {
   self.font_cache.clear()
+  self.text_measure_hot.clear()
+  self.text_measure_warm.clear()
   for _, node in self.nodes {
     node.label_measures.clear()
   }
@@ -887,6 +1082,22 @@ fn AppKitSurface::attach_field_focus_notifications(
   node : AppKitNode,
   tf : @AppKit.NSTextField,
 ) -> Unit {
+  // B-P0-13 / APPKIT-04: emit immediate Focus(true) when NSTextField/NSSearchField
+  // becomes first responder (before any keystroke / NSControlTextDidBeginEditing).
+  node.field_subs.push(
+    tf.on_become_first_responder(fn(field) {
+      if self.focused_node != Some(id) {
+        match self.focused_node {
+          Some(prev) => self.emit_event(prev, Focus(false))
+          None => ()
+        }
+        self.focused_node = Some(id)
+        self.emit_event(id, Focus(true))
+      }
+      let fv = field.as_nsview()
+      ignore(fv.scroll_rect_to_visible(fv.bounds()))
+    }),
+  )
   match @AppKit.ns_control_text_did_begin_editing_notification() {
     Some(name) =>
       node.field_subs.push(
@@ -931,6 +1142,7 @@ fn AppKitSurface::sync_hover_tracking(
   node : AppKitNode,
 ) -> Unit {
   let want = node.hover_enabled ||
+    node.hover_surface != None ||
     (node.tracked_states & @UiHostCore.TRACKED_STATE_HOVERED) != 0U
   if !want {
     match node.hover_sub {
@@ -940,6 +1152,12 @@ fn AppKitSurface::sync_hover_tracking(
       }
       None => ()
     }
+    if node.is_hovered {
+      node.is_hovered = false
+      if !node.visuals_applied && node.hover_surface != None {
+        apply_surface_and_chrome(node)
+      }
+    }
     return
   }
   if node.hover_sub is Some(_) {
@@ -947,8 +1165,32 @@ fn AppKitSurface::sync_hover_tracking(
   }
   let node_id = node.id
   let sub = node.view.on_mouse_tracking(
-    on_entered=fn(_) { self.emit_event(node_id, Hover(true)) },
-    on_exited=fn(_) { self.emit_event(node_id, Hover(false)) },
+    on_entered=fn(_) {
+      match self.nodes.get(node_id) {
+        Some(n) if !n.disabled => {
+          n.is_hovered = true
+          if n.hover_surface != None && !n.visuals_applied {
+            apply_surface_and_chrome(n)
+          }
+          self.emit_event(node_id, Hover(true))
+        }
+        _ => ()
+      }
+    },
+    on_exited=fn(_) {
+      match self.nodes.get(node_id) {
+        Some(n) => {
+          let was = n.is_hovered
+          n.is_hovered = false
+          if was && n.hover_surface != None && !n.visuals_applied {
+            apply_surface_and_chrome(n)
+          }
+          self.emit_event(node_id, Hover(false))
+        }
+        None => ()
+      }
+    },
+    occlusion_guard=true,
   )
   node.hover_sub = Some(sub)
 }
@@ -967,6 +1209,14 @@ fn AppKitSurface::set_tracked_states(
       }
     None => ()
   }
+}
+
+///|
+/// Return cumulative `(hits, misses)` for the shared layout-wise text measure cache.
+pub fn AppKitSurface::text_measure_cache_stats(
+  self : AppKitSurface,
+) -> (Int64, Int64) {
+  (self.text_measure_hits, self.text_measure_misses)
 }
 
 ///|

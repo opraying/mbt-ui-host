@@ -252,11 +252,12 @@ fn AndroidSurface::apply_visuals_to_node(
   let op = clamp_double(visuals.view.opacity, 0.0, 1.0)
   node.opacity = op
   v.set_alpha(Float::from_double(op))
-  let tr = visuals.view.transform
+  let tr = visuals.view.resolve_transform_2d(node.frame_w, node.frame_h)
   v.set_translation_x(Float::from_double(self.px(tr.tx).to_double()))
   v.set_translation_y(Float::from_double(self.px(tr.ty).to_double()))
   v.set_scale_x(Float::from_double(tr.sx))
   v.set_scale_y(Float::from_double(tr.sy))
+  v.set_rotation(Float::from_double(tr.rotate_deg))
   match visuals.chrome_mode {
     Styled => {
       let bg = visuals.view.background
@@ -271,9 +272,7 @@ fn AndroidSurface::apply_visuals_to_node(
       }
       node.corner_radius = rad
       let border_info = android_border_from_visuals(visuals.view.border_sides)
-      if border_info is Some(_) {
-        node.has_border = true
-      }
+      node.has_border = border_info is Some(_)
       if bg.a() > 0 ||
         node.surface != None ||
         border_info is Some(_) ||
@@ -292,12 +291,24 @@ fn AndroidSurface::apply_visuals_to_node(
           None => ()
         }
         v.set_background(gd.as_drawable())
+      } else {
+        match node.widget {
+          ADivider(dv) =>
+            dv.set_background_color(border_argb(dark=self.dark_mode))
+          AFrame(_)
+          | ARowButton(_)
+          | AScroll(_, _, _, _, _)
+          | AText(_, _)
+          | AImage(_, _, _)
+          | ACustomView(_) => v.set_background_color(0x00000000)
+          _ => ()
+        }
       }
       let is_scroll = match node.widget {
         AScroll(_, _, _, _, _) => true
         _ => false
       }
-      let clips = rad > 0.0 || visuals.view.clips || is_scroll
+      let clips = visuals.view.clips || is_scroll
       v.set_clip_to_outline(rad > 0.0 && clips)
       match node.widget {
         AScroll(outer, sv, hsv, _, _) => {

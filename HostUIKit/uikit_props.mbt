@@ -467,18 +467,22 @@ fn UIKitSurface::set_prop(
     }
     TranslateX(tx) => {
       node.translate_x = tx
+      node.transform_ops = []
       apply_node_transform(node)
     }
     TranslateY(ty) => {
       node.translate_y = ty
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ScaleX(sx) => {
       node.scale_x = sx
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ScaleY(sy) => {
       node.scale_y = sy
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ImageSource(src) =>

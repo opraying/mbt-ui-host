@@ -13,7 +13,7 @@ fn AppKitSurface::viewport_size(
         None => (self.headless_width, self.headless_height)
       }
       let raw_scale = win.backing_scale_factor()
-      let scale = if raw_scale > 0.0 { raw_scale } else { 1.0 }
+      let scale = if raw_scale > 0.0 { raw_scale } else { self.backing_scale() }
       (w, h, scale)
     }
     None => {
@@ -28,7 +28,7 @@ fn AppKitSurface::viewport_size(
       } else {
         self.headless_height
       }
-      (w, h, 1.0)
+      (w, h, self.backing_scale())
     }
   }
 }
@@ -117,11 +117,12 @@ fn AppKitSurface::measure_leaf(
   avail_h : Double?,
 ) -> (Double, Double) {
   guard self.nodes.get(node_id) is Some(node) else { return (0.0, 0.0) }
-  measure_leaf_node(node, avail_w, avail_h)
+  measure_leaf_node(self, node, avail_w, avail_h)
 }
 
 ///|
 fn measure_leaf_node(
+  surface : AppKitSurface,
   node : AppKitNode,
   avail_w : Double?,
   avail_h : Double?,
@@ -138,7 +139,7 @@ fn measure_leaf_node(
             Some(v) => Some((v - pad_w).max(1.0))
             None => None
           }
-          let (tw, th) = measure_label_text(node, tf, inner_avail_w)
+          let (tw, th) = measure_label_text(surface, node, tf, inner_avail_w)
           (tw + pad_w, th + pad_h)
         }
         None => {
@@ -146,7 +147,7 @@ fn measure_leaf_node(
             Some(v) => Some((v - pad_w).max(1.0))
             None => None
           }
-          let (tw, th) = measure_static_label(node, inner_avail_w)
+          let (tw, th) = measure_static_label(surface, node, inner_avail_w)
           (tw + pad_w, th + pad_h)
         }
       }
@@ -267,53 +268,44 @@ fn appkit_node_has_transform(node : AppKitNode) -> Bool {
   node.translate_y != 0.0 ||
   node.scale_x != 1.0 ||
   node.scale_y != 1.0 ||
-  node.rotate_deg != 0.0
+  node.rotate_deg != 0.0 ||
+  !node.transform_ops.is_empty()
 }
 
 ///|
 fn apply_node_transform(node : AppKitNode) -> Unit {
   if !appkit_node_has_transform(node) {
-    match node.view.layer() {
-      Some(layer) =>
-        @QuartzCore.CATransaction::without_actions(fn() {
-          layer.set_affine_transform(
-            @CoreFoundation.CGAffineTransform::identity(),
-          )
-        })
-      None => ()
-    }
+    node.view.clear_layer_transform()
     return
   }
   match node.view.superview() {
     Some(sup) => sup.set_wants_layer(true)
     None => ()
   }
-  match node.view.ensure_layer() {
-    Some(layer) => {
-      let f = node.last_frame
-      let rad = node.rotate_deg * (@math.PI / 180.0)
-      let cos_r = if node.rotate_deg == 0.0 { 1.0 } else { @math.cos(rad) }
-      let sin_r = if node.rotate_deg == 0.0 { 0.0 } else { @math.sin(rad) }
-      let a = node.scale_x * cos_r
-      let b = node.scale_x * sin_r
-      let c = -node.scale_y * sin_r
-      let d = node.scale_y * cos_r
-      let cx = f.w * 0.5
-      let cy = f.h * 0.5
-      let mat : @CoreFoundation.CGAffineTransform = {
-        a,
-        b,
-        c,
-        d,
-        tx: cx + node.translate_x - cx * a - cy * c,
-        ty: cy + node.translate_y - cx * b - cy * d,
-      }
-      @QuartzCore.CATransaction::without_actions(fn() {
-        layer.set_affine_transform(mat)
-      })
-    }
-    None => ()
+  let f = node.last_frame
+  let vis : @FabricStyle.ViewVisuals = {
+    ..@FabricStyle.ViewVisuals::default(),
+    transform: {
+      tx: node.translate_x,
+      ty: node.translate_y,
+      sx: node.scale_x,
+      sy: node.scale_y,
+      rotate_deg: node.rotate_deg,
+    },
+    transform_ops: node.transform_ops,
+    transform_origin: node.transform_origin,
   }
+  let m = vis.resolve_transform_matrix(f.w, f.h, centered_anchor=false)
+  ignore(
+    node.view.set_layer_affine_transform({
+      a: m.a,
+      b: m.b,
+      c: m.c,
+      d: m.d,
+      tx: m.tx,
+      ty: m.ty,
+    }),
+  )
 }
 
 ///|
@@ -325,6 +317,9 @@ fn AppKitSurface::set_frame(
   w : Double,
   h : Double,
 ) -> Unit {
+  if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+    return
+  }
   guard self.nodes.get(node_id) is Some(node) else { return }
   let prev = node.last_frame
   let size_changed = prev.w != w ||
@@ -334,21 +329,10 @@ fn AppKitSurface::set_frame(
   let pos_changed = prev.x != x || prev.y != y
   node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
   let has_transform = appkit_node_has_transform(node)
-  if has_transform {
-    match node.view.layer() {
-      Some(layer) =>
-        @QuartzCore.CATransaction::without_actions(fn() {
-          layer.set_affine_transform(
-            @CoreFoundation.CGAffineTransform::identity(),
-          )
-        })
-      None => ()
-    }
-  }
   if pos_changed || size_changed {
     node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
   }
-  if has_transform {
+  if has_transform && size_changed {
     apply_node_transform(node)
   }
   if node.kind != Popover {
@@ -377,10 +361,6 @@ fn AppKitSurface::set_frame(
           })
         None => ()
       }
-    } else if pos_changed &&
-      node_should_clip_bounds(node) &&
-      !node.shadows_spec.is_empty() {
-      sync_appkit_shadows(node)
     }
   }
   if size_changed {
@@ -388,6 +368,16 @@ fn AppKitSurface::set_frame(
       match node.button {
         Some(hit) =>
           hit.as_nsview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+        None => ()
+      }
+    } else if node.kind == Image {
+      match node.image_view {
+        Some(iv) =>
+          iv
+          .as_nsview()
+          .set_frame(
+            @CoreFoundation.CGRect::new(0.0, 0.0, w.max(0.0), h.max(0.0)),
+          )
         None => ()
       }
     } else if node.kind == Label ||
@@ -460,7 +450,7 @@ fn AppKitSurface::set_scroll_offset_on_node(
   x : Double,
   y : Double,
 ) -> Unit {
-  if node.kind != Scroll {
+  if node.kind != Scroll || node.user_scrolling {
     return
   }
   guard node.scroll_view is Some(sv) else { return }
@@ -472,10 +462,7 @@ fn AppKitSurface::set_scroll_offset_on_node(
   let x = x.min((doc_size.width - clip_bounds.size.width).max(0.0)).max(0.0)
   let y = y.min((doc_size.height - clip_bounds.size.height).max(0.0)).max(0.0)
   let cur = clip_bounds.origin
-  let scale = match self.window {
-    Some(win) => win.backing_scale_factor().max(1.0)
-    None => 1.0
-  }
+  let scale = self.backing_scale()
   let same_x = (cur.x * scale).round() == (x * scale).round()
   let same_y = (cur.y * scale).round() == (y * scale).round()
   if same_x && same_y {
@@ -558,8 +545,25 @@ fn AppKitSurface::flush_pending_scrolls(self : AppKitSurface) -> Unit {
 ///|
 #inline(never)
 fn bring_to_front_nodes(parent : AppKitNode, child : AppKitNode) -> Unit {
-  // Re-adding a subview to FlippedContainerView raises it to the front z-order for pinned sticky headers.
-  parent.content_view.add_subview(child.view)
+  // Re-adding a subview to the children host raises it to the front z-order for pinned sticky headers.
+  let host = node_children_host(parent)
+  if parent.clip_container is None && parent.kind != Scroll {
+    match parent.border_box {
+      Some(bx) =>
+        host.add_subview_positioned(
+          child.view,
+          @AppKit.NSWindowOrderingMode::below(),
+          relative_to=bx.as_nsview(),
+        )
+      None => host.add_subview(child.view)
+    }
+  } else {
+    host.add_subview(child.view)
+  }
+  if child.parent_id == parent.id {
+    remove_child_id(parent.children, child.id)
+    parent.children.push(child.id)
+  }
 }
 
 ///|
@@ -613,28 +617,33 @@ fn AppKitSurface::set_popover_frame(
 }
 
 ///|
-fn focusable_responder(node : AppKitNode) -> @AppKit.NSResponder {
+fn focusable_view(node : AppKitNode) -> @AppKit.NSView {
   match node.field {
     Some(tf) if node.kind == TextField || node.kind == SearchField =>
-      tf.as_nsresponder()
+      tf.as_nsview()
     _ =>
       match node.button {
-        Some(btn) => btn.as_nsresponder()
+        Some(btn) => btn.as_nsview()
         None =>
           match node.switch_ {
-            Some(sw) => sw.as_nsresponder()
+            Some(sw) => sw.as_nsview()
             None =>
               match node.segmented {
-                Some(seg) => seg.as_nsresponder()
+                Some(seg) => seg.as_nsview()
                 None =>
                   match node.slider {
-                    Some(sl) => sl.as_nsresponder()
-                    None => node.view.as_nsresponder()
+                    Some(sl) => sl.as_nsview()
+                    None => node.view
                   }
               }
           }
       }
   }
+}
+
+///|
+fn focusable_responder(node : AppKitNode) -> @AppKit.NSResponder {
+  focusable_view(node).as_nsresponder()
 }
 
 ///|
@@ -677,13 +686,15 @@ fn AppKitSurface::run_host_effect(
                 None => true
               }
               if ok {
-                match self.focused_node {
-                  Some(prev) if prev != id =>
-                    self.emit_event(prev, Focus(false))
-                  _ => ()
+                if self.focused_node != Some(id) {
+                  match self.focused_node {
+                    Some(prev) if prev != id =>
+                      self.emit_event(prev, Focus(false))
+                    _ => ()
+                  }
+                  self.focused_node = Some(id)
+                  self.emit_event(id, Focus(true))
                 }
-                self.focused_node = Some(id)
-                self.emit_event(id, Focus(true))
                 "true"
               } else {
                 "false"
@@ -696,28 +707,33 @@ fn AppKitSurface::run_host_effect(
     "native_blur" =>
       match target {
         Some(id) =>
-          if self.focused_node == Some(id) {
-            match self.window {
-              Some(win) => ignore(win.make_first_responder(None))
-              None => ()
-            }
-            self.focused_node = None
-            self.emit_event(id, Focus(false))
-            "true"
-          } else {
-            match (self.nodes.get(id), self.window) {
-              (Some(node), Some(win)) =>
-                match win.first_responder() {
-                  Some(fr) if fr == focusable_responder(node) => {
-                    ignore(win.make_first_responder(None))
+          match self.nodes.get(id) {
+            Some(node) => {
+              let was_tracked = self.focused_node == Some(id)
+              let resigned = focusable_view(node).resign_if_focused()
+              if resigned || was_tracked {
+                if resigned && !was_tracked {
+                  if self.focused_node == Some(id) {
+                    self.focused_node = None
+                  }
+                  self.emit_event(id, Focus(false))
+                } else if self.focused_node == Some(id) {
+                  match self.window {
+                    Some(win) if !resigned =>
+                      ignore(win.make_first_responder(None))
+                    _ => ()
+                  }
+                  if self.focused_node == Some(id) {
                     self.focused_node = None
                     self.emit_event(id, Focus(false))
-                    "true"
                   }
-                  _ => "false"
                 }
-              _ => "false"
+                "true"
+              } else {
+                "false"
+              }
             }
+            None => "false"
           }
         None => "false"
       }

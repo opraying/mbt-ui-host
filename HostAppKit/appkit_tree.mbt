@@ -173,19 +173,21 @@ fn AppKitSurface::create_node(
 ) -> Int32 {
   let id = self.next_node_id.val
   self.next_node_id.val = id + 1
+  let backing_scale = self.backing_scale()
 
   let node : AppKitNode = match kind {
     Root | VStack | HStack | ZStack | Grid => {
       let v = make_flipped_container_view()
-      make_base_node(id, kind, v)
+      make_base_node(id, kind, v, backing_scale~)
     }
     Spacer => {
       // Bare FlippedContainerView: zero subviews, zero layer, 100% transparent.
       let v = make_flipped_container_view()
-      make_base_node(id, kind, v)
+      make_base_node(id, kind, v, backing_scale~)
     }
     Scroll => {
       let sv = @AppKit.NSScrollView::new()
+      sv.set_scroller_style(@AppKit.NSScrollerStyle::overlay())
       sv.set_autohides_scrollers(true)
       sv.set_draws_background(false)
       // Layout owns every inset (`titlebar_safe_area`, padding). Under a
@@ -203,8 +205,18 @@ fn AppKitSurface::create_node(
       sv.as_nsview().set_clips_to_bounds(true)
       clip.as_nsview().set_wants_layer(true)
       clip.as_nsview().set_clips_to_bounds(true)
+      match clip.as_nsview().layer() {
+        Some(l) => l.set_masks_to_bounds(true)
+        None => ()
+      }
       doc_view.set_wants_layer(true)
-      let base = make_base_node(id, kind, sv.as_nsview(), content_view=doc_view)
+      let base = make_base_node(
+        id,
+        kind,
+        sv.as_nsview(),
+        content_view=doc_view,
+        backing_scale~,
+      )
       let applying = base.applying
       base.subs.push(
         sv.on_did_scroll(fn(s) {
@@ -215,6 +227,57 @@ fn AppKitSurface::create_node(
           }
         }),
       )
+      let weak_sv = @Objc2Runtime.WeakRef::new(sv)
+      let style_note = @AppKit.ns_preferred_scroller_style_did_change_notification().unwrap_or(
+        "NSPreferredScrollerStyleDidChangeNotification",
+      )
+      base.subs.push(
+        @Foundation.NSNotificationCenter::default_center().on_notification(
+          style_note,
+          fn(_) {
+            match weak_sv.get() {
+              Some(s) => {
+                s.set_scroller_style(@AppKit.NSScrollerStyle::overlay())
+                s.tile()
+              }
+              None => ()
+            }
+          },
+        ),
+      )
+      let live_start_note = @AppKit.ns_scroll_view_will_start_live_scroll_notification().unwrap_or(
+        "NSScrollViewWillStartLiveScrollNotification",
+      )
+      base.subs.push(
+        @Foundation.NSNotificationCenter::default_center().on_notification(
+          live_start_note,
+          object=sv.as_nsobject(),
+          fn(_) {
+            match self.nodes.get(id) {
+              Some(n) => n.user_scrolling = true
+              None => ()
+            }
+            cancel_all_interactive_presses()
+            self.emit_event(id, Custom("scroll_begin", []))
+          },
+        ),
+      )
+      let live_end_note = @AppKit.ns_scroll_view_did_end_live_scroll_notification().unwrap_or(
+        "NSScrollViewDidEndLiveScrollNotification",
+      )
+      base.subs.push(
+        @Foundation.NSNotificationCenter::default_center().on_notification(
+          live_end_note,
+          object=sv.as_nsobject(),
+          fn(_) {
+            match self.nodes.get(id) {
+              Some(n) => n.user_scrolling = false
+              None => ()
+            }
+            self.emit_event(id, Custom("scroll_end", []))
+          },
+        ),
+      )
       base.scroll_view = Some(sv)
       base.clip_view = Some(clip)
       base
@@ -222,12 +285,17 @@ fn AppKitSurface::create_node(
     Divider => {
       let bx = @AppKit.NSBox::new()
       bx.set_box_type(@AppKit.NSBoxType::separator())
-      make_base_node(id, kind, bx.as_nsview())
+      make_base_node(id, kind, bx.as_nsview(), backing_scale~)
     }
     Popover => {
       let btn = @AppKit.NSButton::button_with_title("")
       btn.set_bordered(false)
       btn.set_content_tint_color(Some(resolve_color(Primary)))
+      ignore(
+        btn
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
       let pop = @AppKit.NSPopover::new()
       pop.set_behavior(@AppKit.NSPopoverBehavior::transient())
       let vc = @AppKit.NSViewController::new()
@@ -240,6 +308,7 @@ fn AppKitSurface::create_node(
         kind,
         btn.as_nsview(),
         content_view=pop_content,
+        backing_scale~,
       )
       let applying = base.applying
       base.subs.push(btn.on_click(fn(_) { self.emit_event(id, Press) }))
@@ -274,12 +343,12 @@ fn AppKitSurface::create_node(
       // selectable label swaps in an NSTextField (`upgrade_label_to_field`).
       let v = @AppKit.NSView::static_text()
       v.set_translates_autoresizing_mask_into_constraints(true)
-      make_base_node(id, kind, v)
+      make_base_node(id, kind, v, backing_scale~)
     }
     Paragraph => {
       let v = @AppKit.NSView::static_text()
       v.set_translates_autoresizing_mask_into_constraints(true)
-      let base = make_base_node(id, kind, v)
+      let base = make_base_node(id, kind, v, backing_scale~)
       base.wrap_mode = Wrap
       base
     }
@@ -289,42 +358,78 @@ fn AppKitSurface::create_node(
         @AppKit.NSImageScaling::scale_proportionally_up_or_down(),
       )
       iv.set_content_tint_color(Some(resolve_color(Primary)))
-      let base = make_base_node(id, kind, iv.as_nsview())
+      let base = make_base_node(id, kind, iv.as_nsview(), backing_scale~)
       base.image_view = Some(iv)
       base
     }
     Button => {
       let btn = @AppKit.NSButton::button_with_title("")
       btn.set_content_tint_color(Some(resolve_color(Primary)))
-      let base = make_base_node(id, kind, btn.as_nsview())
+      ignore(
+        btn
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, btn.as_nsview(), backing_scale~)
       base.subs.push(btn.on_click(fn(_) { self.emit_event(id, Press) }))
       base.button = Some(btn)
       base
     }
     RowButton => {
       // One pointer-interactive view, no NSButton: mouse-down / mouse-up drive
-      // PressIn / PressOut / Press, so `active:` styles follow the mouse.
+      // PressIn / PressOut / Press + Pointer* (for PanRecognizer), so `active:`,
+      // `PressedSurface`, `PressedOpacity`, and pan gestures all follow the mouse.
       let (view, sub) = make_interactive_flipped_view(
         fn(ev) {
-          match ev {
-            Press | PressIn | PressOut =>
-              match self.nodes.get(id) {
-                Some(n) if !n.disabled => self.emit_event(id, ev)
+          match self.nodes.get(id) {
+            Some(n) =>
+              match ev {
+                PressIn =>
+                  if !n.disabled {
+                    if !n.is_pressed {
+                      n.is_pressed = true
+                      sync_node_alpha(n)
+                      if !n.visuals_applied && n.pressed_surface != None {
+                        apply_surface_and_chrome(n)
+                      }
+                    }
+                    self.emit_event(id, ev)
+                  }
+                PressOut | PointerCancel => {
+                  if n.is_pressed {
+                    n.is_pressed = false
+                    sync_node_alpha(n)
+                    if !n.visuals_applied && n.pressed_surface != None {
+                      apply_surface_and_chrome(n)
+                    }
+                  }
+                  self.emit_event(id, ev)
+                }
+                Press | PointerDown(_, _, _) | PointerMove(_, _, _) =>
+                  if !n.disabled {
+                    self.emit_event(id, ev)
+                  }
+                PointerUp(_, _, _) => self.emit_event(id, ev)
                 _ => ()
               }
-            _ => ()
+            None => ()
           }
         },
         track_pointer=false,
         role_button=true,
       )
-      let base = make_base_node(id, kind, view)
+      let base = make_base_node(id, kind, view, backing_scale~)
       base.subs.push(sub)
       base
     }
     Checkbox => {
       let btn = @AppKit.NSButton::checkbox_with_title("")
-      let base = make_base_node(id, kind, btn.as_nsview())
+      ignore(
+        btn
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, btn.as_nsview(), backing_scale~)
       let applying = base.applying
       base.subs.push(
         btn.on_click(fn(b) {
@@ -339,11 +444,16 @@ fn AppKitSurface::create_node(
     Switch => {
       let host = make_flipped_container_view()
       let sw = @AppKit.NSSwitch::new()
+      ignore(
+        sw
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
       let title_tf = @AppKit.NSTextField::label("")
       title_tf.as_nsview().set_hidden(true)
       host.add_subview(sw.as_nsview())
       host.add_subview(title_tf.as_nsview())
-      let base = make_base_node(id, kind, host)
+      let base = make_base_node(id, kind, host, backing_scale~)
       let applying = base.applying
       base.subs.push(
         sw
@@ -360,7 +470,12 @@ fn AppKitSurface::create_node(
     }
     Segmented => {
       let seg = @AppKit.NSSegmentedControl::new()
-      let base = make_base_node(id, kind, seg.as_nsview())
+      ignore(
+        seg
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, seg.as_nsview(), backing_scale~)
       let applying = base.applying
       base.subs.push(
         seg
@@ -389,7 +504,12 @@ fn AppKitSurface::create_node(
       btn.set_bordered(true)
       btn.set_bezel_style(@AppKit.NSBezelStyle::toolbar())
       btn.set_content_tint_color(Some(resolve_color(Primary)))
-      let base = make_base_node(id, kind, btn.as_nsview())
+      ignore(
+        btn
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, btn.as_nsview(), backing_scale~)
       base.subs.push(
         btn.on_click(fn(b) {
           match self.nodes.get(id) {
@@ -434,9 +554,14 @@ fn AppKitSurface::create_node(
       base
     }
     SearchField => {
-      let sf = @AppKit.NSSearchField::new()
+      let sf = @AppKit.NSSearchField::new_with_overlay()
       let tf = sf.as_nstextfield()
-      let base = make_base_node(id, kind, tf.as_nsview())
+      ignore(
+        tf
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, tf.as_nsview(), backing_scale~)
       let applying = base.applying
       base.subs.push(
         tf.on_committed_change(fn(_, txt) {
@@ -478,8 +603,13 @@ fn AppKitSurface::create_node(
     TextField => {
       let host = make_flipped_container_view()
       let tf = @AppKit.NSTextField::text_field_with_string("")
+      ignore(
+        tf
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
       host.add_subview(tf.as_nsview())
-      let base = make_base_node(id, kind, host)
+      let base = make_base_node(id, kind, host, backing_scale~)
       self.attach_text_field_callbacks(id, base, tf)
       base.field = Some(tf)
       base
@@ -491,7 +621,12 @@ fn AppKitSurface::create_node(
         max_value=1.0,
       )
       sl.as_nscontrol().set_continuous(true)
-      let base = make_base_node(id, kind, sl.as_nsview())
+      ignore(
+        sl
+        .as_nsview()
+        .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+      let base = make_base_node(id, kind, sl.as_nsview(), backing_scale~)
       let applying = base.applying
       base.subs.push(
         sl
@@ -529,16 +664,25 @@ fn AppKitSurface::create_node(
       prog.set_min_value(0.0)
       prog.set_max_value(1.0)
       prog.set_double_value(0.0)
-      let base = make_base_node(id, kind, prog.as_nsview())
+      let base = make_base_node(id, kind, prog.as_nsview(), backing_scale~)
       base.progress = Some(prog)
       base
     }
     Image => {
+      let host = make_flipped_container_view()
       let iv = @AppKit.NSImageView::new()
       iv.set_image_scaling(
         @AppKit.NSImageScaling::scale_proportionally_up_or_down(),
       )
-      let base = make_base_node(id, kind, iv.as_nsview())
+      ignore(
+        iv
+        .as_nsview()
+        .set_first_mouse_behavior(
+          @AppKit.FirstMouseBehavior::PropagateToSuperview,
+        ),
+      )
+      host.add_subview(iv.as_nsview())
+      let base = make_base_node(id, kind, host, backing_scale~)
       base.image_view = Some(iv)
       base
     }
@@ -547,7 +691,7 @@ fn AppKitSurface::create_node(
       prog.set_style(@AppKit.NSProgressIndicatorStyle::spinning())
       prog.set_indeterminate(true)
       prog.as_nsview().set_hidden(true)
-      let base = make_base_node(id, kind, prog.as_nsview())
+      let base = make_base_node(id, kind, prog.as_nsview(), backing_scale~)
       base.progress = Some(prog)
       base
     }
@@ -555,7 +699,7 @@ fn AppKitSurface::create_node(
       let (view, sub) = make_interactive_flipped_view(fn(ev) {
         self.emit_event(id, ev)
       })
-      let base = make_base_node(id, kind, view)
+      let base = make_base_node(id, kind, view, backing_scale~)
       base.subs.push(sub)
       base
     }
@@ -626,19 +770,19 @@ fn AppKitSurface::attach_child_view_to_parent(
   child : AppKitNode,
   logical_idx : Int32,
 ) -> Unit {
-  let host = parent.content_view
+  let host = node_children_host(parent)
   let mut relative_view : @AppKit.NSView? = None
   for i = logical_idx + 1; i < parent.children.length(); i = i + 1 {
     match self.nodes.get(parent.children[i]) {
       Some(next_node) =>
-        if next_node.view.superview() is Some(_) {
+        if next_node.view.superview() == Some(host) {
           relative_view = Some(next_node.view)
           break
         }
       None => ()
     }
   }
-  if relative_view is None {
+  if relative_view is None && parent.clip_container is None {
     relative_view = if parent.kind != Scroll {
       match parent.border_box {
         Some(bx) => Some(bx.as_nsview())
@@ -669,6 +813,7 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
   }
   let pending = self.pending_attaches.copy()
   self.pending_attaches.clear()
+  let scale = self.backing_scale()
   for pair in pending {
     let (parent_id, child_id) = pair
     guard self.nodes.get(parent_id) is Some(parent) else { continue }
@@ -687,8 +832,9 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
       continue
     }
     self.attach_child_view_to_parent(parent, child, logical_idx)
-    if node_should_clip_bounds(child) && !child.shadows_spec.is_empty() {
-      sync_appkit_shadows(child)
+    if child.backing_scale != scale {
+      child.backing_scale = scale
+      sync_node_decoration_scales(child, scale)
     }
   }
 }
@@ -759,7 +905,10 @@ fn AppKitSurface::destroy_node_inner(
   node_id : Int32,
   node : AppKitNode,
 ) -> Unit {
+  cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
+  set_view_pan_handler(node.view, None)
+  teardown_clip_container(node)
   match node.popover {
     Some(pop) => {
       node.want_open = false
@@ -774,21 +923,30 @@ fn AppKitSurface::destroy_node_inner(
     None => ()
   }
   match node.backdrop_view {
-    Some(bv) => bv.remove_from_superview()
+    Some(bv) => {
+      bv.remove_from_superview()
+      node.backdrop_view = None
+    }
     None => ()
   }
   match node.border_box {
-    Some(bx) => bx.as_nsview().remove_from_superview()
+    Some(bx) => {
+      bx.as_nsview().remove_from_superview()
+      node.border_box = None
+    }
     None => ()
   }
   clear_appkit_border_layers(node)
   clear_appkit_inset_shadow(node)
+  clear_appkit_outer_shadow(node)
   clear_appkit_outline(node)
   clear_appkit_gradient(node)
   clear_appkit_paint(node)
   match node.cover_layer {
     Some(cl) => {
-      cl.remove_from_superlayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        cl.remove_from_superlayer()
+      })
       node.cover_layer = None
     }
     None => ()
@@ -824,4 +982,222 @@ fn AppKitSurface::destroy_node_inner(
     self.focused_node = None
   }
   node.listener = None
+}
+
+///|
+fn AppKitSurface::should_recycle(
+  self : AppKitSurface,
+  kind : @UiHostCore.NativeKind,
+  node_id : Int32,
+) -> Bool {
+  guard self.nodes.get(node_id) is Some(node) else { return false }
+  match kind {
+    VStack | HStack | ZStack | Grid | RowButton | Button | Spacer | Divider =>
+      true
+    // Static-text labels recycle cleanly; labels upgraded to selectable
+    // NSTextFields opt out to avoid field-editor state leaks.
+    Label | Paragraph => node.field is None
+    // Opt out stateful/complex views (Popover, Scroll, TextField, SearchField,
+    // Custom, Image, Slider, Switch, Checkbox, Segmented, MenuButton, etc.).
+    _ => false
+  }
+}
+
+///|
+fn AppKitSurface::prepare_for_recycle(
+  self : AppKitSurface,
+  kind : @UiHostCore.NativeKind,
+  node_id : Int32,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  cancel_interactive_press_for_view(node.view)
+  set_view_window_drag(node.view, false)
+  set_view_pan_handler(node.view, None)
+  node.pan_enabled = false
+  node.hover_enabled = false
+  node.tracked_states = 0U
+  match node.hover_sub {
+    Some(sub) => {
+      sub.cancel()
+      node.hover_sub = None
+    }
+    None => ()
+  }
+  node.listener = None
+  if !node.testid.is_empty() {
+    match self.by_testid.get(node.testid) {
+      Some(existing_id) if existing_id == node_id =>
+        self.by_testid.remove(node.testid)
+      _ => ()
+    }
+    node.testid = ""
+  }
+  if self.focused_node == Some(node_id) {
+    self.focused_node = None
+  }
+  teardown_clip_container(node)
+  match node.backdrop_view {
+    Some(bv) => {
+      bv.remove_from_superview()
+      node.backdrop_view = None
+    }
+    None => ()
+  }
+  match node.border_box {
+    Some(bx) => {
+      bx.as_nsview().remove_from_superview()
+      node.border_box = None
+    }
+    None => ()
+  }
+  clear_appkit_border_layers(node)
+  clear_appkit_inset_shadow(node)
+  clear_appkit_outer_shadow(node)
+  clear_appkit_outline(node)
+  clear_appkit_gradient(node)
+  clear_appkit_paint(node)
+  node.view.clear_layer_transform()
+  ignore(node.view.set_pointer_events(@AppKit.PointerEvents::Auto))
+  node.view.clear_cursor()
+  if node.focus_ring_rad_set {
+    ignore(node.view.set_focus_ring_corner_radius(None))
+    node.focus_ring_rad_set = false
+  }
+  if node.tab_index_focusable {
+    ignore(node.view.set_accepts_first_responder(None))
+    node.tab_index_focusable = false
+  }
+  match kind {
+    RowButton | Button =>
+      ignore(
+        node.view.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
+      )
+    VStack | HStack | ZStack | Grid | Spacer =>
+      ignore(
+        node.view.set_first_mouse_behavior(
+          @AppKit.FirstMouseBehavior::PropagateToSuperview,
+        ),
+      )
+    _ =>
+      ignore(
+        node.view.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Inherit),
+      )
+  }
+  node.view.set_tool_tip(None)
+  node.view.set_hidden(false)
+  node.view.set_alpha_value(1.0)
+  node.view.set_clips_to_bounds(false)
+  match node.view.layer() {
+    Some(layer) =>
+      @QuartzCore.CATransaction::without_actions(fn() {
+        layer.set_background_color(None)
+        layer.set_corner_radius(0.0)
+        layer.set_masked_corners(all_ca_corners())
+        layer.set_masks_to_bounds(false)
+        layer.set_border_width(0.0)
+        layer.set_border_color(None)
+        layer.set_shadow_opacity(0.0)
+        layer.set_filters(None)
+        layer.set_background_filters(None)
+        layer.set_compositing_filter(None)
+        layer.set_opacity(1.0)
+      })
+    None => ()
+  }
+  node.view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0))
+  node.surface_token = None
+  node.pressed_surface = None
+  node.hover_surface = None
+  node.pressed_opacity = 1.0
+  node.is_pressed = false
+  node.is_hovered = false
+  node.corner_radius = 0.0
+  node.corner_mask = all_ca_corners()
+  node.corner_curve = Circular
+  node.has_border = false
+  node.insets = @UiHostCore.Insets::zero()
+  node.wrap_mode = if kind == Paragraph { Wrap } else { NoWrap }
+  node.text_role = Body
+  node.font_size = 0.0
+  node.font_weight = None
+  node.color = Primary
+  node.last_frame = @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0)
+  node.disabled = false
+  node.opacity = 1.0
+  node.translate_x = 0.0
+  node.translate_y = 0.0
+  node.scale_x = 1.0
+  node.scale_y = 1.0
+  node.rotate_deg = 0.0
+  node.transform_ops = []
+  node.transform_origin = None
+  node.clips_to_bounds = false
+  node.shadows_spec = []
+  node.outline_spec = None
+  node.gradient_spec = None
+  node.paint_spec = None
+  node.pointer_events = @AppKit.PointerEvents::Auto
+  node.cursor_mode = None
+  node.has_backdrop_blur = false
+  node.backdrop_amounts = (0.0, 1.0)
+  node.parent_id = -1
+  node.children.clear()
+  node.props.clear()
+  node.applying.val = false
+  node.visuals_applied = false
+  node.text_line_height = 0.0
+  node.text_letter_spacing = 0.0
+  node.text_max_lines = 0
+  node.text_decoration = 0
+  node.text_transform = 0
+  node.text_shadows = []
+  node.label_layer_shadow = false
+  node.text_eff_line_height = 0.0
+  node.label_text = ""
+  node.label_shown = ""
+  node.label_font = None
+  node.font_key = default_appkit_font_key()
+  node.label_color = None
+  node.label_align = @AppKit.NSTextAlignment::left()
+  node.label_attr = None
+  node.label_dirty = false
+  node.label_measures.clear()
+  node.rich_runs.clear()
+  node.rich_raw = ""
+  match kind {
+    Label | Paragraph =>
+      node.view.set_static_text(
+        None,
+        @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
+      )
+    Button =>
+      match node.button {
+        Some(btn) => {
+          btn.set_title("")
+          btn.set_image(None)
+          btn.set_image_position(@AppKit.NSCellImagePosition::no_image())
+          btn.set_bordered(true)
+          btn.set_bezel_style(@AppKit.NSBezelStyle::push())
+          btn.as_nscontrol().set_enabled(true)
+          btn.set_content_tint_color(Some(resolve_color(Primary)))
+          node.button_variant = ""
+          node.button_title = ""
+          node.button_symbol = ""
+        }
+        None => ()
+      }
+    _ => ()
+  }
+}
+
+///|
+fn AppKitSurface::on_reuse_recycled(
+  self : AppKitSurface,
+  _kind : @UiHostCore.NativeKind,
+  node_id : Int32,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  node.backing_scale = self.backing_scale()
+  node.applying.val = false
+  node.parent_id = -1
 }

@@ -12,8 +12,8 @@ let interactive_view_decl : Ref[@Objc2Runtime.ClassDecl?] = { val: None, }
 ///|
 priv struct InteractiveMouseState {
   handler : (@UiHostCore.HostEvent) -> Unit
-  mut down_xy : (Double, Double)?
-  mut dragged : Bool
+  mut active : Bool
+  mut inside_press_rect : Bool
   mut cancelled : Bool
 }
 
@@ -21,17 +21,85 @@ priv struct InteractiveMouseState {
 let interactive_view_handlers : Map[Int64, InteractiveMouseState] = Map([])
 
 ///|
+priv struct PanContainerMouseState {
+  handler : (@UiHostCore.HostEvent) -> Unit
+  mut active : Bool
+}
+
+///|
+let pan_container_handlers : Map[Int64, PanContainerMouseState] = Map([])
+
+///|
+fn set_view_pan_handler(
+  view : @AppKit.NSView,
+  handler : ((@UiHostCore.HostEvent) -> Unit)?,
+) -> Unit {
+  let key = view.as_object().raw_ptr().addr()
+  match handler {
+    Some(cb) => pan_container_handlers[key] = { handler: cb, active: false, }
+    None => pan_container_handlers.remove(key)
+  }
+}
+
+///|
+fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
+  let key = view.as_object().raw_ptr().addr()
+  match interactive_view_handlers.get(key) {
+    Some(st) if st.active && !st.cancelled => {
+      st.cancelled = true
+      st.active = false
+      let was_in = st.inside_press_rect
+      st.inside_press_rect = false
+      if was_in {
+        (st.handler)(PressOut)
+      }
+      (st.handler)(PointerCancel)
+    }
+    _ => ()
+  }
+  match pan_container_handlers.get(key) {
+    Some(st) if st.active => {
+      st.active = false
+      (st.handler)(PointerCancel)
+    }
+    _ => ()
+  }
+}
+
+///|
 fn cancel_all_interactive_presses() -> Unit {
   for _, st in interactive_view_handlers {
-    if st.down_xy is Some(_) && !st.cancelled {
+    if st.active && !st.cancelled {
       st.cancelled = true
-      st.down_xy = None
-      if !st.dragged {
+      st.active = false
+      let was_in = st.inside_press_rect
+      st.inside_press_rect = false
+      if was_in {
         (st.handler)(PressOut)
       }
       (st.handler)(PointerCancel)
     }
   }
+  for _, st in pan_container_handlers {
+    if st.active {
+      st.active = false
+      (st.handler)(PointerCancel)
+    }
+  }
+}
+
+///|
+/// RN `Pressability` `PressRect`: view bounds expanded by retention insets
+/// (`left=20, top=20, right=20, bottom=30`).
+fn point_in_press_rect(
+  view : @AppKit.NSView,
+  pt : @CoreFoundation.CGPoint,
+) -> Bool {
+  let b = view.bounds()
+  pt.x >= b.origin.x - 20.0 &&
+  pt.x <= b.origin.x + b.size.width + 20.0 &&
+  pt.y >= b.origin.y - 20.0 &&
+  pt.y <= b.origin.y + b.size.height + 30.0
 }
 
 ///|
@@ -42,46 +110,78 @@ fn dispatch_interactive_mouse(
 ) -> Bool {
   let key = view.as_object().raw_ptr().addr()
   guard interactive_view_handlers.get(key) is Some(st) else { return false }
-  let pt = view.convert_point_from_view(ev.location_in_window())
-  let t = ev.timestamp()
+  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  let t = ev.timestamp() * 1000.0
   match phase {
     0 => {
-      st.down_xy = Some((pt.x, pt.y))
-      st.dragged = false
+      st.active = true
+      st.inside_press_rect = true
       st.cancelled = false
       (st.handler)(PressIn)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
-      match st.down_xy {
-        Some((dx0, dy0)) =>
-          if !st.dragged &&
-            ((pt.x - dx0).abs() > 8.0 || (pt.y - dy0).abs() > 8.0) {
-            st.dragged = true
-            (st.handler)(PressOut)
-          }
-        None => ()
+      if st.active && !st.cancelled {
+        let now_in = point_in_press_rect(view, pt)
+        if st.inside_press_rect && !now_in {
+          st.inside_press_rect = false
+          (st.handler)(PressOut)
+        } else if !st.inside_press_rect && now_in {
+          st.inside_press_rect = true
+          (st.handler)(PressIn)
+        }
       }
       (st.handler)(PointerMove(pt.x, pt.y, t))
     }
     _ => {
-      let had_down = st.down_xy is Some(_)
-      let was_dragged = st.dragged
+      let was_active = st.active
+      let was_in = st.inside_press_rect
       let was_cancelled = st.cancelled
-      st.down_xy = None
-      st.dragged = false
+      st.active = false
+      st.inside_press_rect = false
       st.cancelled = false
       (st.handler)(PointerUp(pt.x, pt.y, t))
-      if had_down && !was_dragged && !was_cancelled {
-        (st.handler)(PressOut)
-        let b = view.bounds()
-        if pt.x >= b.origin.x &&
-          pt.x <= b.origin.x + b.size.width &&
-          pt.y >= b.origin.y &&
-          pt.y <= b.origin.y + b.size.height {
+      if was_active && !was_cancelled {
+        let release_in = point_in_press_rect(view, pt)
+        if was_in {
+          (st.handler)(PressOut)
+        }
+        if release_in {
           (st.handler)(Press)
         }
       }
+    }
+  }
+  true
+}
+
+///|
+fn dispatch_container_pan_mouse(
+  view : @AppKit.NSView,
+  ev : @AppKit.NSEvent,
+  phase : Int32,
+) -> Bool {
+  let key = view.as_object().raw_ptr().addr()
+  guard pan_container_handlers.get(key) is Some(st) else { return false }
+  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  let t = ev.timestamp() * 1000.0
+  match phase {
+    0 => {
+      st.active = true
+      (st.handler)(PointerDown(pt.x, pt.y, t))
+    }
+    1 => {
+      if !st.active {
+        return false
+      }
+      (st.handler)(PointerMove(pt.x, pt.y, t))
+    }
+    _ => {
+      if !st.active {
+        return false
+      }
+      st.active = false
+      (st.handler)(PointerUp(pt.x, pt.y, t))
     }
   }
   true
@@ -102,7 +202,6 @@ fn make_interactive_flipped_view(
         )
         .with_const_bool("isFlipped", true)
         .with_const_bool("mouseDownCanMoveWindow", false)
-        |> @AppKit.NSView::on_accepts_first_mouse(fn(_v, _ev) { true })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           if !dispatch_interactive_mouse(
               @AppKit.NSView::from_object(r.as_object()),
@@ -157,11 +256,12 @@ fn make_interactive_flipped_view(
     None => make_flipped_container_view()
   }
   view.set_translates_autoresizing_mask_into_constraints(true)
+  ignore(view.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept))
   let key = view.as_object().raw_ptr().addr()
   interactive_view_handlers[key] = {
     handler: on_event,
-    down_xy: None,
-    dragged: false,
+    active: false,
+    inside_press_rect: false,
     cancelled: false,
   }
   if role_button {
@@ -182,11 +282,12 @@ fn make_interactive_flipped_view(
     view.on_mouse_tracking(
       on_moved=fn(ev) {
         guard weak_view.get() is Some(v) else { return }
-        let pt = v.convert_point_from_view(ev.location_in_window())
-        on_event(PointerMove(pt.x, pt.y, ev.timestamp()))
+        let pt = v.convert_layer_point_from_view(ev.location_in_window())
+        on_event(PointerMove(pt.x, pt.y, ev.timestamp() * 1000.0))
       },
       on_entered=fn(_) { on_event(Hover(true)) },
       on_exited=fn(_) { on_event(Hover(false)) },
+      occlusion_guard=true,
     )
   } else {
     @Objc2Runtime.Subscription::empty()
@@ -272,11 +373,36 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         ).with_const_bool("isFlipped", true)
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !handle_window_drag_event(view, ev) {
+          if !handle_window_drag_event(view, ev) &&
+            !dispatch_container_pan_mouse(view, ev, 0) {
             if flipped_container_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),
                 "mouseDown:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_container_pan_mouse(view, ev, 1) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "mouseDragged:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_container_pan_mouse(view, ev, 2) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "mouseUp:",
                 Some(ev.as_object()),
               )
             }
@@ -294,6 +420,9 @@ fn make_flipped_container_view() -> @AppKit.NSView {
       )
   }
   v.set_translates_autoresizing_mask_into_constraints(true)
+  ignore(
+    v.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::PropagateToSuperview),
+  )
   v
 }
 

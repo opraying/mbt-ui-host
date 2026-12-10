@@ -44,6 +44,8 @@ priv struct UIKitNode {
   mut pressed_opacity : Double
   mut is_pressed : Bool
   mut corner_radius : Double
+  mut corner_curve : @TailwindTokens.CornerCurve
+  mut clips_to_bounds : Bool
   mut has_border : Bool
   mut insets : @UiHostCore.Insets
   mut popover_width : Double
@@ -74,6 +76,9 @@ priv struct UIKitNode {
   mut scale_x : Double
   mut scale_y : Double
   mut rotate_deg : Double
+  mut transform_ops : Array[@TailwindTokens.TransformOp]
+  mut transform_origin : String?
+  mut pointer_events_none : Bool
   mut border_sides_spec : @TailwindTokens.BorderSides?
   mut border_layers : FixedArray[@QuartzCore.CALayer?]?
   mut image_intrinsic_w : Double
@@ -173,6 +178,8 @@ fn make_base_node(
     pressed_opacity: 1.0,
     is_pressed: false,
     corner_radius: 0.0,
+    corner_curve: Circular,
+    clips_to_bounds: false,
     has_border: false,
     insets: @UiHostCore.Insets::zero(),
     popover_width: 290.0,
@@ -203,6 +210,9 @@ fn make_base_node(
     scale_x: 1.0,
     scale_y: 1.0,
     rotate_deg: 0.0,
+    transform_ops: [],
+    transform_origin: None,
+    pointer_events_none: false,
     border_sides_spec: None,
     border_layers: None,
     image_intrinsic_w: 0.0,
@@ -457,6 +467,15 @@ fn UIKitSurface::ensure_env_observers(self : UIKitSurface) -> Unit {
         }
       },
     ),
+  )
+  self.window_subs.push(
+    center.on_notification("UIApplicationDidReceiveMemoryWarningNotification", fn(
+      _note,
+    ) {
+      if !self.closed {
+        self.font_cache.clear()
+      }
+    }),
   )
 }
 

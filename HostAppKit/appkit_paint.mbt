@@ -7,10 +7,14 @@
 
 ///|
 fn clear_appkit_paint(node : AppKitNode) -> Unit {
-  for l in node.paint_layers {
-    l.remove_from_superlayer()
+  if !node.paint_layers.is_empty() {
+    @QuartzCore.CATransaction::without_actions(fn() {
+      for l in node.paint_layers {
+        l.remove_from_superlayer()
+      }
+    })
+    node.paint_layers = []
   }
-  node.paint_layers = []
   node.paint_tiled = false
   match node.paint_scroll_sub {
     Some(sub) => {
@@ -211,23 +215,22 @@ fn sync_appkit_paint(node : AppKitNode, rebuild~ : Bool = false) -> Unit {
     clear_appkit_paint(node)
     return
   }
+  let scale = node_effective_scale(node, target)
   @QuartzCore.CATransaction::without_actions(fn() {
     match paint.tile_size() {
       Some((tw, th)) => {
         if rebuild || !node.paint_tiled || node.paint_layers.length() != 1 {
           clear_appkit_paint(node)
           let l = @QuartzCore.CALayer::layer()
+          configure_decoration_layer(l, scale)
           l.set_z_position(-0.5)
-          let scale = match target.window() {
-            Some(w) => w.backing_scale_factor().max(1.0)
-            None => 2.0
-          }
           fill_paint_tile(l, paint, tw, th, scale)
           parent.add_sublayer(l)
           node.paint_layers = [l]
           node.paint_tiled = true
         }
         let l = node.paint_layers[0]
+        l.set_contents_scale(scale)
         if l.superlayer() != Some(parent) {
           parent.add_sublayer(l)
         }
@@ -240,6 +243,7 @@ fn sync_appkit_paint(node : AppKitNode, rebuild~ : Bool = false) -> Unit {
           let made : Array[@QuartzCore.CALayer] = []
           for _ in 0..<n {
             let l = @QuartzCore.CAGradientLayer::layer().as_calayer()
+            configure_decoration_layer(l, scale)
             l.set_z_position(-0.5)
             made.push(l)
           }
@@ -264,6 +268,7 @@ fn sync_appkit_paint(node : AppKitNode, rebuild~ : Bool = false) -> Unit {
         }
         for i in 0..<n {
           let l = node.paint_layers[i]
+          l.set_contents_scale(scale)
           if l.superlayer() != Some(parent) {
             parent.add_sublayer(l)
           }

@@ -111,6 +111,7 @@ priv struct AndroidNode {
   mut focus_bound : Bool
   mut pull_start_y : Double?
   mut pull_triggered : Bool
+  mut text_watcher : @AndroidText.TextWatcher?
 }
 
 ///|
@@ -238,6 +239,7 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     focus_bound: false,
     pull_start_y: None,
     pull_triggered: false,
+    text_watcher: None,
   }
 }
 

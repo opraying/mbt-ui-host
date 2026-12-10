@@ -1,9 +1,32 @@
 ///|
+fn font_key_for_role(
+  role : @UiHostCore.TextRole,
+  explicit_size : Double,
+  explicit_weight : @UiHostCore.FontWeight?,
+) -> AppKitFontKey {
+  let sz = if explicit_size > 0.0 {
+    explicit_size
+  } else {
+    role.default_font_size()
+  }
+  let weight = match explicit_weight.unwrap_or(role.default_weight()) {
+    Regular => 400
+    Medium => 500
+    Semibold => 600
+    Bold => 700
+  }
+  let family = if role == Mono { "mono" } else { "" }
+  { size_bits: sz.reinterpret_as_int64(), weight, family, italic: false, }
+}
+
+///|
 fn refresh_text_style(node : AppKitNode) -> Unit {
+  let key = font_key_for_role(node.text_role, node.font_size, node.font_weight)
   if appkit_node_is_label(node) {
     appkit_label_set_font(
       node,
       resolve_font(node.text_role, node.font_size, node.font_weight),
+      key,
     )
     appkit_label_set_color(node, resolve_color(node.color))
     sync_label_text(node)
@@ -13,6 +36,7 @@ fn refresh_text_style(node : AppKitNode) -> Unit {
     return
   }
   guard node.field is Some(tf) else { return }
+  node.font_key = key
   tf
   .as_nscontrol()
   .set_font(
@@ -133,8 +157,14 @@ fn AppKitSurface::swap_text_field_secure(
   let mut old_font : @AppKit.NSFont? = None
   let mut old_color : @AppKit.NSColor? = None
   let mut old_align = @AppKit.NSTextAlignment::left()
+  let mut was_focused = self.focused_node == Some(node.id)
+  let mut old_sel : (Int32, Int32)? = None
   match node.field {
     Some(old_tf) => {
+      if old_tf.as_nsview().is_first_responder_or_field_editor() {
+        was_focused = true
+      }
+      old_sel = old_tf.selection_range()
       was_bezeled = old_tf.is_bezeled()
       was_bordered = old_tf.is_bordered()
       was_draws_bg = old_tf.draws_background()
@@ -157,6 +187,17 @@ fn AppKitSurface::swap_text_field_secure(
   new_tf.set_draws_background(was_draws_bg)
   new_tf.set_background_color(old_bg)
   new_tf.as_nsview().set_focus_ring_type(old_focus_ring)
+  ignore(
+    new_tf
+    .as_nsview()
+    .set_first_mouse_behavior(
+      if node.disabled {
+        @AppKit.FirstMouseBehavior::Reject
+      } else {
+        @AppKit.FirstMouseBehavior::Accept
+      },
+    ),
+  )
   if old_font is Some(f) {
     new_tf.as_nscontrol().set_font(Some(f))
   }
@@ -174,8 +215,25 @@ fn AppKitSurface::swap_text_field_secure(
   node.field = Some(new_tf)
   self.attach_text_field_callbacks(node.id, node, new_tf)
   sync_field_placeholder(node)
+  let (fw, fh) = node_layout_size(node)
+  sync_appkit_focus_ring_radius(
+    node,
+    clamp_appkit_corner_radius(node.corner_radius, fw, fh),
+  )
   if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
     layout_text_child(node, node.last_frame.w, node.last_frame.h)
+  }
+  if was_focused {
+    self.focused_node = Some(node.id)
+    match self.window {
+      Some(win) =>
+        ignore(win.make_first_responder(Some(new_tf.as_nsresponder())))
+      None => ()
+    }
+    match old_sel {
+      Some((loc, len)) => new_tf.set_selection_range(loc, len)
+      None => ()
+    }
   }
 }
 
@@ -210,7 +268,6 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
   let view = iv.as_nsview()
   let clip = node.kind == Image ||
     node.image_fit == Cover ||
-    node.corner_radius > 0.0 ||
     node.clips_to_bounds
   view.set_clips_to_bounds(clip)
   match view.ensure_layer() {
@@ -221,6 +278,7 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
         iv.set_image(None)
         match node.loaded_image {
           Some(img) => {
+            let scale = node_effective_scale(node, view)
             let cl = match node.cover_layer {
               Some(existing) => {
                 if existing.superlayer() != Some(layer) {
@@ -230,12 +288,14 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
               }
               None => {
                 let fresh = @QuartzCore.CALayer::layer()
+                configure_decoration_layer(fresh, scale)
                 layer.add_sublayer(fresh)
                 node.cover_layer = Some(fresh)
                 fresh
               }
             }
             @QuartzCore.CATransaction::without_actions(fn() {
+              cl.set_contents_scale(scale)
               cl.set_contents_gravity(gravity)
               cl.set_masks_to_bounds(true)
               cl.set_frame_rect(
@@ -255,7 +315,9 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
           None =>
             match node.cover_layer {
               Some(cl) => {
-                cl.remove_from_superlayer()
+                @QuartzCore.CATransaction::without_actions(fn() {
+                  cl.remove_from_superlayer()
+                })
                 node.cover_layer = None
               }
               None => ()
@@ -264,7 +326,9 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
       } else {
         match node.cover_layer {
           Some(cl) => {
-            cl.remove_from_superlayer()
+            @QuartzCore.CATransaction::without_actions(fn() {
+              cl.remove_from_superlayer()
+            })
             node.cover_layer = None
           }
           None => ()
@@ -398,28 +462,8 @@ fn AppKitSurface::set_prop_on_node(
     CornerRadius(r) =>
       if node.kind != Spacer {
         node.corner_radius = if r > 0.0 { r } else { 0.0 }
-        let (fw, fh) = node_layout_size(node)
-        let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
-        let target = surface_target_view(node)
-        let clip = node.corner_radius > 0.0 ||
-          node.clips_to_bounds ||
-          node.kind == Image ||
-          node.kind == Scroll ||
-          node.image_fit == Cover
-        target.set_corner_radius(eff_rad, masks_to_bounds=clip)
-        match target.layer() {
-          Some(layer) => layer.set_masked_corners(all_ca_corners())
-          None => ()
-        }
-        target.set_clips_to_bounds(clip)
-        match node.backdrop_view {
-          Some(bv) => bv.set_corner_radius(eff_rad)
-          None => ()
-        }
-        match node.border_box {
-          Some(bx) => bx.set_corner_radius(eff_rad)
-          None => ()
-        }
+        node.corner_mask = all_ca_corners()
+        sync_appkit_clipping_and_corners(node)
       }
     Border(b) =>
       if node.kind != Spacer && node.has_border != b {
@@ -727,6 +771,15 @@ fn AppKitSurface::set_prop_on_node(
     Disabled(d) => {
       node.disabled = d
       let enabled = !d
+      if d {
+        cancel_interactive_press_for_view(node.view)
+        if node.is_pressed {
+          node.is_pressed = false
+          if !node.visuals_applied && node.pressed_surface != None {
+            apply_surface_and_chrome(node)
+          }
+        }
+      }
       match node.button {
         Some(btn) => btn.as_nscontrol().set_enabled(enabled)
         None => ()
@@ -748,6 +801,37 @@ fn AppKitSurface::set_prop_on_node(
           tf.as_nscontrol().set_enabled(enabled)
         _ => ()
       }
+      let fm = if d {
+        @AppKit.FirstMouseBehavior::Reject
+      } else {
+        @AppKit.FirstMouseBehavior::Accept
+      }
+      match node.kind {
+        RowButton
+        | Button
+        | Checkbox
+        | Segmented
+        | Slider
+        | MenuButton
+        | Popover
+        | SearchField
+        | Custom(_) => ignore(node.view.set_first_mouse_behavior(fm))
+        Switch =>
+          match node.switch_ {
+            Some(sw) => ignore(sw.as_nsview().set_first_mouse_behavior(fm))
+            None => ()
+          }
+        TextField =>
+          match node.field {
+            Some(tf) => ignore(tf.as_nsview().set_first_mouse_behavior(fm))
+            None => ()
+          }
+        Root | VStack | HStack | ZStack | Grid | Spacer =>
+          if node.pan_enabled {
+            ignore(node.view.set_first_mouse_behavior(fm))
+          }
+        _ => ()
+      }
       sync_node_alpha(node)
     }
     Opacity(op) => {
@@ -757,18 +841,22 @@ fn AppKitSurface::set_prop_on_node(
     }
     TranslateX(tx) => {
       node.translate_x = tx
+      node.transform_ops = []
       apply_node_transform(node)
     }
     TranslateY(ty) => {
       node.translate_y = ty
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ScaleX(sx) => {
       node.scale_x = sx
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ScaleY(sy) => {
       node.scale_y = sy
+      node.transform_ops = []
       apply_node_transform(node)
     }
     ImageSource(src) =>
@@ -826,14 +914,69 @@ fn AppKitSurface::set_prop_on_node(
       node.hover_enabled = en
       self.sync_hover_tracking(node)
     }
-    PanEnabled(_)
-    | PanThreshold(_)
+    PanEnabled(en) => {
+      node.pan_enabled = en
+      match node.kind {
+        Root | VStack | HStack | ZStack | Grid | Spacer =>
+          if en {
+            ignore(
+              node.view.set_first_mouse_behavior(
+                if node.disabled {
+                  @AppKit.FirstMouseBehavior::Reject
+                } else {
+                  @AppKit.FirstMouseBehavior::Accept
+                },
+              ),
+            )
+            set_view_pan_handler(
+              node.view,
+              Some(fn(ev) {
+                match self.nodes.get(node_id) {
+                  Some(n) =>
+                    match ev {
+                      PointerUp(_, _, _) | PointerCancel =>
+                        self.emit_event(node_id, ev)
+                      _ => if !n.disabled { self.emit_event(node_id, ev) }
+                    }
+                  None => ()
+                }
+              }),
+            )
+          } else {
+            set_view_pan_handler(node.view, None)
+            ignore(
+              node.view.set_first_mouse_behavior(
+                @AppKit.FirstMouseBehavior::PropagateToSuperview,
+              ),
+            )
+          }
+        _ => ()
+      }
+    }
+    PressedSurface(tok) => {
+      node.pressed_surface = tok
+      if node.is_pressed && !node.visuals_applied {
+        apply_surface_and_chrome(node)
+      }
+    }
+    HoverSurface(tok) => {
+      node.hover_surface = tok
+      self.sync_hover_tracking(node)
+      if node.is_hovered && !node.visuals_applied {
+        apply_surface_and_chrome(node)
+      }
+    }
+    PressedOpacity(op) => {
+      let clamped = if op < 0.0 { 0.0 } else if op > 1.0 { 1.0 } else { op }
+      node.pressed_opacity = clamped
+      if node.is_pressed {
+        sync_node_alpha(node)
+      }
+    }
+    PanThreshold(_)
     | PanAxis(_)
     | PanCapture(_)
     | PanCancelable(_)
-    | PressedSurface(_)
-    | HoverSurface(_)
-    | PressedOpacity(_)
     | Sticky(_)
     | ScrollOffsetX(_)
     | ScrollOffsetY(_)

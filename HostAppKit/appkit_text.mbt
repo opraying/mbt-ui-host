@@ -85,8 +85,13 @@ fn appkit_label_font(node : AppKitNode) -> @AppKit.NSFont {
 }
 
 ///|
-fn appkit_label_set_font(node : AppKitNode, font : @AppKit.NSFont) -> Unit {
+fn appkit_label_set_font(
+  node : AppKitNode,
+  font : @AppKit.NSFont,
+  key : AppKitFontKey,
+) -> Unit {
   node.label_font = Some(font)
+  node.font_key = key
   match node.field {
     Some(tf) => tf.as_nscontrol().set_font(Some(font))
     None => ()
@@ -435,7 +440,11 @@ fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
     let clamped = node.text_max_lines > 1
     // Unclamped text may overflow its box (CSS `overflow: visible`): let one more
     // line start so a partially visible last line still paints.
-    let text_h = if clamped { inner_h + 0.5 } else { inner_h + lh.max(16.0) }
+    let text_h = if clamped || node.clips_to_bounds {
+      inner_h + 0.5
+    } else {
+      inner_h + lh.max(16.0)
+    }
     node.view.set_static_text(
       node.label_attr,
       @CoreFoundation.CGRect::new(pad.left, pad.top, inner_w, text_h),
@@ -445,16 +454,73 @@ fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
 }
 
 ///|
+/// Device-scale ceiling (`ceil((v + 0.001) * scale) / scale`) matching React
+/// Native's `RCTCeilPixelValue` so Retina displays align on the 0.5pt pixel grid
+/// without inflating text boxes by up to a full point.
+fn ceil_to_scale_eps(v : Double, scale : Double) -> Double {
+  if v <= 0.0 {
+    return 0.0
+  }
+  let s = if scale > 0.0 { scale } else { 2.0 }
+  ((v + 0.001) * s).ceil() / s
+}
+
+///|
+/// Align an explicit `lines * line-height` value onto the device pixel grid
+/// without bumping exact integer line-heights (e.g. `20.0` stays `20.0`,
+/// `18.2` aligns to `18.5` at 2x scale).
+fn align_line_height_to_scale(h : Double, scale : Double) -> Double {
+  if h <= 0.0 {
+    return 0.0
+  }
+  let s = if scale > 0.0 { scale } else { 2.0 }
+  (h * s - 1.0e-6).ceil() / s
+}
+
+///|
+fn build_text_measure_key(
+  node : AppKitNode,
+  single : Bool,
+  selectable : Bool,
+  avail_w_key : Double,
+  scale : Double,
+) -> AppKitTextMeasureKey {
+  let lh = appkit_effective_line_height(node, appkit_label_font(node))
+  let avail_w_q = if avail_w_key > 0.0 {
+    (avail_w_key * 16.0).round().to_int64()
+  } else {
+    -1L
+  }
+  let scale_q = (scale * 100.0).round().to_int()
+  {
+    text: node.label_text,
+    text_transform: node.text_transform,
+    font_size_bits: node.font_key.size_bits,
+    font_weight: node.font_key.weight,
+    font_family: node.font_key.family,
+    font_italic: node.font_key.italic,
+    line_height_bits: lh.reinterpret_as_int64(),
+    letter_spacing_bits: node.text_letter_spacing.reinterpret_as_int64(),
+    max_lines: node.text_max_lines,
+    single_line: single,
+    has_class: appkit_node_has_class(node),
+    selectable,
+    avail_w_q,
+    scale_q,
+  }
+}
+
+///|
 /// Measure a display-only `Label` / `Paragraph` as a CSS box: glyph-advance
 /// width and `lines × line-height` height. `inner_avail_w` is the content-box
-/// width constraint (`None` = max-content). Memoized per constraint until the
-/// attributed string changes: one layout pass asks for the same box several
-/// times (min-content, max-content, final).
+/// width constraint (`None` = max-content). Backed by a bounded cross-node
+/// `TextMeasureCache` on `surface` (keyed on layout-affecting typography only,
+/// ignoring decorative colours) and device-scale ceiling.
 fn measure_static_label(
+  surface : AppKitSurface,
   node : AppKitNode,
   inner_avail_w : Double?,
 ) -> (Double, Double) {
-  flush_label_text(node)
   let single = appkit_label_single_line(node)
   let key = if single {
     -1.0
@@ -464,6 +530,48 @@ fn measure_static_label(
       None => -1.0
     }
   }
+  let scale = surface.backing_scale()
+  if node.rich_runs.is_empty() {
+    let cache_key = build_text_measure_key(node, single, false, key, scale)
+    match surface.text_measure_cache_get(cache_key) {
+      Some(hit) => return hit
+      None => ()
+    }
+    flush_label_text(node)
+    let lh = node.text_eff_line_height
+    let (raw_w, raw_h) = match node.label_attr {
+      Some(attr) if !node.label_shown.is_empty() => {
+        let sz = if key > 0.0 {
+          @AppKit.static_text_size(attr, width=key)
+        } else {
+          @AppKit.static_text_size(attr)
+        }
+        (sz.width, sz.height)
+      }
+      _ => (0.0, 0.0)
+    }
+    let w = ceil_to_scale_eps(raw_w, scale)
+    let h = if lh > 0.0 {
+      let mut lines = (raw_h / lh).round().max(1.0)
+      if !single && node.text_max_lines > 1 {
+        lines = lines.min(node.text_max_lines.to_double())
+      }
+      if single {
+        lines = 1.0
+      }
+      align_line_height_to_scale(lines * lh, scale)
+    } else if raw_h > 0.0 {
+      ceil_to_scale_eps(raw_h, scale)
+    } else {
+      ceil_to_scale_eps(
+        appkit_font_natural_line_height(appkit_label_font(node)),
+        scale,
+      )
+    }
+    surface.text_measure_cache_put(cache_key, (w, h))
+    return (w, h)
+  }
+  flush_label_text(node)
   for e in node.label_measures {
     if e.0 == key {
       return (e.1, e.2)
@@ -481,7 +589,7 @@ fn measure_static_label(
     }
     _ => (0.0, 0.0)
   }
-  let w = raw_w.ceil()
+  let w = ceil_to_scale_eps(raw_w, scale)
   let h = if lh > 0.0 {
     let mut lines = (raw_h / lh).round().max(1.0)
     if !single && node.text_max_lines > 1 {
@@ -490,11 +598,14 @@ fn measure_static_label(
     if single {
       lines = 1.0
     }
-    lines * lh
+    align_line_height_to_scale(lines * lh, scale)
   } else if raw_h > 0.0 {
-    raw_h.ceil()
+    ceil_to_scale_eps(raw_h, scale)
   } else {
-    appkit_font_natural_line_height(appkit_label_font(node)).ceil()
+    ceil_to_scale_eps(
+      appkit_font_natural_line_height(appkit_label_font(node)),
+      scale,
+    )
   }
   if node.label_measures.length() >= 8 {
     node.label_measures.clear()
@@ -506,15 +617,34 @@ fn measure_static_label(
 ///|
 /// Measure a selectable `Label` / `Paragraph` (`NSTextField`) as a CSS box: glyph-advance width (cell padding
 /// removed) and `lines × line-height` height. `inner_avail_w` is the content-box width
-/// constraint (`None` = max-content).
+/// constraint (`None` = max-content). Shares the bounded `TextMeasureCache` on `surface`.
 fn measure_label_text(
+  surface : AppKitSurface,
   node : AppKitNode,
   tf : @AppKit.NSTextField,
   inner_avail_w : Double?,
 ) -> (Double, Double) {
-  flush_label_text(node)
   let cell_pad = appkit_text_cell_pad * 2.0
   let single = appkit_label_single_line(node)
+  let avail_key = if single {
+    -1.0
+  } else {
+    match inner_avail_w {
+      Some(v) => v.max(1.0)
+      None => -1.0
+    }
+  }
+  let scale = surface.backing_scale()
+  let cache_key_opt : AppKitTextMeasureKey? = if node.rich_runs.is_empty() {
+    let ck = build_text_measure_key(node, single, true, avail_key, scale)
+    match surface.text_measure_cache_get(ck) {
+      Some(hit) => return hit
+      None => Some(ck)
+    }
+  } else {
+    None
+  }
+  flush_label_text(node)
   let constraint = match inner_avail_w {
     Some(v) => v.max(1.0) + cell_pad
     None => 10000.0
@@ -538,7 +668,7 @@ fn measure_label_text(
         10000.0,
       ),
     )
-  let w = (sz.width - cell_pad).max(0.0).ceil()
+  let w = ceil_to_scale_eps((sz.width - cell_pad).max(0.0), scale)
   let lh = node.text_eff_line_height
   let h = if lh > 0.0 {
     let mut lines = (sz.height / lh).round().max(1.0)
@@ -548,9 +678,13 @@ fn measure_label_text(
     if single {
       lines = 1.0
     }
-    lines * lh
+    align_line_height_to_scale(lines * lh, scale)
   } else {
-    sz.height.ceil()
+    ceil_to_scale_eps(sz.height, scale)
+  }
+  match cache_key_opt {
+    Some(ck) => surface.text_measure_cache_put(ck, (w, h))
+    None => ()
   }
   (w, h)
 }
@@ -759,20 +893,24 @@ fn sync_label_shadow_layer(node : AppKitNode) -> Unit {
     let s = node.text_shadows[1]
     let c = s.color
     node.view.set_clips_to_bounds(false)
-    layer.set_masks_to_bounds(false)
-    layer.set_shadow(
-      r=c.r().to_double() / 255.0,
-      g=c.g().to_double() / 255.0,
-      b=c.b().to_double() / 255.0,
-      a=1.0,
-      opacity=c.a().to_double() / 255.0,
-      offset_x=s.dx,
-      offset_y=s.dy,
-      radius=(s.blur * 0.5).max(0.0),
-    )
+    @QuartzCore.CATransaction::without_actions(fn() {
+      layer.set_masks_to_bounds(false)
+      layer.set_shadow(
+        r=c.r().to_double() / 255.0,
+        g=c.g().to_double() / 255.0,
+        b=c.b().to_double() / 255.0,
+        a=1.0,
+        opacity=c.a().to_double() / 255.0,
+        offset_x=s.dx,
+        offset_y=s.dy,
+        radius=(s.blur * 0.5).max(0.0),
+      )
+    })
     node.label_layer_shadow = true
   } else if node.label_layer_shadow {
-    layer.set_shadow_opacity(0.0)
+    @QuartzCore.CATransaction::without_actions(fn() {
+      layer.set_shadow_opacity(0.0)
+    })
     node.label_layer_shadow = false
   }
 }

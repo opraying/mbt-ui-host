@@ -110,6 +110,7 @@ pub fn AppKitSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AppKitSurface::snapshot_json(Self) -> @json.Json
 pub fn AppKitSurface::surface_view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::text_by_testid(Self, String) -> String?
+pub fn AppKitSurface::text_measure_cache_stats(Self) -> (Int64, Int64)
 pub fn AppKitSurface::toggle_testid(Self, String, Bool) -> Bool
 pub fn AppKitSurface::trim_caches(Self) -> Unit
 pub fn AppKitSurface::vibrate_count(Self) -> Int32

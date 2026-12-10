@@ -242,38 +242,39 @@ fn uikit_image_logical_size_from_metrics(
 }
 
 ///|
+fn uikit_node_has_transform(node : UIKitNode) -> Bool {
+  node.translate_x != 0.0 ||
+  node.translate_y != 0.0 ||
+  node.scale_x != 1.0 ||
+  node.scale_y != 1.0 ||
+  node.rotate_deg != 0.0 ||
+  !node.transform_ops.is_empty()
+}
+
+///|
 fn apply_node_transform(node : UIKitNode) -> Unit {
   let view = node.view
-  let f = node.last_frame
-  let sx = node.scale_x
-  let sy = node.scale_y
-  let rot = node.rotate_deg
-  let has_transform = node.translate_x != 0.0 ||
-    node.translate_y != 0.0 ||
-    sx != 1.0 ||
-    sy != 1.0 ||
-    rot != 0.0
-  view.set_transform(@CoreFoundation.CGAffineTransform::identity())
-  view.set_frame(@CoreFoundation.CGRect::new(f.x, f.y, f.w, f.h))
-  if has_transform {
-    let rad = rot * (@math.PI / 180.0)
-    let cos_r = if rot == 0.0 { 1.0 } else { @math.cos(rad) }
-    let sin_r = if rot == 0.0 { 0.0 } else { @math.sin(rad) }
-    let a = sx * cos_r
-    let b = sx * sin_r
-    let c = -sy * sin_r
-    let d = sy * cos_r
-    view.set_transform(
-      @CoreGraphics.cg_affine_transform_make(
-        a,
-        b,
-        c,
-        d,
-        node.translate_x,
-        node.translate_y,
-      ),
-    )
+  if !uikit_node_has_transform(node) {
+    view.set_transform(@CoreFoundation.CGAffineTransform::identity())
+    return
   }
+  let f = node.last_frame
+  let vis : @FabricStyle.ViewVisuals = {
+    ..@FabricStyle.ViewVisuals::default(),
+    transform: {
+      tx: node.translate_x,
+      ty: node.translate_y,
+      sx: node.scale_x,
+      sy: node.scale_y,
+      rotate_deg: node.rotate_deg,
+    },
+    transform_ops: node.transform_ops,
+    transform_origin: node.transform_origin,
+  }
+  let m = vis.resolve_transform_matrix(f.w, f.h, centered_anchor=true)
+  view.set_transform(
+    @CoreGraphics.cg_affine_transform_make(m.a, m.b, m.c, m.d, m.tx, m.ty),
+  )
 }
 
 ///|

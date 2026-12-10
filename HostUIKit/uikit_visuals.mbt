@@ -59,7 +59,7 @@ fn UIKitSurface::apply_node_chrome(
   }
 
   let layer = target.layer()
-  let radius = if node.kind == Popover && node.corner_radius <= 0.0 {
+  let raw_radius = if node.kind == Popover && node.corner_radius <= 0.0 {
     12.0
   } else if node.kind == Button &&
     node.corner_radius <= 0.0 &&
@@ -70,10 +70,13 @@ fn UIKitSurface::apply_node_chrome(
   } else {
     node.corner_radius
   }
+  let (fw, fh) = uikit_node_layout_size(node)
+  let radius = clamp_uikit_corner_radius(raw_radius, fw, fh)
   layer.set_corner_radius(radius)
   layer.set_masked_corners(all_ca_corners())
+  apply_uikit_corner_curve(layer, node.corner_curve)
   target.set_clips_to_bounds(
-    radius > 0.0 || node.kind == Image || node.kind == Scroll,
+    node.clips_to_bounds || node.kind == Image || node.kind == Scroll,
   )
 
   clear_uikit_border_layers(node)
@@ -137,17 +140,91 @@ fn all_ca_corners() -> @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask] {
 }
 
 ///|
+fn clamp_uikit_corner_radius(raw : Double, w : Double, h : Double) -> Double {
+  let r = if raw > 0.0 { raw } else { 0.0 }
+  if r <= 0.0 {
+    return 0.0
+  }
+  if w > 0.0 && h > 0.0 {
+    r.min(w * 0.5).min(h * 0.5)
+  } else if r >= 999.0 {
+    0.0
+  } else {
+    r
+  }
+}
+
+///|
+fn uikit_node_layout_size(node : UIKitNode) -> (Double, Double) {
+  if node.kind == Popover {
+    (node.popover_width, node.popover_height)
+  } else {
+    (node.last_frame.w, node.last_frame.h)
+  }
+}
+
+///|
+fn apply_uikit_corner_curve(
+  layer : @QuartzCore.CALayer,
+  curve : @TailwindTokens.CornerCurve,
+) -> Unit {
+  let b = layer.bounds()
+  let short_side = b.size.width.min(b.size.height)
+  let fits_continuous = short_side <= 0.0 ||
+    layer.corner_radius() * 3.056 <= short_side
+  let curve_name = match curve {
+    Continuous if fits_continuous => @QuartzCore.k_ca_corner_curve_continuous()
+    _ => @QuartzCore.k_ca_corner_curve_circular()
+  }
+  match curve_name {
+    Some(name) => layer.set_corner_curve(name)
+    None => ()
+  }
+}
+
+///|
+fn sync_uikit_corner_radius(node : UIKitNode, w : Double, h : Double) -> Unit {
+  if node.kind == Spacer {
+    return
+  }
+  let raw_radius = if node.kind == Popover && node.corner_radius <= 0.0 {
+    12.0
+  } else if !node.visuals_active &&
+    node.kind == Button &&
+    node.corner_radius <= 0.0 &&
+    node.button_variant != "plain" &&
+    node.button_variant != "ghost" &&
+    node.button_variant != "borderless" {
+    7.0
+  } else {
+    node.corner_radius
+  }
+  if raw_radius <= 0.0 {
+    return
+  }
+  let layer = UIKitSurface::surface_target_view(node).layer()
+  let eff = clamp_uikit_corner_radius(raw_radius, w, h)
+  layer.set_corner_radius(eff)
+  apply_uikit_corner_curve(layer, node.corner_curve)
+}
+
+///|
 fn resolve_uikit_corner_radii_and_mask(
   corner_radii : @TailwindTokens.CornerRadiiSpec?,
-) -> (Double, @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask]) {
-  let (tl, tr, br, bl) = match corner_radii {
+) -> (
+  Double,
+  @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask],
+  @TailwindTokens.CornerCurve,
+) {
+  let (tl, tr, br, bl, curve) = match corner_radii {
     Some(cr) if cr.curve != Square =>
-      (cr.tl.max(0.0), cr.tr.max(0.0), cr.br.max(0.0), cr.bl.max(0.0))
-    _ => (0.0, 0.0, 0.0, 0.0)
+      (cr.tl.max(0.0), cr.tr.max(0.0), cr.br.max(0.0), cr.bl.max(0.0), cr.curve)
+    Some(cr) => (0.0, 0.0, 0.0, 0.0, cr.curve)
+    _ => (0.0, 0.0, 0.0, 0.0, @TailwindTokens.CornerCurve::Circular)
   }
   let rad = tl.max(tr).max(br).max(bl)
   if rad <= 0.0 || (tl > 0.0 && tr > 0.0 && br > 0.0 && bl > 0.0) {
-    return (rad, all_ca_corners())
+    return (rad, all_ca_corners(), curve)
   }
   let mut mask : @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask] = @Objc2Runtime.Bitflags::empty()
   if tl > 0.0 {
@@ -162,22 +239,24 @@ fn resolve_uikit_corner_radii_and_mask(
   if bl > 0.0 {
     mask = mask | @QuartzCore.CACornerMask::layer_min_x_max_y_corner()
   }
-  (rad, mask)
+  (rad, mask, curve)
 }
 
 ///|
 fn clear_uikit_border_layers(node : UIKitNode) -> Unit {
   match node.border_layers {
     Some(arr) => {
-      for i in 0..<4 {
-        match arr[i] {
-          Some(l) => {
-            l.remove_from_superlayer()
-            arr[i] = None
+      @QuartzCore.CATransaction::without_actions(fn() {
+        for i in 0..<4 {
+          match arr[i] {
+            Some(l) => {
+              l.remove_from_superlayer()
+              arr[i] = None
+            }
+            None => ()
           }
-          None => ()
         }
-      }
+      })
       node.border_layers = None
     }
     None => ()
@@ -217,6 +296,7 @@ fn sync_uikit_border_edge(
     }
     None => {
       let l = @QuartzCore.CALayer::layer()
+      l.disable_implicit_actions()
       l.set_z_position(1.0)
       parent_layer.add_sublayer(l)
       slots[idx] = Some(l)
@@ -442,18 +522,30 @@ fn UIKitSurface::apply_visuals(
     node.opacity = op
     sync_node_alpha(node)
   }
+  if full || !(patch.pointer_events is Keep) {
+    let pe_none = visuals.view.pointer_events ==
+      Some(@FabricStyle.PointerEventsMode::None_)
+    if full || node.pointer_events_none != pe_none {
+      node.pointer_events_none = pe_none
+      node.view.set_user_interaction_enabled(!pe_none)
+    }
+  }
   if full || !(patch.transform is Keep) {
     let tr = visuals.view.transform
     if node.translate_x != tr.tx ||
       node.translate_y != tr.ty ||
       node.scale_x != tr.sx ||
       node.scale_y != tr.sy ||
-      node.rotate_deg != tr.rotate_deg {
+      node.rotate_deg != tr.rotate_deg ||
+      node.transform_ops != visuals.view.transform_ops ||
+      node.transform_origin != visuals.view.transform_origin {
       node.translate_x = tr.tx
       node.translate_y = tr.ty
       node.scale_x = tr.sx
       node.scale_y = tr.sy
       node.rotate_deg = tr.rotate_deg
+      node.transform_ops = visuals.view.transform_ops
+      node.transform_origin = visuals.view.transform_origin
       apply_node_transform(node)
     }
   }
@@ -467,17 +559,19 @@ fn UIKitSurface::apply_visuals(
       }
       if full || !(patch.corner_radii is Keep) || !(patch.clips is Keep) {
         let layer = target.layer()
-        let (rad, mask) = resolve_uikit_corner_radii_and_mask(
+        let (rad, mask, curve) = resolve_uikit_corner_radii_and_mask(
           visuals.view.corner_radii,
         )
         node.corner_radius = rad
-        layer.set_corner_radius(rad)
+        node.corner_curve = curve
+        node.clips_to_bounds = visuals.view.clips
+        let (fw, fh) = uikit_node_layout_size(node)
+        let eff_rad = clamp_uikit_corner_radius(rad, fw, fh)
+        layer.set_corner_radius(eff_rad)
         layer.set_masked_corners(mask)
+        apply_uikit_corner_curve(layer, curve)
         target.set_clips_to_bounds(
-          rad > 0.0 ||
-          visuals.view.clips ||
-          node.kind == Image ||
-          node.kind == Scroll,
+          visuals.view.clips || node.kind == Image || node.kind == Scroll,
         )
       }
       if full || !(patch.border_sides is Keep) {

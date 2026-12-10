@@ -20,6 +20,15 @@ fn AndroidSurface::viewport_size(
 }
 
 ///|
+fn ceil_dp_to_density(v : Double, density : Double) -> Double {
+  if v <= 0.0 {
+    return 0.0
+  }
+  let d = if density > 0.0 { density } else { 1.0 }
+  ((v + 0.001) * d).ceil() / d
+}
+
+///|
 fn AndroidSurface::measure_leaf(
   self : AndroidSurface,
   id : Int32,
@@ -43,9 +52,14 @@ fn AndroidSurface::measure_leaf(
       _ => measure_spec_make(0, @AndroidView.View_MeasureSpec_UNSPECIFIED)
     }
     outer.measure(w_spec, h_spec)
-    let raw_w = px_to_dp(outer.measured_width(), self.density) + node.leaf_pad_w
-    let raw_h = px_to_dp(outer.measured_height(), self.density) +
-      node.leaf_pad_h
+    let raw_w = ceil_dp_to_density(
+      px_to_dp(outer.measured_width(), self.density) + node.leaf_pad_w,
+      self.density,
+    )
+    let raw_h = ceil_dp_to_density(
+      px_to_dp(outer.measured_height(), self.density) + node.leaf_pad_h,
+      self.density,
+    )
     let w = match avail_w {
       Some(aw) if aw > 0.0 && raw_w > aw => aw
       _ => raw_w
@@ -63,6 +77,9 @@ fn AndroidSurface::set_frame(
   w : Double,
   h : Double,
 ) -> Unit {
+  if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+    return
+  }
   with_jni_frame(fn() {
     let node = match self.nodes.get(id) {
       Some(n) => n

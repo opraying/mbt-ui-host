@@ -174,18 +174,41 @@ fn UIKitSurface::set_frame(
   w : Double,
   h : Double,
 ) -> Unit {
+  if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+    return
+  }
   guard self.nodes.get(node_id) is Some(node) else { return }
+  let prev = node.last_frame
+  let size_changed = prev.w != w ||
+    prev.h != h ||
+    prev.w <= 0.0 ||
+    prev.h <= 0.0
   node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
+  let update_geom = fn() {
+    let cur_origin = node.view.bounds().origin
+    node.view.set_bounds(
+      @CoreFoundation.CGRect::new(cur_origin.x, cur_origin.y, w, h),
+    )
+    node.view.set_center(@CoreFoundation.CGPoint::new(x + w * 0.5, y + h * 0.5))
+  }
   if node.kind == Scroll {
     let prev_applying = node.applying.val
     node.applying.val = true
-    apply_node_transform(node)
+    update_geom()
     node.applying.val = prev_applying
   } else {
+    update_geom()
+  }
+  if size_changed && uikit_node_has_transform(node) {
     apply_node_transform(node)
   }
-  if node.kind != Popover && node.border_sides_spec is Some(_) {
-    sync_uikit_border_layers(node)
+  if node.kind != Popover {
+    if size_changed {
+      sync_uikit_corner_radius(node, w, h)
+    }
+    if node.border_sides_spec is Some(_) {
+      sync_uikit_border_layers(node)
+    }
   }
   if node.kind == RowButton {
     match node.button {
@@ -303,6 +326,10 @@ fn UIKitSurface::bring_to_front(
   guard self.nodes.get(parent_id) is Some(parent) else { return }
   guard self.nodes.get(child_id) is Some(child) else { return }
   parent.content_view.bring_subview_to_front(child.view)
+  if child.parent_id == parent_id {
+    remove_child_id(parent.children, child_id)
+    parent.children.push(child_id)
+  }
 }
 
 ///|
@@ -321,6 +348,7 @@ fn UIKitSurface::set_popover_frame(
   node.popover_width = w
   node.popover_height = h
   node.content_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+  sync_uikit_corner_radius(node, w, h)
   if node.border_sides_spec is Some(_) {
     sync_uikit_border_layers(node)
   }

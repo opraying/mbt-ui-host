@@ -12,6 +12,19 @@
 ///   above the background / gradient and below child views.
 
 ///|
+fn clear_appkit_outer_shadow(node : AppKitNode) -> Unit {
+  match node.outer_shadow_layer {
+    Some(l) => {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.remove_from_superlayer()
+      })
+      node.outer_shadow_layer = None
+    }
+    None => ()
+  }
+}
+
+///|
 fn shadow_extent(s : @TailwindTokens.BoxShadowSpec) -> Double {
   s.dx.abs() + s.dy.abs() + s.blur * 2.0 + s.spread.abs()
 }
@@ -80,17 +93,20 @@ fn ensure_shadow_host(
   parent : @QuartzCore.CALayer,
   existing : @QuartzCore.CALayer?,
   z : Double,
+  scale : Double,
 ) -> @QuartzCore.CALayer {
   match existing {
     Some(l) => {
       if l.superlayer() != Some(parent) {
         parent.add_sublayer(l)
       }
+      l.set_contents_scale(scale)
       remove_all_sublayers(l)
       l
     }
     None => {
       let l = @QuartzCore.CALayer::layer()
+      configure_decoration_layer(l, scale)
       l.set_z_position(z)
       parent.add_sublayer(l)
       l
@@ -133,6 +149,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
     return
   }
   let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
+  let scale = node_effective_scale(node, target)
   // Sublayers share the view's coordinate system: y grows downwards when flipped.
   let y_sign = if target.is_flipped() { 1.0 } else { -1.0 }
   @QuartzCore.CATransaction::without_actions(fn() {
@@ -140,39 +157,14 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
     layer.set_shadow_opacity(0.0)
     layer.set_shadow_path(None)
     if has_outer {
-      // `overflow-hidden` (masksToBounds) would clip the node's own outer shadow
-      // together with its children. CSS clips only the content, so a clipping node
-      // parks its shadow host in the parent's layer, right behind itself.
-      let (host_parent, ox, oy, host_z, y_sign) = match target.superview() {
-        Some(sv) if node_should_clip_bounds(node) =>
-          match sv.ensure_layer() {
-            Some(pl) => {
-              let fr = target.frame()
-              (
-                pl,
-                fr.origin.x,
-                fr.origin.y,
-                -0.25,
-                if sv.is_flipped() {
-                  1.0
-                } else {
-                  -1.0
-                },
-              )
-            }
-            None => (layer, 0.0, 0.0, -3.0, y_sign)
-          }
-        _ => (layer, 0.0, 0.0, -3.0, y_sign)
-      }
-      let host = ensure_shadow_host(
-        host_parent,
-        node.outer_shadow_layer,
-        host_z,
-      )
+      // APPKIT-02 / B-P0-15: clipping nodes delegate clipping to an inner
+      // `clip_container` (leaving `target.layer` unclipped), so `outer_shadow_layer`
+      // ALWAYS lives on `target.layer` (never parked in `superview.layer`).
+      let host = ensure_shadow_host(layer, node.outer_shadow_layer, -3.0, scale)
       node.outer_shadow_layer = Some(host)
-      host.set_z_position(host_z)
+      host.set_z_position(-3.0)
       host.set_hidden(target.is_hidden())
-      host.set_frame_rect(ox, oy, fw, fh)
+      host.set_frame_rect(0.0, 0.0, fw, fh)
       let mut margin = 8.0
       for s in node.shadows_spec {
         if !s.inset && s.is_visible() {
@@ -180,6 +172,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         }
       }
       let mask = @QuartzCore.CAShapeLayer::layer()
+      configure_decoration_layer(mask.as_calayer(), scale)
       mask.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
       mask.set_fill_rule(
         @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
@@ -231,6 +224,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
             continue
           }
           let fl = @QuartzCore.CAShapeLayer::layer()
+          configure_decoration_layer(fl.as_calayer(), scale)
           fl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
           solid.with_raw(fn(raw) { fl.set_path(Some(raw)) })
           match
@@ -247,6 +241,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
           continue
         }
         let sl = @QuartzCore.CALayer::layer()
+        configure_decoration_layer(sl, scale)
         sl.set_frame_rect(0.0, 0.0, fw, fh)
         sl.set_shadow(
           r=c.r().to_double() / 255.0,
@@ -271,7 +266,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
       }
     }
     if has_inset {
-      let host = ensure_shadow_host(layer, node.inset_shadow_layer, -1.0)
+      let host = ensure_shadow_host(layer, node.inset_shadow_layer, -1.0, scale)
       node.inset_shadow_layer = Some(host)
       host.set_frame_rect(0.0, 0.0, fw, fh)
       host.set_corner_radius(eff_rad)
@@ -308,6 +303,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         }
         let c = @TailwindTokens.RgbaColor::from_u32(s.color)
         let sl = @QuartzCore.CAShapeLayer::layer()
+        configure_decoration_layer(sl.as_calayer(), scale)
         sl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
         sl.set_fill_rule(
           @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),

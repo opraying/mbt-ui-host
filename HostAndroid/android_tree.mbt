@@ -344,6 +344,7 @@ fn AndroidSurface::create_node(
           })
           let watcher = @AndroidText.TextWatcher::from_jobject(proxy)
           et.add_text_changed_listener(watcher)
+          n.text_watcher = Some(watcher)
         } catch {
           _ => ()
         }
@@ -575,8 +576,49 @@ fn AndroidSurface::destroy_node(self : AndroidSurface, id : Int32) -> Unit {
           Some(pid) => self.detach_from_parent(pid, id, node)
           None => ()
         }
+        // Clear JNI listeners so Java views cannot retain or invoke destroyed MoonBit closures.
+        let outer = node.outer_view()
+        let null_click : @AndroidView.View_OnClickListener? = None
+        outer.set_on_click_listener(null_click)
+        if node.touch_bound {
+          outer.set_on_touch_listener(
+            @AndroidView.View_OnTouchListener::from_jobject(
+              @JniRuntime.null_object(),
+            ),
+          )
+          node.touch_bound = false
+        }
+        if node.hover_bound {
+          outer.set_on_hover_listener(
+            @AndroidView.View_OnHoverListener::from_jobject(
+              @JniRuntime.null_object(),
+            ),
+          )
+          node.hover_bound = false
+        }
+        if node.focus_bound {
+          outer.set_on_focus_change_listener(
+            @AndroidView.View_OnFocusChangeListener::from_jobject(
+              @JniRuntime.null_object(),
+            ),
+          )
+          node.focus_bound = false
+        }
         match node.widget {
-          APopover(_, pop, _, dlg_ref) => {
+          AScroll(_, sv, hsv, _, _) => {
+            let null_scroll = @AndroidView.View_OnScrollChangeListener::from_jobject(
+              @JniRuntime.null_object(),
+            )
+            sv.as_view().set_on_scroll_change_listener(null_scroll)
+            hsv.as_view().set_on_scroll_change_listener(null_scroll)
+          }
+          APopover(btn, pop, _, dlg_ref) => {
+            btn.as_view().set_on_click_listener(null_click)
+            pop.set_on_dismiss_listener(
+              @AndroidWidget.PopupWindow_OnDismissListener::from_jobject(
+                @JniRuntime.null_object(),
+              ),
+            )
             pop.dismiss()
             match dlg_ref.val {
               Some(dlg) => {
@@ -586,6 +628,47 @@ fn AndroidSurface::destroy_node(self : AndroidSurface, id : Int32) -> Unit {
               None => ()
             }
           }
+          ACheckbox(cb) => {
+            let null_chk : @AndroidWidget.CompoundButton_OnCheckedChangeListener? = None
+            cb.set_on_checked_change_listener(null_chk)
+          }
+          ASwitch(sw) => {
+            let null_chk : @AndroidWidget.CompoundButton_OnCheckedChangeListener? = None
+            sw.set_on_checked_change_listener(null_chk)
+          }
+          ASegmented(_, btns) =>
+            for pair in btns {
+              pair.1.as_view().set_on_click_listener(null_click)
+            }
+          AEditText(et, _) => {
+            et
+            .as_view()
+            .set_on_key_listener(
+              @AndroidView.View_OnKeyListener::from_jobject(
+                @JniRuntime.null_object(),
+              ),
+            )
+            et
+            .as_view()
+            .set_on_focus_change_listener(
+              @AndroidView.View_OnFocusChangeListener::from_jobject(
+                @JniRuntime.null_object(),
+              ),
+            )
+            match node.text_watcher {
+              Some(w) => {
+                et.remove_text_changed_listener(w)
+                node.text_watcher = None
+              }
+              None => ()
+            }
+          }
+          ASlider(sb) =>
+            sb.set_on_seek_bar_change_listener(
+              @AndroidWidget.SeekBar_OnSeekBarChangeListener::from_jobject(
+                @JniRuntime.null_object(),
+              ),
+            )
           _ => ()
         }
         self.nodes.remove(id)
