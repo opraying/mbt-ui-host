@@ -351,6 +351,21 @@ pub fn UIKitSurface::register_view(
 }
 
 ///|
+/// Create and register a `UIView` for use inside `CustomViewSpec::create`.
+pub fn UIKitSurface::create_custom_view(
+  self : UIKitSurface,
+  name~ : String = "external",
+) -> (Int32, @UIKit.UIView) {
+  let id = self.next_node_id.val
+  self.next_node_id.val = id + 1
+  let view = @UIKit.UIView::new_with_frame(
+    @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
+  )
+  self.nodes[id] = make_base_node(id, Custom(name), view)
+  (id, view)
+}
+
+///|
 /// Register an optional share callback for `share` host effects.
 pub fn UIKitSurface::set_share_handler(
   self : UIKitSurface,

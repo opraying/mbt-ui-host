@@ -11,7 +11,16 @@ import {
   "opraying/objc2/CoreGraphics",
   "opraying/objc2/Foundation",
   "opraying/objc2/QuartzCore",
+  "opraying/objc2/Metal",
+  "opraying/objc2/WebKit",
+  "opraying/objc2/AVFoundation",
+  "opraying/objc2/CoreMedia",
   "opraying/objc2/UIKit",
+  "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
+  "opraying/ui-host/UiWebView",
+  "opraying/ui-host/UiVideo",
+  "opraying/ui-host/HostAppleCg",
 }
 
 supported_targets = "native"

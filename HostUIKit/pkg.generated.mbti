@@ -3,9 +3,16 @@ package "opraying/ui-host/HostUIKit"
 
 import {
   "moonbitlang/core/json",
+  "opraying/objc2/AVFoundation",
+  "opraying/objc2/CoreGraphics",
+  "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/QuartzCore",
   "opraying/objc2/UIKit",
+  "opraying/objc2/WebKit",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
@@ -23,6 +30,22 @@ pub fn make_uikit_window(width? : Double, height? : Double) -> @UIKit.UIWindow
 
 pub fn mount_session(@UIKit.UIWindow, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (UIKitSurface) -> Unit) -> (UIKitSurface, @UiHost.UiHostSession[Int32])
 
+pub fn register_canvas_view(UIKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn register_default_plugins(UIKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn register_gpu_view(UIKitSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (UIKitGpuSurfaceEvent) -> Unit, on_surface_resize? : (UIKitGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> UIKitGpuRegistry
+
+pub fn register_video_view(UIKitSurface, @UiHost.UiHostSession[Int32]) -> UIKitVideoRegistry
+
+pub fn register_webview_view(UIKitSurface, @UiHost.UiHostSession[Int32]) -> UIKitWebViewRegistry
+
+pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
+
+pub fn render_hdb1_to_rgba(Int32, Int32, Bytes, scale? : Double) -> (Int32, Bytes)?
+
+pub fn replay_hdb1_on_cg_context(@CoreGraphics.CGContext, Int32, Array[@UiCanvas.DrawBatchCmd], scale? : Double) -> Int32
+
 pub fn resolve_color_rgba(@UiHostCore.ColorToken, dark? : Bool) -> (Double, Double, Double, Double)
 
 pub fn resolve_surface_rgba(@UiHostCore.SurfaceToken, dark? : Bool) -> (Double, Double, Double, Double)?
@@ -32,6 +55,27 @@ pub fn snap_slider_value(Double, Double, Double, Double) -> Double
 // Errors
 
 // Types and methods
+pub struct UIKitGpuRegistry {
+  // private fields
+}
+pub fn UIKitGpuRegistry::drawable_size_of(Self, Int32) -> (Double, Double)?
+pub fn UIKitGpuRegistry::has_device(Self) -> Bool
+pub fn UIKitGpuRegistry::metal_layer_of(Self, Int32) -> @QuartzCore.CAMetalLayer?
+pub fn UIKitGpuRegistry::node_count(Self) -> Int32
+pub fn UIKitGpuRegistry::set_surface_callbacks(Self, on_ready? : (UIKitGpuSurfaceEvent) -> Unit, on_resize? : (UIKitGpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
+
+pub(all) struct UIKitGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  metal_layer : @QuartzCore.CAMetalLayer
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
+
 pub struct UIKitSurface {
   // private fields
 }
@@ -39,6 +83,7 @@ pub fn UIKitSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn UIKitSurface::capture_window_png(Self, String) -> Bool
 pub fn UIKitSurface::click_testid(Self, String) -> Bool
 pub fn UIKitSurface::close(Self) -> Unit
+pub fn UIKitSurface::create_custom_view(Self, name? : String) -> (Int32, @UIKit.UIView)
 pub fn UIKitSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn UIKitSurface::dismiss_testid(Self, String) -> Bool
 pub fn UIKitSurface::edit_testid(Self, String, String) -> Bool
@@ -65,6 +110,19 @@ pub fn UIKitSurface::vibrate_count(Self) -> Int32
 pub fn UIKitSurface::view_of(Self, Int32) -> @UIKit.UIView?
 pub fn UIKitSurface::window(Self) -> @UIKit.UIWindow
 pub fn UIKitSurface::window_title(Self) -> String
+
+pub struct UIKitVideoRegistry {
+  // private fields
+}
+pub fn UIKitVideoRegistry::node_count(Self) -> Int32
+pub fn UIKitVideoRegistry::player_layer_of(Self, Int32) -> @AVFoundation.AVPlayerLayer?
+pub fn UIKitVideoRegistry::player_of(Self, Int32) -> @AVFoundation.AVPlayer?
+
+pub struct UIKitWebViewRegistry {
+  // private fields
+}
+pub fn UIKitWebViewRegistry::node_count(Self) -> Int32
+pub fn UIKitWebViewRegistry::webview_of(Self, Int32) -> @WebKit.WKWebView?
 
 // Type aliases
 
