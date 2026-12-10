@@ -504,6 +504,7 @@ fn prop_to_json(prop : @UiHostCore.HostProp) -> @json.Json {
         Str(s) => @json.Json::string(s)
         Bool(b) => @json.Json::boolean(b)
         Num(n) => @json.Json::number(n)
+        Bytes(bs) => @json.Json::string("bytes(\{bs.length()})")
       }
     GridColumns(tracks) | GridRows(tracks) => {
       let arr : Array[@json.Json] = Array(capacity=tracks.length())

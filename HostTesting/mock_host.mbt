@@ -952,6 +952,7 @@ fn prop_to_json(prop : @UiHostCore.HostProp) -> Json {
         Str(s) => Json::string(s)
         Bool(b) => Json::boolean(b)
         Num(n) => Json::number(n)
+        Bytes(bs) => Json::string("bytes(\{bs.length()})")
       }
     Chrome(m) => Json::string(@UiHostCore.encode_chrome_mode(m))
     ClassName(s)

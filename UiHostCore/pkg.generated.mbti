@@ -238,13 +238,16 @@ pub impl Show for HapticStyle
 
 pub struct HostCustomViewSpec[Node] {
   create : () -> Node
+  attach : ((Node, (HostEvent) -> Unit) -> Unit)?
   set_prop : (Node, HostProp) -> Unit
+  unset_prop : ((Node, String) -> Unit)?
   measure_leaf : (Node, Double?, Double?) -> (Double, Double)
   set_frame : (Node, Double, Double, Double, Double) -> Unit
   on_event : ((Node, HostEvent) -> Unit)?
+  run_command : ((Node, String, HostPropValue) -> Result[HostPropValue, String])?
   destroy : (Node) -> Unit
 }
-pub fn[Node] HostCustomViewSpec::make(create~ : () -> Node, set_prop? : (Node, HostProp) -> Unit, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), set_frame? : (Node, Double, Double, Double, Double) -> Unit, on_event? : (Node, HostEvent) -> Unit, destroy? : (Node) -> Unit) -> Self[Node]
+pub fn[Node] HostCustomViewSpec::make(create~ : () -> Node, attach? : (Node, (HostEvent) -> Unit) -> Unit, set_prop? : (Node, HostProp) -> Unit, unset_prop? : (Node, String) -> Unit, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), set_frame? : (Node, Double, Double, Double, Double) -> Unit, on_event? : (Node, HostEvent) -> Unit, run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String], destroy? : (Node) -> Unit) -> Self[Node]
 
 pub struct HostDeviceHub {
   // private fields
@@ -303,6 +306,7 @@ pub(all) enum HostEvent {
   PointerUp(Double, Double, Double)
   PointerCancel
   Pan(PanPhase, PanGesture)
+  Custom(String, Array[HostPropValue])
 }
 pub impl Show for HostEvent
 
@@ -430,6 +434,7 @@ pub(all) enum HostPropValue {
   Str(String)
   Num(Double)
   Bool(Bool)
+  Bytes(Bytes)
 }
 pub impl Show for HostPropValue
 

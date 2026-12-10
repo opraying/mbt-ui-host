@@ -1,0 +1,111 @@
+///|
+test "UiHostSession extensible plugin protocol: define_view, attach emit, Bytes prop, unset_prop, run_op, flush/dispose hooks" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let ops = mock.host_ops()
+  let session = @UiHost.UiHostSession::new(ops)
+
+  let log : Array[String] = []
+  let attached_emit : Ref[((@UiHostCore.HostEvent) -> Unit)?] = Ref(None)
+  let disposed_flag = Ref(false)
+
+  session.define_view(
+    "probe",
+    @UiHostCore.HostCustomViewSpec::make(
+      create=fn() { (ops.create_node)(Custom("probe")) },
+      attach=fn(node, emit) {
+        attached_emit.val = Some(emit)
+        emit(Custom("attached", [Num(node.to_double())]))
+      },
+      set_prop=fn(node, prop) {
+        match prop {
+          CustomProp(k, Bytes(bs)) =>
+            log.push("set:\{node}:\{k}:bytes(\{bs.length()})")
+          CustomProp(k, v) => log.push("set:\{node}:\{k}=\{v}")
+          _ => ()
+        }
+      },
+      unset_prop=fn(node, key) { log.push("unset:\{node}:\{key}") },
+      measure_leaf=fn(_node, _w, _h) { (80.0, 24.0) },
+      run_command=fn(node, cmd, arg) {
+        match (cmd, arg) {
+          ("echo_bytes", Bytes(bs)) => Ok(Bytes(bs))
+          _ => {
+            log.push("cmd:\{node}:\{cmd}=\{arg}")
+            Ok(Str("node-ok"))
+          }
+        }
+      },
+    ),
+  )
+
+  session.register_op("ping", fn(_tid, arg) {
+    Ok(Str("pong:\{arg}"))
+  })
+  session.register_op_namespace("ext:", fn(name, tid, arg) {
+    let tid_s = match tid {
+      Some(id) => id.to_string()
+      None => "none"
+    }
+    Ok(Str("\{name}@\{tid_s}:\{arg}"))
+  })
+
+  let flushes = Ref(0)
+  let unsub_flush = session.add_after_flush_hook(fn() { flushes.val += 1 })
+  session.add_dispose_hook(fn() { disposed_flag.val = true })
+
+  let events : Array[String] = []
+  let _ = session.add_global_event_sink(fn(id, ev) {
+    events.push("\{id}:\{ev}")
+  })
+
+  let root = session.create_node(VStack)
+  let probe = session.create_node(Custom("probe"))
+  session.insert_before(root, probe)
+  let payload = Bytes::from_array([b'\x01', b'\x02', b'\x03'])
+  session.set_raw_prop(probe, "batch", Bytes(payload))
+  session.remove_prop(probe, "batch")
+  session.flush()
+  assert_eq(flushes.val, 1)
+
+  // Unsubscribe flush hook and verify second flush doesn't increment
+  unsub_flush()
+  session.flush()
+  assert_eq(flushes.val, 1)
+
+  // Node-scoped binary command via run_op
+  assert_eq(
+    session.run_op("echo_bytes", target_id=probe, arg=Bytes(payload)),
+    Ok(Bytes(payload)),
+  )
+  assert_eq(
+    session.run_op("seek", target_id=probe, arg=Num(12.5)),
+    Ok(Str("node-ok")),
+  )
+  // Session op & namespace op
+  assert_eq(session.run_op("ping", arg=Bool(true)), Ok(Str("pong:Bool(true)")))
+  assert_eq(
+    session.run_op("ext:load", target_id=root, arg=Str("demo")),
+    Ok(Str("ext:load@\{root}:Str(demo)")),
+  )
+  // Backwards-compatible run_host_effect routes through node run_command / op_handlers too
+  assert_eq(session.run_host_effect("ping", "v1"), "pong:Str(v1)")
+
+  // Plugin pushes custom event back through attach emitter
+  match attached_emit.val {
+    Some(emit) => emit(Custom("frame_ready", [Str("done"), Num(2.0)]))
+    None => fail("missing attach emitter")
+  }
+
+  assert_true(events.length() >= 2)
+  assert_true(events[0].contains("Custom(attached"))
+  assert_true(events[events.length() - 1].contains("Custom(frame_ready"))
+  assert_true(log.any(fn(s) { s.contains("bytes(3)") }))
+  assert_true(log.any(fn(s) { s.contains(":batch") && s.has_prefix("unset:") }))
+  assert_true(log.any(fn(s) { s.contains(":seek=Num(12.5)") }))
+
+  session.dispose()
+  assert_true(disposed_flag.val)
+}

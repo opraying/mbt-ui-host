@@ -5,6 +5,7 @@ pub(all) enum HostPropValue {
   Str(String)
   Num(Double)
   Bool(Bool)
+  Bytes(Bytes)
 }
 
 ///|
@@ -13,6 +14,7 @@ pub impl Show for HostPropValue with fn output(self, logger) {
     Str(s) => logger.write_string("Str(\{s})")
     Num(n) => logger.write_string("Num(\{n})")
     Bool(b) => logger.write_string("Bool(\{b})")
+    Bytes(bs) => logger.write_string("Bytes(\{bs.length()})")
   }
 }
 
@@ -661,6 +663,7 @@ pub(all) enum HostEvent {
   PointerUp(Double, Double, Double)
   PointerCancel
   Pan(PanPhase, PanGesture)
+  Custom(String, Array[HostPropValue])
 }
 
 ///|
@@ -684,6 +687,7 @@ pub impl Show for HostEvent with fn output(self, logger) {
     PointerUp(x, y, t) => logger.write_string("PointerUp(\{x}, \{y}, \{t})")
     PointerCancel => logger.write_string("PointerCancel")
     Pan(phase, g) => logger.write_string("Pan(\{phase}, \{g})")
+    Custom(name, args) => logger.write_string("Custom(\{name}, \{args.length()})")
   }
 }
 
@@ -691,10 +695,13 @@ pub impl Show for HostEvent with fn output(self, logger) {
 /// Custom native widget registration descriptor for `HostOps::define_view` (`@effect/ui-native/Native.defineView`).
 pub struct HostCustomViewSpec[Node] {
   create : () -> Node
+  attach : ((Node, (HostEvent) -> Unit) -> Unit)?
   set_prop : (Node, HostProp) -> Unit
+  unset_prop : ((Node, String) -> Unit)?
   measure_leaf : (Node, Double?, Double?) -> (Double, Double)
   set_frame : (Node, Double, Double, Double, Double) -> Unit
   on_event : ((Node, HostEvent) -> Unit)?
+  run_command : ((Node, String, HostPropValue) -> Result[HostPropValue, String])?
   destroy : (Node) -> Unit
 }
 
@@ -702,18 +709,24 @@ pub struct HostCustomViewSpec[Node] {
 /// Construct a `HostCustomViewSpec[Node]` for registering a custom native widget with `HostOps::define_view`.
 pub fn[Node] HostCustomViewSpec::make(
   create~ : () -> Node,
+  attach? : (Node, (HostEvent) -> Unit) -> Unit,
   set_prop? : (Node, HostProp) -> Unit,
+  unset_prop? : (Node, String) -> Unit,
   measure_leaf? : (Node, Double?, Double?) -> (Double, Double),
   set_frame? : (Node, Double, Double, Double, Double) -> Unit,
   on_event? : (Node, HostEvent) -> Unit,
+  run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String],
   destroy? : (Node) -> Unit,
 ) -> HostCustomViewSpec[Node] {
   {
     create,
+    attach,
     set_prop: set_prop.unwrap_or(fn(_n, _p) { () }),
+    unset_prop,
     measure_leaf: measure_leaf.unwrap_or(fn(_n, _w, _h) { (0.0, 0.0) }),
     set_frame: set_frame.unwrap_or(fn(_n, _x, _y, _w, _h) { () }),
     on_event,
+    run_command,
     destroy: destroy.unwrap_or(fn(_n) { () }),
   }
 }

@@ -155,6 +155,22 @@ pub struct UiHostSession[Node] {
   priv mut global_event_sink : ((Int32, @UiHostCore.HostEvent) -> Unit)?
   priv global_event_sinks : Array[(Int32, (Int32, @UiHostCore.HostEvent) -> Unit)]
   priv mut next_global_sink_id : Int32
+  priv op_handlers : Map[
+    String,
+    (Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String],
+  ]
+  priv op_prefix_handlers : Array[
+    (
+      String,
+      (String, Int32?, @UiHostCore.HostPropValue) -> Result[
+        @UiHostCore.HostPropValue,
+        String,
+      ],
+    ),
+  ]
+  priv after_flush_hooks : Array[(Int32, () -> Unit)]
+  priv mut next_hook_id : Int32
+  priv dispose_hooks : Array[() -> Unit]
   priv disposed : Ref[Bool]
 }
 
@@ -314,6 +330,11 @@ pub fn[Node] UiHostSession::new(
     global_event_sink: None,
     global_event_sinks: [],
     next_global_sink_id: 1,
+    op_handlers: Map([]),
+    op_prefix_handlers: [],
+    after_flush_hooks: [],
+    next_hook_id: 1,
+    dispose_hooks: [],
     disposed: Ref(false),
   }
   session.anim_wakeup_unsub = @UiHostCore.on_animation_wakeup(fn() {
@@ -1238,6 +1259,7 @@ fn[Node] UiHostSession::ensure_node_listener(
           }
           emit_to(live, Scroll(x, y))
         }
+        Custom(name, args) => emit_to(live, Custom(name, args))
       }
       (self.on_after_input)()
       self.ev_input_start_us.val = None
@@ -1368,6 +1390,9 @@ pub fn[Node] UiHostSession::end_batch(self : UiHostSession[Node]) -> Unit {
   self.batch_nodes_created.val = 0
   self.style_state.patches_applied = 0
   (self.host.commit)()
+  for entry in self.after_flush_hooks.copy() {
+    (entry.1)()
+  }
   let t_com1 = (self.now_us)()
   if self.in_advance_frame.val {
     self.adv_reconcile_us.val += rec_us
@@ -1470,8 +1495,16 @@ pub fn[Node] UiHostSession::create_host_node(
   match kind {
     Scroll => self.ensure_node_listener(live)
     Custom(name) =>
-      if self.host.custom_views.get(name) is Some(_) {
-        self.ensure_node_listener(live)
+      match self.host.custom_views.get(name) {
+        Some(spec) => {
+          self.ensure_node_listener(live)
+          match spec.attach {
+            Some(attach_fn) =>
+              attach_fn(live.node, fn(ev) { self.emit_node_event(live.id, ev) })
+            None => ()
+          }
+        }
+        None => ()
       }
     _ => ()
   }
@@ -1946,6 +1979,12 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
 ) -> Unit {
   self.batch_nodes_patched.val += 1
   live.props.remove(key)
+  let raw_key = if key.has_prefix("custom:") {
+    key[7:].to_owned()
+  } else {
+    live.props.remove("custom:" + key)
+    key
+  }
   if key == "class" {
     live.class_name = ""
     self.style_state.dirty = true
@@ -1989,11 +2028,24 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
         None => ()
       }
     }
-    None =>
+    None => {
+      match live.kind {
+        Custom(name) =>
+          match self.host.custom_views.get(name) {
+            Some(spec) =>
+              match spec.unset_prop {
+                Some(u) => u(live.node, raw_key)
+                None => ()
+              }
+            None => ()
+          }
+        _ => ()
+      }
       match self.layout_driver {
         Some(d) => (d.mark_prop_dirty)(live, key)
         None => ()
       }
+    }
   }
 }
 
@@ -2410,7 +2462,177 @@ pub fn[Node] UiHostSession::run_host_effect_on_live(
       }
     "copy_clipboard" => (self.host.run_host_effect)(kind, None, arg)
     _ =>
-      (self.host.run_host_effect)(kind, target_live.map(fn(l) { l.node }), arg)
+      match self.dispatch_custom_op(kind, target_live, Str(arg)) {
+        Some(Ok(Str(s))) => s
+        Some(Ok(Num(n))) => n.to_string()
+        Some(Ok(Bool(b))) => b.to_string()
+        Some(Ok(Bytes(_))) => "ok"
+        Some(Err(_)) => ""
+        None =>
+          (self.host.run_host_effect)(
+            kind,
+            target_live.map(fn(l) { l.node }),
+            arg,
+          )
+      }
+  }
+}
+
+///|
+/// Register a `HostCustomViewSpec[Node]` for `"ui:custom:<name>"` on this session.
+pub fn[Node] UiHostSession::define_view(
+  self : UiHostSession[Node],
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Node],
+) -> Unit {
+  self.host.custom_views[name] = spec
+}
+
+///|
+/// Emit an event from a node or custom plugin into per-node and session event sinks.
+pub fn[Node] UiHostSession::emit_node_event(
+  self : UiHostSession[Node],
+  id : Int32,
+  ev : @UiHostCore.HostEvent,
+) -> Unit {
+  if self.disposed.val {
+    return
+  }
+  guard self.get_node(id) is Some(live) && !live.disposed else { return }
+  (self.on_before_input)()
+  match live.event_listener {
+    Some(cb) => cb(ev)
+    None => ()
+  }
+  match self.global_event_sink {
+    Some(sink) => sink(live.id, ev)
+    None => ()
+  }
+  if !self.global_event_sinks.is_empty() {
+    for entry in self.global_event_sinks.copy() {
+      (entry.1)(live.id, ev)
+    }
+  }
+  (self.on_after_input)()
+}
+
+///|
+/// Register a session-scoped custom op handler.
+pub fn[Node] UiHostSession::register_op(
+  self : UiHostSession[Node],
+  name : String,
+  handler : (Int32?, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+) -> Unit {
+  self.op_handlers[name] = handler
+}
+
+///|
+/// Register a prefix-matched namespace op handler (e.g. `"canvas:"`, `"gpu:"`).
+pub fn[Node] UiHostSession::register_op_namespace(
+  self : UiHostSession[Node],
+  prefix : String,
+  handler : (String, Int32?, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+) -> Unit {
+  self.op_prefix_handlers.push((prefix, handler))
+}
+
+///|
+/// Register a post-commit flush hook. Returns an idempotent unsubscribe closure.
+pub fn[Node] UiHostSession::add_after_flush_hook(
+  self : UiHostSession[Node],
+  cb : () -> Unit,
+) -> () -> Unit {
+  let hid = self.next_hook_id
+  self.next_hook_id += 1
+  self.after_flush_hooks.push((hid, cb))
+  fn() {
+    let kept : Array[(Int32, () -> Unit)] = []
+    for entry in self.after_flush_hooks {
+      if entry.0 != hid {
+        kept.push(entry)
+      }
+    }
+    self.after_flush_hooks.clear()
+    for entry in kept {
+      self.after_flush_hooks.push(entry)
+    }
+  }
+}
+
+///|
+/// Register a cleanup hook invoked once during `UiHostSession::dispose`.
+pub fn[Node] UiHostSession::add_dispose_hook(
+  self : UiHostSession[Node],
+  cb : () -> Unit,
+) -> Unit {
+  self.dispose_hooks.push(cb)
+}
+
+///|
+fn[Node] UiHostSession::dispatch_custom_op(
+  self : UiHostSession[Node],
+  name : String,
+  target_live : HostNode[Node]?,
+  arg : @UiHostCore.HostPropValue,
+) -> Result[@UiHostCore.HostPropValue, String]? {
+  match target_live {
+    Some(live) =>
+      match live.kind {
+        Custom(view_name) =>
+          match self.host.custom_views.get(view_name) {
+            Some(spec) =>
+              match spec.run_command {
+                Some(cmd) => return Some(cmd(live.node, name, arg))
+                None => ()
+              }
+            None => ()
+          }
+        _ => ()
+      }
+    None => ()
+  }
+  match self.op_handlers.get(name) {
+    Some(h) => return Some(h(target_live.map(fn(l) { l.id }), arg))
+    None => ()
+  }
+  for entry in self.op_prefix_handlers {
+    if name.has_prefix(entry.0) {
+      return Some((entry.1)(name, target_live.map(fn(l) { l.id }), arg))
+    }
+  }
+  None
+}
+
+///|
+/// Execute a typed operation (`HostPropValue` argument and return value), routing through
+/// target `HostCustomViewSpec.run_command`, registered op handlers/namespaces, then `run_host_effect`.
+pub fn[Node] UiHostSession::run_op(
+  self : UiHostSession[Node],
+  name : String,
+  target_id? : Int32,
+  arg? : @UiHostCore.HostPropValue = Str(""),
+) -> Result[@UiHostCore.HostPropValue, String] {
+  let target_live = match target_id {
+    Some(id) => self.get_node(id)
+    None => None
+  }
+  match self.dispatch_custom_op(name, target_live, arg) {
+    Some(res) => res
+    None => {
+      let str_arg = match arg {
+        Str(s) => s
+        Num(n) => n.to_string()
+        Bool(b) => b.to_string()
+        Bytes(_) => ""
+      }
+      Ok(Str(self.run_host_effect_on_live(name, target_live, str_arg)))
+    }
   }
 }
 
@@ -2444,6 +2666,13 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   self.style_state.transitions.clear()
   self.global_event_sink = None
   self.global_event_sinks.clear()
+  for cb in self.dispose_hooks.copy() {
+    cb()
+  }
+  self.dispose_hooks.clear()
+  self.after_flush_hooks.clear()
+  self.op_handlers.clear()
+  self.op_prefix_handlers.clear()
   self.nodes_by_id.clear()
   self.root_live.children.clear()
   match self.layout_driver {
