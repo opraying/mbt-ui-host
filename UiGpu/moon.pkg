@@ -1,0 +1,2 @@
+// Platform-neutral UIHost GPU Surface plugin protocol (`ui:custom:gpu`).
+supported_targets = "native+js"

@@ -1,0 +1,449 @@
+///|
+/// AppKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) built on top of
+/// `UiHostSession` extensibility with zero changes to `UiHost` or bridges.
+
+///|
+fn to_mtl_pixel_format(fmt : @UiGpu.GpuPixelFormat) -> @Metal.MTLPixelFormat {
+  match fmt {
+    Bgra8Unorm => @Metal.MTLPixelFormat::bgra8_unorm()
+    Bgra8UnormSrgb => @Metal.MTLPixelFormat::bgra8_unorms_rgb()
+    Rgba8Unorm => @Metal.MTLPixelFormat::rgba8_unorm()
+    Rgba8UnormSrgb => @Metal.MTLPixelFormat::rgba8_unorms_rgb()
+  }
+}
+
+///|
+priv struct AppKitGpuState {
+  id : Int32
+  view : @AppKit.NSView
+  metal_layer : @QuartzCore.CAMetalLayer
+  size_cache : @QuartzCore.DrawableSizeCache
+  has_device : Bool
+  mut format : @UiGpu.GpuPixelFormat
+  mut handle : Int32
+  mut prop_w : Double
+  mut prop_h : Double
+  mut layout_w : Double
+  mut layout_h : Double
+  mut scale_override : Double
+  mut dirty : Bool
+  mut ready_emitted : Bool
+  mut resizes : Int32
+  mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+}
+
+///|
+fn appkit_gpu_backing_scale(st : AppKitGpuState) -> Double {
+  if st.scale_override > 0.0 {
+    st.scale_override
+  } else {
+    match st.view.window() {
+      Some(w) => w.backing_scale_factor().max(1.0)
+      None => 1.0
+    }
+  }
+}
+
+///|
+fn appkit_gpu_sync(st : AppKitGpuState, emit_events : Bool) -> Unit {
+  let (w, h) = @UiGpu.gpu_effective_size(
+    st.layout_w,
+    st.layout_h,
+    st.prop_w,
+    st.prop_h,
+  )
+  st.dirty = false
+  if w <= 0.0 || h <= 0.0 {
+    return
+  }
+  let scale = appkit_gpu_backing_scale(st)
+  let layer = st.metal_layer.as_calayer()
+  @QuartzCore.CATransaction::without_actions(fn() {
+    match st.view.ensure_layer() {
+      Some(host) =>
+        if layer.superlayer() != Some(host) {
+          host.add_sublayer(layer)
+        }
+      None => ()
+    }
+    layer.set_masks_to_bounds(true)
+    layer.set_frame_rect(0.0, 0.0, w, h)
+  })
+  let updated = st.metal_layer.update_drawable_size_if_changed(
+    w,
+    h,
+    scale,
+    st.size_cache,
+  )
+  if updated {
+    st.resizes += 1
+  }
+  let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
+  if emit_events {
+    match st.emit {
+      Some(emit) => {
+        if !st.ready_emitted {
+          st.ready_emitted = true
+          emit(
+            Custom("ready", [
+              Num(px_w.to_double()),
+              Num(px_h.to_double()),
+              Num(scale),
+            ]),
+          )
+        }
+        if updated || st.resizes == 0 {
+          emit(
+            Custom("resize", [
+              Num(w),
+              Num(h),
+              Num(px_w.to_double()),
+              Num(px_h.to_double()),
+              Num(scale),
+            ]),
+          )
+        }
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Handle to live `CAMetalLayer` instances managed by `register_gpu_view`.
+pub struct AppKitGpuRegistry {
+  priv states : Map[Int32, AppKitGpuState]
+  priv has_device : Bool
+}
+
+///|
+pub fn AppKitGpuRegistry::metal_layer_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> @QuartzCore.CAMetalLayer? {
+  match self.states.get(host_node_id) {
+    Some(st) => Some(st.metal_layer)
+    None => None
+  }
+}
+
+///|
+pub fn AppKitGpuRegistry::drawable_size_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> (Double, Double)? {
+  match self.states.get(host_node_id) {
+    Some(st) => {
+      let sz = st.metal_layer.drawable_size()
+      Some((sz.width, sz.height))
+    }
+    None => None
+  }
+}
+
+///|
+pub fn AppKitGpuRegistry::node_count(self : AppKitGpuRegistry) -> Int32 {
+  self.states.length()
+}
+
+///|
+pub fn AppKitGpuRegistry::has_device(self : AppKitGpuRegistry) -> Bool {
+  self.has_device
+}
+
+///|
+/// Register the AppKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) on
+/// `session` backed by `surface`.
+pub fn register_gpu_view(
+  surface : AppKitSurface,
+  session : @UiHost.UiHostSession[Int32],
+) -> AppKitGpuRegistry {
+  let states : Map[Int32, AppKitGpuState] = Map([])
+  let default_device = @Metal.mtl_create_system_default_device()
+  let has_device = default_device is Some(_)
+  let registry : AppKitGpuRegistry = { states, has_device }
+
+  session.define_view(
+    @UiGpu.GPU_VIEW_NAME,
+    @UiHostCore.HostCustomViewSpec::make(
+      create=fn() {
+        let (id, view) = surface.create_custom_view(name=@UiGpu.GPU_VIEW_NAME)
+        view.set_wants_layer(true)
+        let metal_layer = @QuartzCore.CAMetalLayer::new()
+        metal_layer.set_device(default_device)
+        metal_layer.set_pixel_format(to_mtl_pixel_format(Bgra8Unorm))
+        metal_layer.set_framebuffer_only(true)
+        @QuartzCore.CATransaction::without_actions(fn() {
+          match view.ensure_layer() {
+            Some(host) => host.add_sublayer(metal_layer.as_calayer())
+            None => ()
+          }
+        })
+        states[id] = {
+          id,
+          view,
+          metal_layer,
+          size_cache: @QuartzCore.DrawableSizeCache::new(),
+          has_device,
+          format: Bgra8Unorm,
+          handle: -1,
+          prop_w: 0.0,
+          prop_h: 0.0,
+          layout_w: 0.0,
+          layout_h: 0.0,
+          scale_override: 0.0,
+          dirty: false,
+          ready_emitted: false,
+          resizes: 0,
+          emit: None,
+        }
+        id
+      },
+      attach=fn(id, emit) {
+        match states.get(id) {
+          Some(st) => st.emit = Some(emit)
+          None => ()
+        }
+      },
+      measure_leaf=fn(id, _aw, _ah) {
+        match states.get(id) {
+          Some(st) => (st.prop_w.max(0.0), st.prop_h.max(0.0))
+          None => (0.0, 0.0)
+        }
+      },
+      set_prop=fn(id, prop) {
+        guard states.get(id) is Some(st) else { return }
+        match prop {
+          Width(n) | CustomProp("width", Num(n)) => {
+            st.prop_w = n
+            st.dirty = true
+          }
+          Height(n) | CustomProp("height", Num(n)) => {
+            st.prop_h = n
+            st.dirty = true
+          }
+          CustomProp("scale", Num(n)) => {
+            st.scale_override = n
+            st.dirty = true
+          }
+          CustomProp("handle", Num(n)) => st.handle = n.to_int()
+          CustomProp("format", Str(s)) => {
+            let fmt = @UiGpu.parse_gpu_pixel_format(s)
+            st.format = fmt
+            st.metal_layer.set_pixel_format(to_mtl_pixel_format(fmt))
+          }
+          CustomProp("framebuffer_only", Bool(b)) =>
+            st.metal_layer.set_framebuffer_only(b)
+          CustomProp("presents_with_transaction", Bool(b)) =>
+            st.metal_layer.set_presents_with_transaction(b)
+          CustomProp("rgba", Bytes(bs)) => {
+            let (w, h) = @UiGpu.gpu_effective_size(
+              st.layout_w,
+              st.layout_h,
+              st.prop_w,
+              st.prop_h,
+            )
+            let (pw, ph) = @UiGpu.gpu_pixel_size(
+              w,
+              h,
+              appkit_gpu_backing_scale(st),
+            )
+            if pw > 0 && ph > 0 {
+              match
+                @CoreGraphics.CGImage::create_rgba8(
+                  pw,
+                  ph,
+                  bs,
+                  premultiplied=true,
+                ) {
+                Some(cg) => {
+                  let layer = st.metal_layer.as_calayer()
+                  @QuartzCore.CATransaction::without_actions(fn() {
+                    layer.set_contents_gravity("resize")
+                    cg.with_raw(fn(raw) {
+                      layer.set_contents_cgimage(Some(raw))
+                    })
+                  })
+                  cg.release()
+                }
+                None => ()
+              }
+            }
+          }
+          _ => ()
+        }
+      },
+      unset_prop=fn(id, key) {
+        guard states.get(id) is Some(st) else { return }
+        match key {
+          "width" => {
+            st.prop_w = 0.0
+            st.dirty = true
+          }
+          "height" => {
+            st.prop_h = 0.0
+            st.dirty = true
+          }
+          "scale" => {
+            st.scale_override = 0.0
+            st.dirty = true
+          }
+          "handle" => st.handle = -1
+          "format" => {
+            st.format = Bgra8Unorm
+            st.metal_layer.set_pixel_format(to_mtl_pixel_format(Bgra8Unorm))
+          }
+          "rgba" =>
+            @QuartzCore.CATransaction::without_actions(fn() {
+              st.metal_layer.as_calayer().set_contents(None)
+            })
+          _ => ()
+        }
+      },
+      set_frame=fn(id, _x, _y, w, h) {
+        guard states.get(id) is Some(st) else { return }
+        if st.layout_w != w || st.layout_h != h {
+          st.layout_w = w
+          st.layout_h = h
+          st.dirty = true
+        }
+      },
+      run_command=fn(id, name, arg) {
+        guard states.get(id) is Some(st) else {
+          return Err("gpu node not found: \{id}")
+        }
+        match (name, arg) {
+          ("surface_info", _) => {
+            let (w, h) = @UiGpu.gpu_effective_size(
+              st.layout_w,
+              st.layout_h,
+              st.prop_w,
+              st.prop_h,
+            )
+            let scale = appkit_gpu_backing_scale(st)
+            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
+            Ok(
+              Str(
+                @UiGpu.gpu_surface_info_json(
+                  "appkit-metal",
+                  st.id,
+                  w,
+                  h,
+                  px_w,
+                  px_h,
+                  scale,
+                  st.format,
+                  st.has_device,
+                  st.handle,
+                  st.resizes,
+                ),
+              ),
+            )
+          }
+          ("configure", Str(fmt_str)) => {
+            let fmt = @UiGpu.parse_gpu_pixel_format(fmt_str)
+            st.format = fmt
+            st.metal_layer.set_pixel_format(to_mtl_pixel_format(fmt))
+            Ok(Str(@UiGpu.gpu_pixel_format_name(fmt)))
+          }
+          ("present_rgba", Bytes(bs)) => {
+            let (w, h) = @UiGpu.gpu_effective_size(
+              st.layout_w,
+              st.layout_h,
+              st.prop_w,
+              st.prop_h,
+            )
+            let (pw, ph) = @UiGpu.gpu_pixel_size(
+              w,
+              h,
+              appkit_gpu_backing_scale(st),
+            )
+            if pw <= 0 || ph <= 0 {
+              return Err("gpu surface has zero dimensions")
+            }
+            match
+              @CoreGraphics.CGImage::create_rgba8(
+                pw,
+                ph,
+                bs,
+                premultiplied=true,
+              ) {
+              Some(cg) => {
+                let layer = st.metal_layer.as_calayer()
+                @QuartzCore.CATransaction::without_actions(fn() {
+                  layer.set_contents_gravity("resize")
+                  cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
+                })
+                cg.release()
+                Ok(Bool(true))
+              }
+              None => Err("failed to upload RGBA8 image to CAMetalLayer")
+            }
+          }
+          ("clear", _) => {
+            st.handle = -1
+            @QuartzCore.CATransaction::without_actions(fn() {
+              st.metal_layer.as_calayer().set_contents(None)
+            })
+            Ok(Bool(true))
+          }
+          _ => Err("unknown gpu command: \{name}")
+        }
+      },
+      destroy=fn(id) {
+        match states.get(id) {
+          Some(st) => {
+            let layer = st.metal_layer.as_calayer()
+            @QuartzCore.CATransaction::without_actions(fn() {
+              layer.set_contents(None)
+            })
+            layer.remove_from_superlayer()
+            states.remove(id)
+          }
+          None => ()
+        }
+      },
+    ),
+  )
+
+  ignore(
+    session.add_after_flush_hook(fn() {
+      for _, st in states {
+        if st.dirty {
+          appkit_gpu_sync(st, true)
+        }
+      }
+    }),
+  )
+  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(
+    name,
+    _target,
+    _arg,
+  ) {
+    match name {
+      "gpu:info" =>
+        Ok(
+          Str(
+            @UiGpu.gpu_plugin_info_json(
+              "appkit-metal",
+              states.length(),
+              has_device,
+            ),
+          ),
+        )
+      _ => Err("unknown gpu op: \{name}")
+    }
+  })
+  ignore(
+    session.add_dispose_hook(fn() {
+      for _, st in states {
+        let layer = st.metal_layer.as_calayer()
+        layer.set_contents(None)
+        layer.remove_from_superlayer()
+        st.emit = None
+      }
+      states.clear()
+    }),
+  )
+  registry
+}

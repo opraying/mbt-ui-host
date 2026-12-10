@@ -12,8 +12,10 @@ import {
   "opraying/objc2/CoreText",
   "opraying/objc2/Foundation",
   "opraying/objc2/QuartzCore",
+  "opraying/objc2/Metal",
   "opraying/objc2/AppKit",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
 }
 
 supported_targets = "native"

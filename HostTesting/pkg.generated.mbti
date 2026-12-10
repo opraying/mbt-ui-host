@@ -12,6 +12,10 @@ import {
 // Values
 pub fn register_canvas_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
+pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn register_gpu_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+
 // Errors
 
 // Types and methods

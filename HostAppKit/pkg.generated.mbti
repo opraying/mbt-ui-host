@@ -7,6 +7,7 @@ import {
   "opraying/objc2/AppKit",
   "opraying/objc2/CoreGraphics",
   "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/QuartzCore",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
   "opraying/ui-host/UiCanvas",
@@ -25,6 +26,10 @@ pub fn mount_session(@AppKit.NSWindow, device_hub? : @UiHostCore.HostDeviceHub, 
 
 pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
+pub fn register_default_plugins(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
+
+pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitGpuRegistry
+
 pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
 
 pub fn render_hdb1_to_rgba(Int32, Int32, Bytes, scale? : Double) -> (Int32, Bytes)?
@@ -40,6 +45,14 @@ pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload
 // Errors
 
 // Types and methods
+pub struct AppKitGpuRegistry {
+  // private fields
+}
+pub fn AppKitGpuRegistry::drawable_size_of(Self, Int32) -> (Double, Double)?
+pub fn AppKitGpuRegistry::has_device(Self) -> Bool
+pub fn AppKitGpuRegistry::metal_layer_of(Self, Int32) -> @QuartzCore.CAMetalLayer?
+pub fn AppKitGpuRegistry::node_count(Self) -> Int32
+
 pub struct AppKitSurface {
   // private fields
 }

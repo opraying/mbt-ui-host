@@ -4,6 +4,7 @@ import {
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
 }
 
 supported_targets = "native+js"
