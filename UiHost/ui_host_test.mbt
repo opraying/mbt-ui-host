@@ -275,3 +275,29 @@ test "bottom-up detached styled container resolves class after intervening flush
   assert_true(rect.w < 720.0)
   session.dispose()
 }
+
+///|
+test "class=\"hidden\" (DisplayNone) propagates visuals.view.hidden on transition and restore" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=720.0,
+    viewport_h=480.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let box = session.create_node(@UiHostCore.NativeKind::VStack)
+  let lbl = session.create_node(@UiHostCore.NativeKind::Label)
+  session.set_prop(lbl, @UiHostCore.HostProp::Text("Home"))
+  session.set_class(box, "w-full flex-col")
+  session.insert_before(box, lbl)
+  session.insert_before(session.root_id(), box)
+  session.flush()
+  assert_eq(mock.visuals_of(box).unwrap().view.hidden, false)
+
+  session.set_class(box, "hidden")
+  session.flush()
+  assert_eq(mock.visuals_of(box).unwrap().view.hidden, true)
+
+  session.set_class(box, "w-full flex-col")
+  session.flush()
+  assert_eq(mock.visuals_of(box).unwrap().view.hidden, false)
+  session.dispose()
+}

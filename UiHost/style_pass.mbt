@@ -638,11 +638,21 @@ fn[Node] resolve_single_styled_node(
     ensure_listener(live)
   }
   let prev_visuals = live.committed_visuals
+  // Tailwind `hidden` lowers to `LayoutDisplay::DisplayNone` (layout only), while
+  // native hosts hide views via `NodeVisuals.view.hidden`; mirror it so
+  // `display: none` subtrees do not keep painting at their stale frames.
+  let resolved_visuals : @FabricStyle.NodeVisuals = if resolved.layout.display ==
+    @Taffy.LayoutDisplay::DisplayNone &&
+    !resolved.visuals.view.hidden {
+    { ..resolved.visuals, view: { ..resolved.visuals.view, hidden: true } }
+  } else {
+    resolved.visuals
+  }
   let pan_tracking = style_state.active_pan_id == Some(live.id)
   let (effective_visuals, vpatch, vchanged, delegated_tr) = match host.motion {
     Some(_) => {
       style_state.transitions.remove_node(live.id)
-      let target_vis = resolved.visuals
+      let target_vis = resolved_visuals
       let (vp, vc) = @FabricStyle.diff_visuals(prev_visuals, target_vis)
       let tr = match prev_visuals {
         Some(_) if vc =>
@@ -663,15 +673,15 @@ fn[Node] resolve_single_styled_node(
           prev_visuals,
           resolve_effective_visual_transition(
             live.props,
-            resolved.visuals,
+            resolved_visuals,
             style_state.pending_tx_anim,
             style_state.reduce_motion,
             pan_tracking,
           ),
         ) {
-        (Some(_), Some(tr)) if resolved.visuals.transition is None =>
+        (Some(_), Some(tr)) if resolved_visuals.transition is None =>
           match tr {
-            Immediate => resolved.visuals
+            Immediate => resolved_visuals
             Timing(duration_ms~, delay_ms~, easing~) => {
               let spec : @TailwindTokens.TransitionSpec = match easing {
                 Spring(stiffness~, damping~, mass~) =>
@@ -683,7 +693,7 @@ fn[Node] resolve_single_styled_node(
                 _ => { duration_ms, delay_ms, spring: None, }
               }
               {
-                ..resolved.visuals,
+                ..resolved_visuals,
                 transition: Some(spec),
                 transition_property: Some("all"),
               }
@@ -695,13 +705,13 @@ fn[Node] resolve_single_styled_node(
                 spring: Some((stiffness, damping, mass)),
               }
               {
-                ..resolved.visuals,
+                ..resolved_visuals,
                 transition: Some(spec),
                 transition_property: Some("all"),
               }
             }
           }
-        _ => resolved.visuals
+        _ => resolved_visuals
       }
       let eff = style_state.transitions.sync_target(
         live.id,

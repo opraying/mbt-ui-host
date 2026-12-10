@@ -869,6 +869,10 @@ fn AppKitSurface::apply_visuals_on_node(
   let target = surface_target_view(node)
   if full || !(patch.hidden is Keep) {
     node.view.set_hidden(visuals.view.hidden)
+    match node.outer_shadow_layer {
+      Some(host) => host.set_hidden(visuals.view.hidden)
+      None => ()
+    }
   }
   if full || !(patch.opacity is Keep) {
     let op = if visuals.view.opacity < 0.0 {
