@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/json",
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
+  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
@@ -14,7 +15,7 @@ pub fn register_canvas_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Uni
 
 pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
-pub fn register_gpu_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+pub fn register_gpu_view(MockNativeHost, @UiHost.UiHostSession[Int32], on_surface_ready? : (MockGpuSurfaceEvent) -> Unit, on_surface_resize? : (MockGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> Unit
 
 pub fn register_video_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
@@ -23,6 +24,17 @@ pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Un
 // Errors
 
 // Types and methods
+pub(all) struct MockGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
+
 pub struct MockNativeHost {
   // private fields
 }

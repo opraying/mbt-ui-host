@@ -3,6 +3,26 @@
 /// bundle (`register_default_plugins`) for `MockNativeHost` (`native+js`).
 
 ///|
+/// Snapshot emitted when a `HostTesting` `ui:custom:gpu` surface becomes ready or resizes.
+pub(all) struct MockGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
+
+///|
+priv struct MockGpuCallbacks {
+  on_ready : ((MockGpuSurfaceEvent) -> Unit)?
+  on_resize : ((MockGpuSurfaceEvent) -> Unit)?
+  on_destroy : ((Int32, Int32) -> Unit)?
+}
+
+///|
 priv struct MockGpuState {
   id : Int32
   mut format : @UiGpu.GpuPixelFormat
@@ -30,7 +50,11 @@ fn mock_gpu_scale(st : MockGpuState) -> Double {
 }
 
 ///|
-fn mock_gpu_sync(st : MockGpuState, emit_events : Bool) -> Unit {
+fn mock_gpu_sync(
+  st : MockGpuState,
+  cbs : MockGpuCallbacks,
+  emit_events : Bool,
+) -> Unit {
   let (w, h) = @UiGpu.gpu_effective_size(
     st.layout_w,
     st.layout_h,
@@ -43,17 +67,40 @@ fn mock_gpu_sync(st : MockGpuState, emit_events : Bool) -> Unit {
   }
   let scale = mock_gpu_scale(st)
   let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
+  let was_first = !st.ready_emitted
   let changed = px_w != st.last_px_w || px_h != st.last_px_h
   if changed {
     st.last_px_w = px_w
     st.last_px_h = px_h
     st.resizes += 1
   }
+  st.ready_emitted = true
+  let surf_ev : MockGpuSurfaceEvent = {
+    host_node_id: st.id,
+    handle: st.handle,
+    width: w,
+    height: h,
+    pixel_width: px_w,
+    pixel_height: px_h,
+    scale,
+    format: st.format,
+  }
+  if was_first {
+    match cbs.on_ready {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
+  if changed {
+    match cbs.on_resize {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
   if emit_events {
     match st.emit {
       Some(emit) => {
-        if !st.ready_emitted {
-          st.ready_emitted = true
+        if was_first {
           emit(
             Custom("ready", [
               Num(px_w.to_double()),
@@ -85,8 +132,16 @@ fn mock_gpu_sync(st : MockGpuState, emit_events : Bool) -> Unit {
 pub fn register_gpu_view(
   host : MockNativeHost,
   session : @UiHost.UiHostSession[Int32],
+  on_surface_ready? : (MockGpuSurfaceEvent) -> Unit,
+  on_surface_resize? : (MockGpuSurfaceEvent) -> Unit,
+  on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> Unit {
   let states : Map[Int32, MockGpuState] = Map([])
+  let cbs : MockGpuCallbacks = {
+    on_ready: on_surface_ready,
+    on_resize: on_surface_resize,
+    on_destroy: on_surface_destroy,
+  }
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,
     @UiHostCore.HostCustomViewSpec::make(
@@ -217,14 +272,25 @@ pub fn register_gpu_view(
           _ => Err("unknown gpu command: \{name}")
         }
       },
-      destroy=fn(id) { states.remove(id) },
+      destroy=fn(id) {
+        match states.get(id) {
+          Some(st) => {
+            match cbs.on_destroy {
+              Some(cb) => cb(st.id, st.handle)
+              None => ()
+            }
+            states.remove(id)
+          }
+          None => ()
+        }
+      },
     ),
   )
   ignore(
     session.add_after_flush_hook(fn() {
       for _, st in states {
         if st.dirty {
-          mock_gpu_sync(st, true)
+          mock_gpu_sync(st, cbs, true)
         }
       }
     }),
@@ -241,6 +307,10 @@ pub fn register_gpu_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        match cbs.on_destroy {
+          Some(cb) => cb(st.id, st.handle)
+          None => ()
+        }
         st.emit = None
       }
       states.clear()

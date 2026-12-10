@@ -68,3 +68,55 @@ test "HostDom register_default_plugins drives canvas and gpu views together" {
   session.dispose()
   surface.close()
 }
+
+///|
+test "HostDom register_gpu_view fires surface lifecycle callbacks with element and handle" {
+  let bundle = make_mock_canvas_dom_js()
+  let doc : @Dom.Document = @JsRuntime.from_any(bundle.get_prop("doc"))
+  let container : @Dom.Element = @JsRuntime.from_any(
+    bundle.get_prop("container"),
+  )
+  let surface = DomNativeSurface::new(doc, container)
+  let session = @UiHost.UiHostSession::new(
+    surface.host_ops(),
+    use_engine_layout=false,
+  )
+  let lifecycle : Array[String] = []
+  register_gpu_view(
+    surface,
+    session,
+    on_surface_ready=fn(ev) {
+      lifecycle.push(
+        "ready:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_resize=fn(ev) {
+      lifecycle.push(
+        "resize:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_destroy=fn(id, handle) {
+      lifecycle.push("destroy:\{id}:\{handle}")
+    },
+  )
+
+  session.begin_batch()
+  let root = session.root_node().id
+  let gpu = session.create_node(Custom("gpu"))
+  session.set_raw_prop(gpu, "width", Num(120.0))
+  session.set_raw_prop(gpu, "height", Num(80.0))
+  session.set_raw_prop(gpu, "scale", Num(1.0))
+  session.set_raw_prop(gpu, "handle", Num(7.0))
+  session.insert_before(root, gpu)
+  session.end_batch()
+
+  let live_gpu = session.get_node(gpu).unwrap().node
+  session.dispose()
+  surface.close()
+
+  assert_eq(lifecycle, [
+    "ready:\{live_gpu}:7:120x80",
+    "resize:\{live_gpu}:7:120x80",
+    "destroy:\{live_gpu}:7",
+  ])
+}

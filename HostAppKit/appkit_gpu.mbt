@@ -13,6 +13,27 @@ fn to_mtl_pixel_format(fmt : @UiGpu.GpuPixelFormat) -> @Metal.MTLPixelFormat {
 }
 
 ///|
+/// Snapshot emitted when an AppKit `ui:custom:gpu` `CAMetalLayer` becomes ready or resizes.
+pub(all) struct AppKitGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  metal_layer : @QuartzCore.CAMetalLayer
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
+
+///|
+priv struct AppKitGpuCallbacks {
+  mut on_ready : ((AppKitGpuSurfaceEvent) -> Unit)?
+  mut on_resize : ((AppKitGpuSurfaceEvent) -> Unit)?
+  mut on_destroy : ((Int32, Int32) -> Unit)?
+}
+
+///|
 priv struct AppKitGpuState {
   id : Int32
   view : @AppKit.NSView
@@ -45,7 +66,11 @@ fn appkit_gpu_backing_scale(st : AppKitGpuState) -> Double {
 }
 
 ///|
-fn appkit_gpu_sync(st : AppKitGpuState, emit_events : Bool) -> Unit {
+fn appkit_gpu_sync(
+  st : AppKitGpuState,
+  cbs : AppKitGpuCallbacks,
+  emit_events : Bool,
+) -> Unit {
   let (w, h) = @UiGpu.gpu_effective_size(
     st.layout_w,
     st.layout_h,
@@ -75,15 +100,40 @@ fn appkit_gpu_sync(st : AppKitGpuState, emit_events : Bool) -> Unit {
     scale,
     st.size_cache,
   )
+  let was_first = !st.ready_emitted
+  let fire_resize = updated || st.resizes == 0
   if updated {
     st.resizes += 1
   }
+  st.ready_emitted = true
   let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
+  let surf_ev : AppKitGpuSurfaceEvent = {
+    host_node_id: st.id,
+    handle: st.handle,
+    metal_layer: st.metal_layer,
+    width: w,
+    height: h,
+    pixel_width: px_w,
+    pixel_height: px_h,
+    scale,
+    format: st.format,
+  }
+  if was_first {
+    match cbs.on_ready {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
+  if fire_resize {
+    match cbs.on_resize {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
   if emit_events {
     match st.emit {
       Some(emit) => {
-        if !st.ready_emitted {
-          st.ready_emitted = true
+        if was_first {
           emit(
             Custom("ready", [
               Num(px_w.to_double()),
@@ -92,7 +142,7 @@ fn appkit_gpu_sync(st : AppKitGpuState, emit_events : Bool) -> Unit {
             ]),
           )
         }
-        if updated || st.resizes == 0 {
+        if fire_resize {
           emit(
             Custom("resize", [
               Num(w),
@@ -113,6 +163,7 @@ fn appkit_gpu_sync(st : AppKitGpuState, emit_events : Bool) -> Unit {
 /// Handle to live `CAMetalLayer` instances managed by `register_gpu_view`.
 pub struct AppKitGpuRegistry {
   priv states : Map[Int32, AppKitGpuState]
+  priv cbs : AppKitGpuCallbacks
   priv has_device : Bool
 }
 
@@ -152,16 +203,44 @@ pub fn AppKitGpuRegistry::has_device(self : AppKitGpuRegistry) -> Bool {
 }
 
 ///|
+/// Update or install surface lifecycle callbacks on an already-registered
+/// `AppKitGpuRegistry` (intended for `caps_mount::GpuHost` wiring).
+pub fn AppKitGpuRegistry::set_surface_callbacks(
+  self : AppKitGpuRegistry,
+  on_ready? : (AppKitGpuSurfaceEvent) -> Unit,
+  on_resize? : (AppKitGpuSurfaceEvent) -> Unit,
+  on_destroy? : (Int32, Int32) -> Unit,
+) -> Unit {
+  if on_ready is Some(_) {
+    self.cbs.on_ready = on_ready
+  }
+  if on_resize is Some(_) {
+    self.cbs.on_resize = on_resize
+  }
+  if on_destroy is Some(_) {
+    self.cbs.on_destroy = on_destroy
+  }
+}
+
+///|
 /// Register the AppKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) on
 /// `session` backed by `surface`.
 pub fn register_gpu_view(
   surface : AppKitSurface,
   session : @UiHost.UiHostSession[Int32],
+  on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit,
+  on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit,
+  on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> AppKitGpuRegistry {
   let states : Map[Int32, AppKitGpuState] = Map([])
+  let cbs : AppKitGpuCallbacks = {
+    on_ready: on_surface_ready,
+    on_resize: on_surface_resize,
+    on_destroy: on_surface_destroy,
+  }
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
-  let registry : AppKitGpuRegistry = { states, has_device, }
+  let registry : AppKitGpuRegistry = { states, cbs, has_device }
 
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,
@@ -393,6 +472,10 @@ pub fn register_gpu_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            match cbs.on_destroy {
+              Some(cb) => cb(st.id, st.handle)
+              None => ()
+            }
             let layer = st.metal_layer.as_calayer()
             @QuartzCore.CATransaction::without_actions(fn() {
               layer.set_contents(None)
@@ -410,7 +493,7 @@ pub fn register_gpu_view(
     session.add_after_flush_hook(fn() {
       for _, st in states {
         if st.dirty {
-          appkit_gpu_sync(st, true)
+          appkit_gpu_sync(st, cbs, true)
         }
       }
     }),
@@ -433,6 +516,10 @@ pub fn register_gpu_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        match cbs.on_destroy {
+          Some(cb) => cb(st.id, st.handle)
+          None => ()
+        }
         let layer = st.metal_layer.as_calayer()
         layer.set_contents(None)
         layer.remove_from_superlayer()

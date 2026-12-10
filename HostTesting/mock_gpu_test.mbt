@@ -62,3 +62,48 @@ test "HostTesting register_default_plugins runs canvas and gpu views together" {
   assert_eq(session.run_op("clear", target_id=gpu), Ok(Bool(true)))
   session.dispose()
 }
+
+///|
+test "HostTesting register_gpu_view fires surface lifecycle callbacks across Native+JS" {
+  let host = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(host.host_ops())
+  let lifecycle : Array[String] = []
+  @HostTesting.register_gpu_view(
+    host,
+    session,
+    on_surface_ready=fn(ev) {
+      lifecycle.push(
+        "ready:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_resize=fn(ev) {
+      lifecycle.push(
+        "resize:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_destroy=fn(id, handle) {
+      lifecycle.push("destroy:\{id}:\{handle}")
+    },
+  )
+
+  session.begin_batch()
+  let root = session.root_node().id
+  let gpu = session.create_node(Custom("gpu"))
+  session.set_class(gpu, "w-[120px] h-[90px]")
+  session.set_raw_prop(gpu, "handle", Num(11.0))
+  session.insert_before(root, gpu)
+  session.end_batch()
+
+  let live_gpu = session.get_node(gpu).unwrap().node
+  session.begin_batch()
+  session.set_class(gpu, "w-[240px] h-[180px]")
+  session.end_batch()
+  session.dispose()
+
+  assert_eq(lifecycle, [
+    "ready:\{live_gpu}:11:120x90",
+    "resize:\{live_gpu}:11:120x90",
+    "resize:\{live_gpu}:11:240x180",
+    "destroy:\{live_gpu}:11",
+  ])
+}

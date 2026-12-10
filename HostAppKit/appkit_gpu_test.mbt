@@ -67,3 +67,52 @@ test "HostAppKit CAMetalLayer GPU plugin creates CAMetalLayer, tracks drawable s
   session.dispose()
   surface.close()
 }
+
+///|
+test "HostAppKit register_gpu_view fires surface lifecycle callbacks with CAMetalLayer and handle" {
+  let surface = @HostAppKit.AppKitSurface::new_headless(
+    width=400.0,
+    height=300.0,
+  )
+  let session = @UiHost.UiHostSession::new(surface.host_ops())
+  let lifecycle : Array[String] = []
+  let _ = @HostAppKit.register_gpu_view(
+    surface,
+    session,
+    on_surface_ready=fn(ev) {
+      lifecycle.push(
+        "ready:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_resize=fn(ev) {
+      lifecycle.push(
+        "resize:\{ev.host_node_id}:\{ev.handle}:\{ev.pixel_width}x\{ev.pixel_height}",
+      )
+    },
+    on_surface_destroy=fn(id, handle) {
+      lifecycle.push("destroy:\{id}:\{handle}")
+    },
+  )
+
+  session.begin_batch()
+  let root = session.root_node().id
+  let gpu = session.create_node(Custom("gpu"))
+  session.set_class(gpu, "w-[200px] h-[100px]")
+  session.set_raw_prop(gpu, "handle", Num(42.0))
+  session.insert_before(root, gpu)
+  session.end_batch()
+
+  let live_gpu = session.get_node(gpu).unwrap().node
+  session.begin_batch()
+  session.set_class(gpu, "w-[300px] h-[150px]")
+  session.end_batch()
+  session.dispose()
+  surface.close()
+
+  assert_eq(lifecycle, [
+    "ready:\{live_gpu}:42:200x100",
+    "resize:\{live_gpu}:42:200x100",
+    "resize:\{live_gpu}:42:300x150",
+    "destroy:\{live_gpu}:42",
+  ])
+}

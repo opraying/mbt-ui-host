@@ -13,6 +13,7 @@ import {
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
@@ -30,7 +31,7 @@ pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_default_plugins(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
-pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitGpuRegistry
+pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> AppKitGpuRegistry
 
 pub fn register_video_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitVideoRegistry
 
@@ -58,6 +59,19 @@ pub fn AppKitGpuRegistry::drawable_size_of(Self, Int32) -> (Double, Double)?
 pub fn AppKitGpuRegistry::has_device(Self) -> Bool
 pub fn AppKitGpuRegistry::metal_layer_of(Self, Int32) -> @QuartzCore.CAMetalLayer?
 pub fn AppKitGpuRegistry::node_count(Self) -> Int32
+pub fn AppKitGpuRegistry::set_surface_callbacks(Self, on_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
+
+pub(all) struct AppKitGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  metal_layer : @QuartzCore.CAMetalLayer
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
 
 pub struct AppKitSurface {
   // private fields

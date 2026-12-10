@@ -44,6 +44,27 @@ extern "js" fn dom_gpu_present_rgba_js(
   #|}
 
 ///|
+/// Snapshot emitted when a DOM `ui:custom:gpu` `<canvas>` becomes ready or resizes.
+pub(all) struct DomGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  element : @Dom.Element
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+}
+
+///|
+priv struct DomGpuCallbacks {
+  on_ready : ((DomGpuSurfaceEvent) -> Unit)?
+  on_resize : ((DomGpuSurfaceEvent) -> Unit)?
+  on_destroy : ((Int32, Int32) -> Unit)?
+}
+
+///|
 priv struct DomGpuState {
   id : Int32
   el : @Dom.Element
@@ -72,7 +93,11 @@ fn dom_gpu_scale(st : DomGpuState) -> Double {
 }
 
 ///|
-fn dom_gpu_sync(st : DomGpuState, emit_events : Bool) -> Unit {
+fn dom_gpu_sync(
+  st : DomGpuState,
+  cbs : DomGpuCallbacks,
+  emit_events : Bool,
+) -> Unit {
   let (w, h) = @UiGpu.gpu_effective_size(
     st.layout_w,
     st.layout_h,
@@ -91,17 +116,41 @@ fn dom_gpu_sync(st : DomGpuState, emit_events : Bool) -> Unit {
     px_h,
     @UiGpu.gpu_pixel_format_name(st.format),
   )
+  let was_first = !st.ready_emitted
   let changed = px_w != st.last_px_w || px_h != st.last_px_h
   if changed {
     st.last_px_w = px_w
     st.last_px_h = px_h
     st.resizes += 1
   }
+  st.ready_emitted = true
+  let surf_ev : DomGpuSurfaceEvent = {
+    host_node_id: st.id,
+    handle: st.handle,
+    element: st.el,
+    width: w,
+    height: h,
+    pixel_width: px_w,
+    pixel_height: px_h,
+    scale,
+    format: st.format,
+  }
+  if was_first {
+    match cbs.on_ready {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
+  if changed {
+    match cbs.on_resize {
+      Some(cb) => cb(surf_ev)
+      None => ()
+    }
+  }
   if emit_events {
     match st.emit {
       Some(emit) => {
-        if !st.ready_emitted {
-          st.ready_emitted = true
+        if was_first {
           emit(
             Custom("ready", [
               Num(px_w.to_double()),
@@ -133,8 +182,16 @@ fn dom_gpu_sync(st : DomGpuState, emit_events : Bool) -> Unit {
 pub fn register_gpu_view(
   surface : DomNativeSurface,
   session : @UiHost.UiHostSession[Int32],
+  on_surface_ready? : (DomGpuSurfaceEvent) -> Unit,
+  on_surface_resize? : (DomGpuSurfaceEvent) -> Unit,
+  on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> Unit {
   let states : Map[Int32, DomGpuState] = Map([])
+  let cbs : DomGpuCallbacks = {
+    on_ready: on_surface_ready,
+    on_resize: on_surface_resize,
+    on_destroy: on_surface_destroy,
+  }
   session.define_view(
     @UiGpu.GPU_VIEW_NAME,
     @UiHostCore.HostCustomViewSpec::make(
@@ -305,6 +362,10 @@ pub fn register_gpu_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            match cbs.on_destroy {
+              Some(cb) => cb(st.id, st.handle)
+              None => ()
+            }
             dom_canvas_clear_js(st.el.as_any())
             states.remove(id)
           }
@@ -317,7 +378,7 @@ pub fn register_gpu_view(
     session.add_after_flush_hook(fn() {
       for _, st in states {
         if st.dirty {
-          dom_gpu_sync(st, true)
+          dom_gpu_sync(st, cbs, true)
         }
       }
     }),
@@ -340,6 +401,10 @@ pub fn register_gpu_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        match cbs.on_destroy {
+          Some(cb) => cb(st.id, st.handle)
+          None => ()
+        }
         dom_canvas_clear_js(st.el.as_any())
         st.emit = None
       }
