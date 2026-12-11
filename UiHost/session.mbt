@@ -59,6 +59,7 @@ pub struct HostNode[Node] {
   priv mut propagated_z_index : Int32
   priv native_child_order : Array[Int32]
   priv mut sticky_child_count : Int32
+  priv mut sticky_pinned : Bool
   priv mut refresh_child_count : Int32
   priv mut vp_dep : Int32
   priv mut host_view_alive : Bool
@@ -403,6 +404,7 @@ pub fn[Node] UiHostSession::new(
     propagated_z_index: 0,
     native_child_order: [],
     sticky_child_count: 0,
+    sticky_pinned: false,
     refresh_child_count: 0,
     vp_dep: 0,
     host_view_alive: true,
@@ -2062,6 +2064,7 @@ pub fn[Node] UiHostSession::create_host_node(
     propagated_z_index: 0,
     native_child_order: [],
     sticky_child_count: 0,
+    sticky_pinned: false,
     refresh_child_count: 0,
     vp_dep: 0,
     host_view_alive: materialize,
@@ -2146,6 +2149,11 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   child.parent = Some(parent)
   if child.props.get("sticky") is Some(Sticky(true)) {
     parent.sticky_child_count += 1
+  }
+  if parent.sticky_child_count > 0 {
+    for c in parent.children {
+      c.sticky_pinned = false
+    }
   }
   if child.kind == RefreshControl {
     parent.refresh_child_count += 1
@@ -2648,17 +2656,37 @@ pub fn[Node] UiHostSession::destroy_node(
 }
 
 ///|
+
+///|
+fn is_mutable_native_prop(kind : @UiHostCore.NativeKind, key : String) -> Bool {
+  if is_controlled_prop_key(kind, key) {
+    return true
+  }
+  if kind is Custom(_) {
+    return true
+  }
+  key == "scroll_offset_x" || key == "scroll_offset_y"
+}
+
+///|
 pub fn[Node] UiHostSession::set_prop_on_node(
   self : UiHostSession[Node],
   live : HostNode[Node],
   key : String,
   prop : @UiHostCore.HostProp,
 ) -> Unit {
+  if !is_mutable_native_prop(live.kind, key) &&
+    live.props.get(key) == Some(prop) {
+    return
+  }
   self.batch_nodes_patched.val += 1
   match prop {
     Sticky(next_sticky) => {
       let was_sticky = live.props.get("sticky") is Some(Sticky(true))
       live.props[key] = prop
+      if !next_sticky {
+        live.sticky_pinned = false
+      }
       if was_sticky != next_sticky {
         match live.parent {
           Some(p) =>
@@ -2814,7 +2842,8 @@ pub fn[Node] UiHostSession::set_prop_on_node(
     }
   }
   let skip_layout_prop_dirty = match prop {
-    ClassName(_) | Chrome(_) | CustomProp(_, _) => true
+    ClassName(_) | Chrome(_) => true
+    CustomProp(_, _) => !(live.kind is Custom(_))
     _ => false
   }
   if !skip_layout_prop_dirty {
@@ -2879,10 +2908,13 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   key : String,
 ) -> Unit {
   self.batch_nodes_patched.val += 1
-  if key == "sticky" && live.props.get("sticky") is Some(Sticky(true)) {
-    match live.parent {
-      Some(p) if p.sticky_child_count > 0 => p.sticky_child_count -= 1
-      _ => ()
+  if key == "sticky" {
+    live.sticky_pinned = false
+    if live.props.get("sticky") is Some(Sticky(true)) {
+      match live.parent {
+        Some(p) if p.sticky_child_count > 0 => p.sticky_child_count -= 1
+        _ => ()
+      }
     }
   }
   live.props.remove(key)

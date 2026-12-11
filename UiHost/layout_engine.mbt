@@ -734,7 +734,9 @@ fn[Node] sync_style_node(
         live.leaf_baseline_cache = None
       }
       if live.content_dirty {
-        if !live.kind.is_container() || live.kind == Popover {
+        if !live.kind.is_container() ||
+          live.kind == Popover ||
+          (live.kind is Custom(_) && live.children.is_empty()) {
           engine.tree.set_node_context(
             lid,
             Some(@Taffy.LeafContext::new(text=leaf_context_text(live))),
@@ -999,8 +1001,35 @@ fn[Node] measure_live_node(
         (Some(w), Some(h)) => (w, h)
         _ =>
           match host.custom_views.get(name) {
-            Some(spec) if live.children.is_empty() =>
-              (spec.measure_leaf)(live.node, parent_w, parent_h)
+            Some(spec) if live.children.is_empty() => {
+              let ew = match parent_w {
+                Some(v) => v.max(0.0)
+                None => -1.0
+              }
+              let eh = match parent_h {
+                Some(v) => v.max(0.0)
+                None => -1.0
+              }
+              let found = if bypass_cache {
+                None
+              } else {
+                leaf_measure_cache_get(live, ew, eh)
+              }
+              match found {
+                Some(cached) => cached
+                None => {
+                  let measured = (spec.measure_leaf)(
+                    live.node,
+                    parent_w,
+                    parent_h,
+                  )
+                  if !bypass_cache {
+                    leaf_measure_cache_put(live, ew, eh, measured)
+                  }
+                  measured
+                }
+              }
+            }
             _ => (pad_w, pad_h)
           }
       }
@@ -1693,21 +1722,26 @@ fn[Node] apply_scroll_sticky_headers(
       )
     }
     if desired > nat_start {
-      (host.bring_to_front)(scroll_live.node, child.node)
-      if scroll_live.has_custom_z_order {
-        let ord = scroll_live.native_child_order
-        let mut idx = -1
-        for k in 0..<ord.length() {
-          if ord[k] == child.id {
-            idx = k
-            break
+      if !child.sticky_pinned || scroll_live.z_order_dirty {
+        (host.bring_to_front)(scroll_live.node, child.node)
+        if scroll_live.has_custom_z_order {
+          let ord = scroll_live.native_child_order
+          let mut idx = -1
+          for k in 0..<ord.length() {
+            if ord[k] == child.id {
+              idx = k
+              break
+            }
+          }
+          if idx >= 0 && idx < ord.length() - 1 {
+            ignore(ord.remove(idx))
+            ord.push(child.id)
           }
         }
-        if idx >= 0 && idx < ord.length() - 1 {
-          ignore(ord.remove(idx))
-          ord.push(child.id)
-        }
+        child.sticky_pinned = true
       }
+    } else {
+      child.sticky_pinned = false
     }
   }
 }
@@ -3259,7 +3293,7 @@ fn[Node] make_taffy_layout_driver(
         mark_node_layout_dirty(live)
         eng.needs_layout = true
       }
-      if is_layout_content_prop(k) {
+      if is_layout_content_prop(k) || live.kind is Custom(_) {
         live.content_dirty = true
         mark_node_layout_dirty(live)
         eng.needs_layout = true

@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.37
+
+- Perf (`UiHost/layout_engine.mbt`): cache leaf measurements for `Custom(name)` views in `leaf_measure_cache` (with invalidation on `Custom` prop changes) and deduplicate redundant `(host.bring_to_front)` calls for already-pinned scroll sticky headers.
+- Perf (`UiHost/system_view_fallback.mbt`): add 1-entry MRU lookup cache for `SystemFallbackState` callbacks and reuse cached part measurements in `set_frame` until props change.
+- Perf (`UiHost/session.mbt`): add equality guard in `set_prop_on_node` for unchanged immutable props (preserving controlled props, custom views, and scroll offsets).
+- Deps: align `reactive@0.1.6`, `taffy@0.3.14`, `fabric@0.5.23`, `objc2@0.9.7`, `linux@0.1.12`, `jni@0.1.13`, `win32@0.1.19`, `host-value@0.2.0`.
+
 ## 0.1.35
 
 - Feat: add frame-to-frame layout stability audit gate in `HostTesting/sizes_steady.mbt`:

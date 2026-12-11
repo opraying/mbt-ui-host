@@ -36,6 +36,7 @@ priv struct SystemFallbackState[Node] {
   mut applying : Bool
   mut pad_w : Double
   mut pad_h : Double
+  mut cached_part_sizes : Array[(Double, Double)]?
 }
 
 ///|
@@ -57,6 +58,25 @@ fn[Node] find_system_fallback(
     }
   }
   None
+}
+
+///|
+fn[Node] find_system_fallback_cached(
+  entries : Array[SystemFallbackState[Node]],
+  last : Ref[SystemFallbackState[Node]?],
+  node : Node,
+) -> SystemFallbackState[Node]? {
+  match last.val {
+    Some(st) if physical_equal(st.outer, node) => return Some(st)
+    _ => ()
+  }
+  match find_system_fallback(entries, node) {
+    Some(st) => {
+      last.val = Some(st)
+      Some(st)
+    }
+    None => None
+  }
 }
 
 ///|
@@ -200,6 +220,7 @@ fn[Node] create_system_fallback(
     applying: false,
     pad_w: 0.0,
     pad_h: 0.0,
+    cached_part_sizes: None,
   }
   entries.push(st)
   fn add_part(
@@ -307,6 +328,7 @@ fn[Node] apply_system_fallback_prop(
   st : SystemFallbackState[Node],
   prop : @UiHostCore.HostProp,
 ) -> Unit {
+  st.cached_part_sizes = None
   match (name, prop) {
     (_, Disabled(b)) => {
       st.disabled = b
@@ -424,14 +446,17 @@ fn[Node] measure_system_fallback(
     _ => {
       let mut w = 0.0
       let mut h = 0.0
+      let sizes : Array[(Double, Double)] = []
       for i, part in st.parts {
         let (pw, ph) = fallback_part_size(host, name, i, part)
+        sizes.push((pw, ph))
         if i > 0 {
           w += SYSTEM_FALLBACK_GAP
         }
         w += pw
         h = h.max(ph)
       }
+      st.cached_part_sizes = Some(sizes)
       (w, h)
     }
   }
@@ -451,9 +476,16 @@ fn[Node] layout_system_fallback(
     "glass_view" => ()
     "stepper" | "color_well" => {
       // Part 1 (stepper value label / color hex field) absorbs the slack.
-      let sizes = st.parts.mapi(fn(i, part) {
-        fallback_part_size(host, name, i, part)
-      })
+      let sizes = match st.cached_part_sizes {
+        Some(cached) if cached.length() == st.parts.length() => cached
+        _ => {
+          let measured = st.parts.mapi(fn(i, part) {
+            fallback_part_size(host, name, i, part)
+          })
+          st.cached_part_sizes = Some(measured)
+          measured
+        }
+      }
       let mut fixed = 0.0
       for i, sz in sizes {
         if i != 1 {
@@ -494,34 +526,39 @@ pub fn[Node] system_view_fallback_spec(
 ) -> @UiHostCore.HostCustomViewSpec[Node]? {
   guard @UiHostCore.is_system_view(name) else { return None }
   let entries : Array[SystemFallbackState[Node]] = []
+  let last : Ref[SystemFallbackState[Node]?] = Ref(None)
   Some(
     @UiHostCore.HostCustomViewSpec::make(
       create=fn() { create_system_fallback(host, name, entries) },
       attach=fn(node, emit) {
-        match find_system_fallback(entries, node) {
+        match find_system_fallback_cached(entries, last, node) {
           Some(st) => st.emit = Some(emit)
           None => ()
         }
       },
       set_prop=fn(node, prop) {
-        match find_system_fallback(entries, node) {
+        match find_system_fallback_cached(entries, last, node) {
           Some(st) => apply_system_fallback_prop(host, name, st, prop)
           None => ()
         }
       },
       measure_leaf=fn(node, avail_w, avail_h) {
-        match find_system_fallback(entries, node) {
+        match find_system_fallback_cached(entries, last, node) {
           Some(st) => measure_system_fallback(host, name, st, avail_w, avail_h)
           None => (0.0, 0.0)
         }
       },
       set_frame=fn(node, _x, _y, w, h) {
-        match find_system_fallback(entries, node) {
+        match find_system_fallback_cached(entries, last, node) {
           Some(st) => layout_system_fallback(host, name, st, w, h)
           None => ()
         }
       },
       destroy=fn(node) {
+        match last.val {
+          Some(l) if physical_equal(l.outer, node) => last.val = None
+          _ => ()
+        }
         for i, st in entries {
           if physical_equal(st.outer, node) {
             for part in st.parts {
@@ -529,6 +566,7 @@ pub fn[Node] system_view_fallback_spec(
               (host.destroy_node)(part)
             }
             st.parts.clear()
+            st.cached_part_sizes = None
             st.emit = None
             ignore(entries.remove(i))
             break
