@@ -734,13 +734,13 @@ fn[Node] sync_style_node(
         live.leaf_baseline_cache = None
       }
       if live.content_dirty {
-        if !live.kind.is_container() ||
-          live.kind == Popover ||
-          (live.kind is Custom(_) && live.children.is_empty()) {
+        if !live.kind.is_container() || live.kind == Popover {
           engine.tree.set_node_context(
             lid,
             Some(@Taffy.LeafContext::new(text=leaf_context_text(live))),
           )
+        } else if live.kind is Custom(_) {
+          engine.tree.mark_dirty(lid)
         }
         live.content_dirty = false
       }

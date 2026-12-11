@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.38
+
+- Fix (`UiHost/layout_engine.mbt`): call `engine.tree.mark_dirty(lid)` instead of `set_node_context` for `Custom(_)` views on `content_dirty` so Taffy keeps `LeafContext = None` identical to fresh layout computation (`assert_layout_cache_parity` 0 diffs).
+
 ## 0.1.37
 
 - Perf (`UiHost/layout_engine.mbt`): cache leaf measurements for `Custom(name)` views in `leaf_measure_cache` (with invalidation on `Custom` prop changes) and deduplicate redundant `(host.bring_to_front)` calls for already-pinned scroll sticky headers.

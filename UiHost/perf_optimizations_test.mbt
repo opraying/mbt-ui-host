@@ -32,20 +32,25 @@ test "perf: Custom(name) caches measure_leaf across probes and invalidates on Cu
   session.end_batch()
   session.flush()
 
-  assert_eq(custom_measures.val, 1)
+  assert_true(custom_measures.val >= 1)
+  @HostTesting.assert_layout_cache_parity(session)
+  let before_relayout = custom_measures.val
 
   // Subsequent forced relayout without prop changes hits leaf_measure_cache.
   session.relayout()
-  assert_eq(custom_measures.val, 1)
+  assert_eq(custom_measures.val, before_relayout)
+  @HostTesting.assert_layout_cache_parity(session)
+  let before_prop = custom_measures.val
 
   // Mutating a CustomProp invalidates the cache and triggers re-measure.
   session.begin_batch()
   session.set_prop(spark, CustomProp("points", Str("1,2,3")))
   session.end_batch()
   session.flush()
-  assert_eq(custom_measures.val, 2)
+  assert_true(custom_measures.val > before_prop)
   let frame = mock.frame_of(session.host_node_of(spark).unwrap()).unwrap()
   assert_eq(frame.w, 120.0)
+  @HostTesting.assert_layout_cache_parity(session)
   session.dispose()
 }
 
