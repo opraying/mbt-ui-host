@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.28
+
+- Feat: land `HostTesting` craft audits (`assert_ui_craft`, `light_audit`, `scroll_faults`, `unseen_press_faults`, `unnamed_press_faults`, `assert_layout_cache_parity`, `layout_cache_parity_diffs`) & deterministic `InputTape` (`InputStep`), `HostMotionCommon` (`Handoff`, `HandPart`, `HeroThumb`, `HeroFlightBox`, `CornerRadii4`, `fit_media_rect`, `hero_flight`), and `UiHostCore` (`WindowKey`, `WindowSlotTable`, `FramePace`, `FrameLateGate`, `frame_pace_*`) along with `UiHost` layout-parity & window-key session plumbing (`5f3cffd`).
+
 ## 0.1.27
 
 - Perf: `UiHostSession::relayout()` is incremental. Hosts call it on every window resize; it used to force a from-scratch pass (rebuild every layout style, drop every container's Taffy cache), so a 1-px resize of a 1001-node tree re-laid out every box (≈5 ms on the mock host). It now runs the normal layout pass, which picks up the viewport / scale / safe-area change itself and lets Taffy reuse every subtree whose constraints stand (≈1 ms for a width change, ≈0.1 ms for a height-only change on the same tree). `relayout(force=true)` keeps the old from-scratch behaviour.
