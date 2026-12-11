@@ -90,6 +90,7 @@ pub struct AppKitSurface {
   // private fields
 }
 pub fn AppKitSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn AppKitSurface::bounds_mirror_layers_of(Self, Int32) -> Array[@QuartzCore.CALayer]
 pub fn AppKitSurface::capture_window_composited_png(Self, String) -> Bool
 pub fn AppKitSurface::capture_window_png(Self, String) -> Bool
 pub fn AppKitSurface::click_testid(Self, String) -> Bool

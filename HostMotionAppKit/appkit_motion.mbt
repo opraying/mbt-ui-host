@@ -31,6 +31,7 @@ pub impl Show for MotionStats with fn output(self, logger) {
 pub struct AppKitMotion {
   surface : @HostAppKit.AppKitSurface
   backend : @MotionCa.CABackend
+  priv mut mirror_clock_origin : Double?
   priv mut frame_anims : Int32
   priv mut visual_anims : Int32
   priv mut enter_anims : Int32
@@ -90,6 +91,7 @@ pub fn AppKitMotion::attach(
   let host : AppKitMotion = {
     surface,
     backend,
+    mirror_clock_origin: clock_origin,
     frame_anims: 0,
     visual_anims: 0,
     enter_anims: 0,
@@ -97,6 +99,17 @@ pub fn AppKitMotion::attach(
   }
   surface.set_motion_ops(Some(host.motion_ops()))
   host
+}
+
+///|
+/// Override or clear the frozen test clock origin for both the main backend
+/// and auxiliary `Bounds` mirror decoration layers (`None` = live window clock).
+pub fn AppKitMotion::set_clock_origin(
+  self : AppKitMotion,
+  clock_origin : Double?,
+) -> Unit {
+  self.mirror_clock_origin = clock_origin
+  self.backend.set_clock_origin(clock_origin)
 }
 
 ///|
@@ -136,6 +149,26 @@ pub fn AppKitMotion::motion_ops(
       if !changes.is_empty() {
         self.frame_anims += 1
         self.backend.apply(node_id, changes)
+        let bounds_changes = changes.filter(fn(ch) { ch.channel is Bounds })
+        if !bounds_changes.is_empty() {
+          let mirrors = self.surface.bounds_mirror_layers_of(node_id)
+          if !mirrors.is_empty() {
+            let mirror_backend = @MotionCa.CABackend::new(
+              fn(i, _ch) {
+                let idx = i.to_int()
+                if idx >= 0 && idx < mirrors.length() {
+                  Some(mirrors[idx])
+                } else {
+                  None
+                }
+              },
+              clock_origin?=self.mirror_clock_origin,
+            )
+            for idx in 0..<mirrors.length() {
+              mirror_backend.apply(idx, bounds_changes)
+            }
+          }
+        }
       }
     },
     animate_visuals=fn(node_id, prev_vis, next_vis, patch, tr) {
@@ -180,6 +213,13 @@ pub fn AppKitMotion::motion_ops(
       )
       if changes.is_empty() {
         return false
+      }
+      if self.surface.view_of(node_id) is Some(view) {
+        if view.layer() is Some(layer) {
+          @QuartzCore.CATransaction::without_actions(fn() {
+            layer.set_z_position(-100.0)
+          })
+        }
       }
       let accepted = self.backend.retire(node_id, changes, finalize)
       if accepted {

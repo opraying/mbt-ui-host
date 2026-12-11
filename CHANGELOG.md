@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.39
+
+- Fix (`UiHost/session.mbt`): convert exited `matched_geometry` presentation frames into root-space coordinates recursively (`record_engine_matched_exits` + `parent_abs_origin`) before detaching so cross-container FLIP transitions start from the true ancestor-offset frame instead of `(0, 0)`.
+- Feat (`UiHost/session.mbt`): add `UiHostSession::presentation_frame_of` and `UiHostSession::animate_frame_imperative` to expose unified root-space frame reads and imperative compositor forwarding.
+- Fix (`HostAppKit`, `HostMotionAppKit`): add `AppKitSurface::bounds_mirror_layers_of`, `AppKitMotion::set_clock_origin`, synchronized `Bounds` residual animations across `clip_container`/`backdrop_view`/`border_box`/`cover_layer`, and `zPosition = -100.0` recession for retiring views.
+
 ## 0.1.38
 
 - Fix (`UiHost/layout_engine.mbt`): call `engine.tree.mark_dirty(lid)` instead of `set_node_context` for `Custom(_)` views on `content_dirty` so Taffy keeps `LeafContext = None` identical to fresh layout computation (`assert_layout_cache_parity` 0 diffs).

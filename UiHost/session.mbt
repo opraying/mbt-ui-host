@@ -2231,12 +2231,57 @@ pub fn[Node] UiHostSession::insert_before(
 }
 
 ///|
+fn[Node] record_engine_matched_exits(
+  m : @UiHostCore.HostMotionOps[Node],
+  d : LayoutDriver[Node],
+  cur : HostNode[Node],
+  parent_abs_x : Double,
+  parent_abs_y : Double,
+) -> Unit {
+  if !cur.host_view_alive || cur.disposed {
+    return
+  }
+  let local_rect = match (m.presentation_frame)(cur.node) {
+    Some(rect) => Some(rect)
+    None => cur.last_frame
+  }
+  match (node_matched_geometry_spec(cur.props), local_rect) {
+    (Some((gid, _)), Some(lr)) =>
+      (d.record_matched_exit)(
+        gid,
+        @Taffy.Rect::new(
+          x=lr.x + parent_abs_x,
+          y=lr.y + parent_abs_y,
+          w=lr.w,
+          h=lr.h,
+        ),
+      )
+    _ => ()
+  }
+  if !cur.children.is_empty() {
+    let (next_abs_x, next_abs_y) = match local_rect {
+      Some(lr) => (parent_abs_x + lr.x, parent_abs_y + lr.y)
+      None => (parent_abs_x, parent_abs_y)
+    }
+    for child in cur.children {
+      record_engine_matched_exits(m, d, child, next_abs_x, next_abs_y)
+    }
+  }
+}
+
+///|
 pub fn[Node] UiHostSession::remove_child_nodes(
   self : UiHostSession[Node],
   parent : HostNode[Node],
   child : HostNode[Node],
 ) -> Unit {
   self.host_dirty = true
+  let child_parent_origin = if child.host_view_alive &&
+    !self.style_state.reduce_motion {
+    Some(parent_abs_origin(child))
+  } else {
+    None
+  }
   let same_parent = match child.parent {
     Some(old_p) => old_p.id == parent.id
     None => false
@@ -2274,15 +2319,10 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   }
   if child.host_view_alive && !self.style_state.reduce_motion {
     match (self.host.motion, self.layout_driver, self.host_flip) {
-      (Some(m), Some(d), _) =>
-        match node_matched_geometry_spec(child.props) {
-          Some((gid, _)) =>
-            match (m.presentation_frame)(child.node) {
-              Some(rect) => (d.record_matched_exit)(gid, rect)
-              None => ()
-            }
-          None => ()
-        }
+      (Some(m), Some(d), _) => {
+        let (ax, ay) = child_parent_origin.unwrap_or((0.0, 0.0))
+        record_engine_matched_exits(m, d, child, ax, ay)
+      }
       (Some(m), None, Some(hf)) => record_host_matched_exits(m, hf, child)
       _ => ()
     }
@@ -2333,6 +2373,13 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   }
   guard node_presence_exit_spec(live.props) is Some((fx, ptr_opt)) else {
     return false
+  }
+  match self.layout_driver {
+    Some(d) => {
+      let (ax, ay) = parent_abs_origin(live)
+      record_engine_matched_exits(m, d, live, ax, ay)
+    }
+    None => ()
   }
   let (vtr, _) = node_view_motion_transition(live.props)
   let exit_tr = ptr_opt.unwrap_or(
@@ -2403,17 +2450,9 @@ pub fn[Node] UiHostSession::will_retire_host_node(
     cur.tracked_states = 0U
     update_node_vp_dep(self.style_state, cur, VP_DEP_NONE)
     self.style_state.animated_overrides.remove(cur.id)
-    match (self.layout_driver, self.host_flip) {
-      (Some(d), _) =>
-        match node_matched_geometry_spec(cur.props) {
-          Some((gid, _)) =>
-            match (m.presentation_frame)(cur.node) {
-              Some(rect) => (d.record_matched_exit)(gid, rect)
-              None => ()
-            }
-          None => ()
-        }
-      (None, Some(hf)) => record_host_matched_exits(m, hf, cur)
+    match self.host_flip {
+      Some(hf) if self.layout_driver is None =>
+        record_host_matched_exits(m, hf, cur)
       _ => ()
     }
     cur.disposed = true
@@ -4316,4 +4355,59 @@ pub fn[Node] UiHostSession::resolved_visual_colors(
   }
   let fg = composite_rgba_over(raw_fg, bg, opacity)
   Some((fg, bg, chrome_mode))
+}
+
+///|
+/// Return `node_id`'s live root-space presentation frame (combining
+/// `HostMotionOps::presentation_frame` with ancestor layout origins when present).
+pub fn[Node] UiHostSession::presentation_frame_of(
+  self : UiHostSession[Node],
+  node_id : Int32,
+) -> @Taffy.Rect? {
+  guard self.nodes_by_id.get(node_id) is Some(live) else { return None }
+  if live.disposed || !live.host_view_alive {
+    return None
+  }
+  let local_rect = match self.host.motion {
+    Some(m) =>
+      match (m.presentation_frame)(live.node) {
+        Some(r) => Some(r)
+        None => live.last_frame
+      }
+    None => live.last_frame
+  }
+  match (self.layout_driver, local_rect) {
+    (Some(_), Some(r)) => {
+      let (ax, ay) = parent_abs_origin(live)
+      Some(@Taffy.Rect::new(x=r.x + ax, y=r.y + ay, w=r.w, h=r.h))
+    }
+    (_, rect) => rect
+  }
+}
+
+///|
+/// Forward an imperative frame transition (`from_rect -> to_rect`) directly
+/// through the attached `opraying/motion` compositor (`HostMotionOps::animate_frame`).
+/// Returns `false` when `reduce_motion` is active or no compositor is attached.
+pub fn[Node] UiHostSession::animate_frame_imperative(
+  self : UiHostSession[Node],
+  node_id : Int32,
+  from_rect : @Taffy.Rect,
+  to_rect : @Taffy.Rect,
+  transition : @UiHostCore.AnimTransition,
+) -> Bool {
+  if self.disposed.val || self.style_state.reduce_motion {
+    return false
+  }
+  guard self.nodes_by_id.get(node_id) is Some(live) else { return false }
+  if live.disposed || !live.host_view_alive {
+    return false
+  }
+  match self.host.motion {
+    Some(m) => {
+      (m.animate_frame)(live.node, from_rect, to_rect, transition)
+      true
+    }
+    None => false
+  }
 }

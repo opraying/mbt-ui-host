@@ -632,6 +632,48 @@ pub fn AppKitSurface::surface_view_of(
 }
 
 ///|
+/// Return distinct auxiliary decoration `CALayer`s (excluding `node.view.layer`)
+/// whose `bounds.size` should animate in lockstep with `node.view`'s `Bounds`
+/// FLIP transitions (`clip_container`, `backdrop_view`, `border_box`, `cover_layer`).
+pub fn AppKitSurface::bounds_mirror_layers_of(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> Array[@QuartzCore.CALayer] {
+  guard self.nodes.get(node_id) is Some(node) else { return [] }
+  let out : Array[@QuartzCore.CALayer] = []
+  let seen : Array[Int64] = []
+  if node.view.layer() is Some(main_layer) {
+    seen.push(main_layer.as_object().raw_ptr().addr())
+  }
+  fn push_view_layer(v : @AppKit.NSView) -> Unit {
+    if v.ensure_layer() is Some(l) {
+      let addr = l.as_object().raw_ptr().addr()
+      if !seen.contains(addr) {
+        seen.push(addr)
+        out.push(l)
+      }
+    }
+  }
+  if node.clip_container is Some(cc) {
+    push_view_layer(cc)
+  }
+  if node.backdrop_view is Some(bv) {
+    push_view_layer(bv)
+  }
+  if node.border_box is Some(bx) {
+    push_view_layer(bx.as_nsview())
+  }
+  if node.cover_layer is Some(cl) {
+    let addr = cl.as_object().raw_ptr().addr()
+    if !seen.contains(addr) {
+      seen.push(addr)
+      out.push(cl)
+    }
+  }
+  out
+}
+
+///|
 /// Register a custom native view implementation (`define_view`) for `NativeKind::Custom(name)`.
 pub fn AppKitSurface::define_view(
   self : AppKitSurface,

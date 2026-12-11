@@ -125,6 +125,7 @@ pub fn[Node] UiHostSession::add_dispose_hook(Self[Node], () -> Unit) -> Unit
 pub fn[Node] UiHostSession::add_global_event_sink(Self[Node], (Int32, @UiHostCore.HostEvent) -> Unit) -> () -> Unit
 pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool
 pub fn[Node] UiHostSession::anim_registry(Self[Node]) -> @UiHostCore.AnimRegistry
+pub fn[Node] UiHostSession::animate_frame_imperative(Self[Node], Int32, @Taffy.Rect, @Taffy.Rect, @UiHostCore.AnimTransition) -> Bool
 pub fn[Node] UiHostSession::attach_anim_value(Self[Node], @UiHostCore.AnimValue) -> Unit
 pub fn[Node] UiHostSession::audit_layout_tree(Self[Node], tolerance? : Double) -> LayoutAuditReport
 pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit
@@ -173,6 +174,7 @@ pub fn[Node] UiHostSession::node_count(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::node_kind_of(Self[Node], Int32) -> @UiHostCore.NativeKind?
 pub fn[Node] UiHostSession::node_testid_of(Self[Node], Int32) -> String?
 pub fn[Node] UiHostSession::parent_of(Self[Node], Int32) -> Int32?
+pub fn[Node] UiHostSession::presentation_frame_of(Self[Node], Int32) -> @Taffy.Rect?
 pub fn[Node] UiHostSession::recycle_pool_stats(Self[Node]) -> RecyclePoolStats
 pub fn[Node] UiHostSession::register_op(Self[Node], String, (Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String]) -> Unit
 pub fn[Node] UiHostSession::register_op_namespace(Self[Node], String, (String, Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String]) -> Unit
