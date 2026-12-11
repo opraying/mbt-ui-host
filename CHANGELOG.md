@@ -4,13 +4,18 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.29
+
+- Deps: `opraying/taffy` 0.3.13 (flexbox skips the hypothetical cross-size probe of stretched items in a single-line container with a definite cross size: a padded row in a fixed-width column is laid out 3 times per pass instead of 6).
+- Docs: corrected the 0.1.27 numbers below. The ≈1 ms / ≈0.1 ms figures came from a probe that alternated between two sizes and so hit Taffy's cache; a resize to a new width still re-lays out every box whose width changed. Measured on the holt layout bench (1001 nodes, mock host): a 1-px width resize went from 5.16 ms (forced pass) to 4.35 ms (incremental).
+
 ## 0.1.28
 
 - Feat: land `HostTesting` craft audits (`assert_ui_craft`, `light_audit`, `scroll_faults`, `unseen_press_faults`, `unnamed_press_faults`, `assert_layout_cache_parity`, `layout_cache_parity_diffs`) & deterministic `InputTape` (`InputStep`), `HostMotionCommon` (`Handoff`, `HandPart`, `HeroThumb`, `HeroFlightBox`, `CornerRadii4`, `fit_media_rect`, `hero_flight`), and `UiHostCore` (`WindowKey`, `WindowSlotTable`, `FramePace`, `FrameLateGate`, `frame_pace_*`) along with `UiHost` layout-parity & window-key session plumbing (`5f3cffd`).
 
 ## 0.1.27
 
-- Perf: `UiHostSession::relayout()` is incremental. Hosts call it on every window resize; it used to force a from-scratch pass (rebuild every layout style, drop every container's Taffy cache), so a 1-px resize of a 1001-node tree re-laid out every box (≈5 ms on the mock host). It now runs the normal layout pass, which picks up the viewport / scale / safe-area change itself and lets Taffy reuse every subtree whose constraints stand (≈1 ms for a width change, ≈0.1 ms for a height-only change on the same tree). `relayout(force=true)` keeps the old from-scratch behaviour.
+- Perf: `UiHostSession::relayout()` is incremental. Hosts call it on every window resize; it used to force a from-scratch pass (rebuild every layout style, drop every container's Taffy cache), so a 1-px resize of a 1001-node tree re-laid out every box (≈5 ms on the mock host). It now runs the normal layout pass, which picks up the viewport / scale / safe-area change itself and lets Taffy reuse every subtree whose constraints stand (see 0.1.29 for measured numbers). `relayout(force=true)` keeps the old from-scratch behaviour.
 - Deps: `opraying/taffy` 0.3.12 (a fixed-size Flex / Block container without parent-relative lengths is a cache hit when only its parent resizes, so its subtree is not laid out again).
 
 ## 0.1.26
