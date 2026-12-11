@@ -954,3 +954,62 @@ test "Wave4.2 regression: scroll_into_view does not replay stale pending_reveals
   session.dispose()
   surface.close()
 }
+
+///|
+test "AXPress: RowButton accessibilityPerformPress and Space keyDown emit Press" {
+  let win = make_vibrant_window(
+    title="AXPress",
+    width=640.0,
+    height=360.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  let btn_events : Array[@UiHostCore.HostEvent] = []
+
+  session.begin_batch()
+  let col = session.create_node(VStack)
+  session.set_class(col, "w-full h-full p-4 gap-3 bg-white")
+  let btn = session.create_node(RowButton)
+  session.set_prop(btn, TestId("ax-press-btn"))
+  session.set_class(btn, "w-[220px] h-[32px] bg-slate-100 rounded-md")
+  session.set_event_listener(btn, Some(fn(ev) { btn_events.push(ev) }))
+  let lbl = session.create_node(Label)
+  session.set_prop(lbl, Text("Press me"))
+  session.insert_before(session.root_node().id, col)
+  session.insert_before(col, btn)
+  session.insert_before(btn, lbl)
+  session.end_batch()
+
+  // Assistive-tech activation path: the custom interactive view must
+  // answer accessibilityPerformPress by synthesizing a press cycle.
+  let btn_view = surface
+    .view_of(surface.node_by_testid("ax-press-btn").unwrap())
+    .unwrap()
+  let ax = @AppKit.NSAccessibility::from_object(btn_view.as_object())
+  assert_true(ax.accessibility_perform_press())
+  assert_true(btn_events.contains(Press))
+
+  // Keyboard activation: focused RowButton + Space keyDown presses too.
+  btn_events.clear()
+  ignore(win.make_first_responder(Some(btn_view.as_nsresponder())))
+  match
+    @AppKit.NSEvent::key_event_with_type(
+      @AppKit.NSEventType::key_down(),
+      location=@CoreFoundation.CGPoint::new(0.0, 0.0),
+      modifier_flags=@Objc2Runtime.Bitflags::empty(),
+      timestamp=5.0,
+      window_number=win.window_number(),
+      context=None,
+      characters=" ",
+      characters_ignoring_modifiers=" ",
+      is_a_repeat=false,
+      key_code=49,
+    ) {
+    Some(space_ev) => btn_view.as_nsresponder().key_down(space_ev)
+    None => fail("failed to build Space NSEvent")
+  }
+  assert_true(btn_events.contains(Press))
+
+  session.dispose()
+  surface.close()
+}

@@ -12,6 +12,10 @@ let interactive_view_decl : Ref[@Objc2Runtime.ClassDecl?] = { val: None, }
 ///|
 priv struct InteractiveMouseState {
   handler : (@UiHostCore.HostEvent) -> Unit
+  // True for button-role interactive views (RowButton & co.): these are
+  // exposed to assistive tech as activatable elements and must answer
+  // `accessibilityPerformPress` (and Space/Return when focused).
+  ax_pressable : Bool
   mut active : Bool
   mut inside_press_rect : Bool
   mut cancelled : Bool
@@ -349,6 +353,35 @@ fn container_overflow_hit_test(
 }
 
 ///|
+
+///|
+/// Synthesize a full press cycle (PressIn -> Press -> PressOut) through
+/// the view's interactive handler for assistive-tech activation
+/// (`accessibilityPerformPress`) and keyboard activation (Space/Return
+/// while focused). Returns `false` when the view has no pressable
+/// handler, so callers fall back to the superclass implementation.
+fn dispatch_interactive_ax_press(view : @AppKit.NSView) -> Bool {
+  let key = view.as_object().raw_ptr().addr()
+  match interactive_view_handlers.get(key) {
+    Some(st) if st.ax_pressable && !st.cancelled => {
+      if !st.active {
+        st.active = true
+        active_interactive_press_count.val += 1
+      }
+      (st.handler)(PressIn)
+      (st.handler)(Press)
+      (st.handler)(PressOut)
+      st.active = false
+      if active_interactive_press_count.val > 0 {
+        active_interactive_press_count.val -= 1
+      }
+      true
+    }
+    _ => false
+  }
+}
+
+///|
 fn make_interactive_flipped_view(
   on_event : (@UiHostCore.HostEvent) -> Unit,
   track_pointer~ : Bool = true,
@@ -411,6 +444,34 @@ fn make_interactive_flipped_view(
             }
           }
         })
+        |> @AppKit.NSAccessibility::on_accessibility_perform_press(fn(me) {
+          dispatch_interactive_ax_press(
+            @AppKit.NSView::from_object(me.as_object()),
+          )
+        })
+        |> @AppKit.NSResponder::on_key_down(fn(r, ev) {
+          let kc = ev.key_code()
+          let chars = ev.characters_ignoring_modifiers().unwrap_or("")
+          if (
+              kc == 49 ||
+              kc == 36 ||
+              kc == 76 ||
+              chars == " " ||
+              chars == "\r" ||
+              chars == "\n"
+            ) &&
+            dispatch_interactive_ax_press(
+              @AppKit.NSView::from_object(r.as_object()),
+            ) {
+            ()
+          } else if interactive_view_decl.val is Some(cls) {
+            cls.call_super_void_id(
+              r.as_object(),
+              "keyDown:",
+              Some(ev.as_object()),
+            )
+          }
+        })
       interactive_view_decl.val = Some(d)
       d
     }
@@ -424,6 +485,7 @@ fn make_interactive_flipped_view(
   let key = view.as_object().raw_ptr().addr()
   interactive_view_handlers[key] = {
     handler: on_event,
+    ax_pressable: role_button,
     active: false,
     inside_press_rect: false,
     cancelled: false,
