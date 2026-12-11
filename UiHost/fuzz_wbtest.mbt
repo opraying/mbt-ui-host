@@ -198,7 +198,7 @@ test "FUZZ UiHost: random tree mutations, reparenting, resizes, measure_content_
       for id in live_ids {
         before_frames.push((id, session.frame_of_id(id)))
       }
-      session.relayout()
+      session.relayout(force=true)
       for pair in before_frames {
         let (id, prev_f) = pair
         assert_eq(session.frame_of_id(id), prev_f)

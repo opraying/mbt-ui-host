@@ -924,7 +924,16 @@ fn[Node] UiHostSession::dispatch_layout_reports(
 
 ///|
 /// Re-run `@Taffy.LayoutTree` at current viewport size without mutating props.
-pub fn[Node] UiHostSession::relayout(self : UiHostSession[Node]) -> Unit {
+///
+/// Incremental by default: a viewport / scale / safe-area change is picked up
+/// and Taffy reuses every cached subtree whose constraints did not change, so a
+/// window resize costs only the boxes it actually moves. `force=true` drops
+/// every container cache, rebuilds every layout style and re-emits every frame
+/// (a from-scratch pass, for a change Taffy was not told about).
+pub fn[Node] UiHostSession::relayout(
+  self : UiHostSession[Node],
+  force~ : Bool = false,
+) -> Unit {
   if self.disposed.val {
     return
   }
@@ -949,7 +958,12 @@ pub fn[Node] UiHostSession::relayout(self : UiHostSession[Node]) -> Unit {
     Some(d) => {
       let prev_passes = (d.layout_pass_count)()
       let t_lay0 = (self.now_us)()
-      if (d.run_relayout)(self.root_live) {
+      let animating = if force {
+        (d.run_relayout)(self.root_live)
+      } else {
+        (d.sync_and_layout)(self.root_live)
+      }
+      if animating {
         self.schedule_anim_tick()
       }
       finalize_pending_visuals(self.host, self.style_state)

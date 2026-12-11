@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.27
+
+- Perf: `UiHostSession::relayout()` is incremental. Hosts call it on every window resize; it used to force a from-scratch pass (rebuild every layout style, drop every container's Taffy cache), so a 1-px resize of a 1001-node tree re-laid out every box (≈5 ms on the mock host). It now runs the normal layout pass, which picks up the viewport / scale / safe-area change itself and lets Taffy reuse every subtree whose constraints stand (≈1 ms for a width change, ≈0.1 ms for a height-only change on the same tree). `relayout(force=true)` keeps the old from-scratch behaviour.
+- Deps: `opraying/taffy` 0.3.12 (a fixed-size Flex / Block container without parent-relative lengths is a cache hit when only its parent resizes, so its subtree is not laid out again).
+
 ## 0.1.26
 
 - Fix: `HostAppKit::AppKitSurface` clears any pending deferred scroll/reveal (`pending_scrolls` / `pending_reveals`) targeting the same `Scroll` view when the user scrolls (`on_did_scroll`), `scroll_testid`, or `click_through_window_testid` (`scroll_rect_to_visible`) moves it first, preventing a subsequent hover/press `commit()` from teleporting the viewport back to an older `scroll_into_view` target.

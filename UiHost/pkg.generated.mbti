@@ -168,7 +168,7 @@ pub fn[Node] UiHostSession::register_op(Self[Node], String, (Int32?, @UiHostCore
 pub fn[Node] UiHostSession::register_op_namespace(Self[Node], String, (String, Int32?, @UiHostCore.HostPropValue) -> Result[@UiHostCore.HostPropValue, String]) -> Unit
 pub fn[Node] UiHostSession::registered_ops(Self[Node]) -> Array[String]
 pub fn[Node] UiHostSession::registered_views(Self[Node]) -> Array[String]
-pub fn[Node] UiHostSession::relayout(Self[Node]) -> Unit
+pub fn[Node] UiHostSession::relayout(Self[Node], force? : Bool) -> Unit
 pub fn[Node] UiHostSession::remove_child_nodes(Self[Node], HostNode[Node], HostNode[Node]) -> Unit
 pub fn[Node] UiHostSession::remove_prop(Self[Node], Int32, String) -> Unit
 pub fn[Node] UiHostSession::remove_prop_on_node(Self[Node], HostNode[Node], String) -> Unit

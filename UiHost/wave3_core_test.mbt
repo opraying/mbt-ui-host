@@ -1300,3 +1300,65 @@ test "G-01 keep_alive: parked subtree updates responsive layout on viewport resi
 
   session.dispose()
 }
+
+///|
+test "relayout() after a viewport resize is incremental: a fixed-size panel keeps its subtree, frames match relayout(force=true)" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=500.0,
+    viewport_h=400.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  session.set_class(root_col, "flex flex-col w-full h-full")
+  let wide = session.create_node(VStack)
+  session.set_prop(wide, TestId("wide"))
+  session.set_class(wide, "h-[50px] shrink-0")
+  let panel = session.create_node(VStack)
+  session.set_prop(panel, TestId("panel"))
+  session.set_class(panel, "flex flex-col p-2 w-[240px] h-[160px] shrink-0")
+  let label_a = session.create_node(Label)
+  session.set_prop(label_a, TestId("label-a"))
+  session.set_prop(label_a, Text("first"))
+  let label_b = session.create_node(Label)
+  session.set_prop(label_b, TestId("label-b"))
+  session.set_prop(label_b, Text("second"))
+  session.insert_before(session.root_id(), root_col)
+  session.insert_before(root_col, wide)
+  session.insert_before(root_col, panel)
+  session.insert_before(panel, label_a)
+  session.insert_before(panel, label_b)
+  session.end_batch()
+  let wide_nid = mock.node_by_testid("wide").unwrap()
+  let panel_nid = mock.node_by_testid("panel").unwrap()
+  let a_nid = mock.node_by_testid("label-a").unwrap()
+  let b_nid = mock.node_by_testid("label-b").unwrap()
+  assert_eq(mock.frame_of(wide_nid).unwrap().w, 500.0)
+  let panel_before = mock.frame_of(panel_nid)
+  let a_before = mock.frame_of(a_nid)
+  let b_before = mock.frame_of(b_nid)
+  mock.reset_counters()
+  mock.set_viewport(520.0, 400.0)
+  session.relayout()
+  // The stretched sibling follows the viewport ...
+  assert_eq(mock.frame_of(wide_nid).unwrap().w, 520.0)
+  // ... the fixed-size panel and its labels are neither re-measured nor re-framed.
+  assert_eq(mock.measure_count(), 0)
+  assert_eq(mock.frame_updates_of(panel_nid), 0)
+  assert_eq(mock.frame_updates_of(a_nid), 0)
+  assert_eq(mock.frame_updates_of(b_nid), 0)
+  assert_eq(mock.frame_of(panel_nid), panel_before)
+  assert_eq(mock.frame_of(a_nid), a_before)
+  assert_eq(mock.frame_of(b_nid), b_before)
+  // A from-scratch pass lands on the same frames.
+  let ids = [wide_nid, panel_nid, a_nid, b_nid]
+  let incremental = ids.map(fn(n) { mock.frame_of(n) })
+  session.relayout(force=true)
+  assert_eq(ids.map(fn(n) { mock.frame_of(n) }), incremental)
+  // Nothing changed: a plain relayout() is a no-op.
+  mock.reset_counters()
+  session.relayout()
+  assert_eq(mock.set_frame_count(), 0)
+  assert_eq(mock.measure_count(), 0)
+  session.dispose()
+}
