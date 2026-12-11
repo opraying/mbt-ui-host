@@ -56,7 +56,9 @@ test "HostTesting craft audit gates detect scroll, unseen press, and unnamed pre
   assert_eq(report.scroll_faults[0].testid, "bad-scroll")
   assert_eq(report.scroll_faults[0].ancestor_id, unbounded_col)
 
-  assert_eq(report.unseen_press_faults.length(), 2)
+  // Under Chrome-conformant `taffy@0.3.15` Flexbox, `bad-scroll` (`flex-1`) inside an
+  // unbounded auto-height `flex-col` collapses to height 0, clipping `ok-btn` too (3 total).
+  assert_eq(report.unseen_press_faults.length(), 3)
   assert_eq(report.unnamed_press_faults.length(), 1)
   assert_eq(report.unnamed_press_faults[0].testid, "unnamed-icon-btn")
 

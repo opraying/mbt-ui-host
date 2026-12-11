@@ -162,6 +162,7 @@ fn dim_is_bounded(dim : @Taffy.Dimension, parent_bounded : Bool) -> Bool {
     | FitContent(_)
     | FitContentPercent(_)
     | FitContentKeyword
+    | Content
     | Calc(_) => false
   }
 }

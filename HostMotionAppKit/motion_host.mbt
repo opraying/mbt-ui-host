@@ -373,7 +373,7 @@ fn MotionHost::mount_stage(
   }
   match live.view.ensure_layer() {
     Some(layer) => {
-      if layer.is_geometry_flipped() {
+      if live.view.is_flipped() || layer.is_geometry_flipped() {
         stage.container.set_geometry_flipped(false)
       }
       layer.add_sublayer(stage.container)

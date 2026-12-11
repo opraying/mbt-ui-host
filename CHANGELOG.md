@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.46
+
+- Fix (`HostMotionAppKit`): check `live.view.is_flipped() || layer.is_geometry_flipped()` before clearing `stage.container`'s `isGeometryFlipped`, preventing AppKit child views inside flipped `NSView` trees from double-flipping vector scenes (`Save` checkmark badge) upside down.
+- Align upgraded Ring-0/Kernel dependencies: `opraying/taffy@0.3.15`, `opraying/reactive@0.1.7`, `opraying/tailwind@0.5.12`, and `opraying/fabric@0.5.25`.
+
 ## 0.1.45
 
 - Fix (`HostMotionAppKit`, `HostMotionUIKit`, `HostAppKit`, `HostUIKit`):
