@@ -121,3 +121,33 @@ test "UiHostSession::compute_fresh_layout_rects matches incremental layout acros
   }
   session.dispose()
 }
+
+///|
+test "UiHostSession::compute_fresh_layout_rects preserves Scroll document padding and align" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=480.0,
+    viewport_h=360.0,
+    scale=2.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let scroll = session.create_node(Scroll)
+  session.set_class(scroll, "w-[360px] h-[300px] flex flex-col p-4 pt-12 gap-3")
+  let card = session.create_node(VStack)
+  session.set_class(card, "flex flex-col p-2")
+  let lbl = session.create_node(Label)
+  session.set_prop(lbl, Text("Padded Scroll Content"))
+  session.insert_before(session.root_id(), scroll)
+  session.insert_before(scroll, card)
+  session.insert_before(card, lbl)
+  session.end_batch()
+
+  let cached = session.snapshot_layout_rects()
+  let fresh = session.compute_fresh_layout_rects()
+  assert_eq(cached.length(), fresh.length())
+  for id, c in cached {
+    assert_eq(fresh.get(id), Some(c))
+  }
+  session.dispose()
+}

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.30
+
+- Fix: `UiHostSession::compute_fresh_layout_rects` now reads `live.resolved_layout` / `fabric_base_layout(live)` and `my_align` in its `Scroll` subpass (matching `layout_scroll_subpass`), instead of calling `readonly_layout_style_for` (which intentionally zeroes outer `Scroll` viewport padding). Eliminates spurious layout-cache parity diffs on padded `Scroll` trees (such as `mbt-design-studio` `StudioApp`).
+
 ## 0.1.29
 
 - Deps: `opraying/taffy` 0.3.13 (flexbox skips the hypothetical cross-size probe of stretched items in a single-line container with a definite cross size: a padded row in a fixed-width column is laid out 3 times per pass instead of 6).

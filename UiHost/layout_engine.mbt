@@ -2898,18 +2898,10 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
                     None => false
                   }
               }
-              let (rl, _) = readonly_layout_style_for(
-                style_state,
-                live,
-                Root,
-                false,
-                Stretch,
-                @Taffy.Edges::zero(),
-                true,
-                safe_insets,
-                vw,
-                vh,
-              )
+              let rl = match live.resolved_layout {
+                Some(s) => s
+                None => fabric_base_layout(live)
+              }
               let use_safe = live.props.get("titlebar_safe_area")
                 is Some(TitlebarSafeArea(true))
               let pad : @Taffy.Edges = if use_safe {
@@ -2922,6 +2914,9 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
               } else {
                 rl.padding
               }
+              let (_, _, _, my_align, _) = resolved_layout_container_info(
+                rl, use_safe, safe_insets,
+              )
               let doc_style : @Taffy.LayoutStyle = {
                 ..rl,
                 display: if rl.display == DisplayNone {
@@ -2959,7 +2954,7 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
                 live.children,
                 Scroll,
                 horizontal,
-                Stretch,
+                my_align,
                 pad,
                 !horizontal,
                 horizontal,
