@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.44
+
+- Feat (`HostWinUI3`): WinUI 3 parity for holt's Windows renderer.
+  - `secure_field`: `__secure` (and legacy `secure`) text fields swap in a `PasswordBox` with the same value, placeholder and `Edit` events.
+  - `apply_visuals`: label and control text colour (when explicit), font size and weight, backgrounds (labels too), per-side border widths and colour, corner radii and opacity. Styled control backgrounds without a text colour get a contrasting foreground and placeholder colour, so light `bg-*` controls stay readable in dark mode.
+  - `set_dark_theme` keeps styled backgrounds (`winui3_node_fill`: the visuals background wins over semantic tokens and the transparent default) and sets the immersive dark caption.
+  - DPI: `viewport_size`, `set_viewport_size` and the device hub use the real window scale (`GetDpiForWindow`), refreshed on `WM_DPICHANGED` and `SizeChanged`; `dpi_scale()`.
+  - Environment: a `SetWindowSubclass` hook on `WM_SETTINGCHANGE` / `WM_THEMECHANGED` / `WM_SYSCOLORCHANGE` / `WM_DPICHANGED` follows the OS theme, reduce motion and high contrast and pushes them into the attached `HostDeviceHub`. New `is_dark_mode()` and `bind_window_lifecycle(surface, on_relayout~, on_dark_mode~, on_reduce_motion~)` (same shape as HostWin32), used by `mount_session`, which now also sets the session's dark / reduce-motion state.
+  - `set_on_closed` (`Window.Closed`). The event QueryInterfaces its handler for the delegate IID (`TypedEventHandler<IInspectable, WindowEventArgs>`) before invoking it, so it is subscribed with `uin_winui3_subscribe_event_iid`; a handler that only answers `IUnknown` / `IAgileObject` makes the window ignore `WM_CLOSE`.
+  - `run_host_effect`: `window_title`, `copy_clipboard`, `open_url`, `native_alert` (plus `status_bar_style` / `accessibility_announce` / `back_exit`), with HostWin32's names and return strings.
+  - Frame clock: `request_frame` runs on `CompositionTarget.Rendering` (unsubscribed when idle), falling back to the 16 ms timer; `frame_clock()`.
+  - System views: `stepper` → `NumberBox` (inline spin buttons), `date_picker` → `CalendarDatePicker` + 24-hour `TimePicker`, `color_well` → swatch `Button` + `ColorPicker` flyout, each registered only when its class activates (fallback otherwise). See `docs/system-views.md`.
+  - Testing: `node_by_testid`, `text_by_testid`, `click_testid`, `snapshot_json`; `set_scroll_offset` host op.
+
 ## 0.1.43
 
 - Feat (`UiHostCore`, `HostAppKit`, `HostDom`): add native `NSCursor` prop + `resetCursorRects` + `openHand`/`closedHand` drag cursor support (`cursor` / `drag_cursor` supporting both CSS tokens and AppKit names like `colResize` / `openHand` / `closedHand`), trackpad pinch (`magnifyWithEvent:`) & `Cmd+wheel` typed `ZoomGesture` forwarding (`zoom_enabled` + `HostEvent::zoom`, plus Web `wheel` parity in `HostDom`), and cross-process `IOSurface` ID publishing & zero-copy `CALayer` / `CAMetalLayer` / `MTLTexture` import helpers (`AppKitIOSurfacePublisher`, `AppKitSurface::publish_window_iosurface`, `present_iosurface_id_on_layer`, `import_iosurface_as_mtl_texture`, and `ui:custom:gpu` `iosurface_id` / `present_iosurface`).

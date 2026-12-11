@@ -53,9 +53,10 @@ fn WinUI3Surface::create_node(
         }
         sv_cc.set_content(canvas_raw)
         border.set_child(@Microsoft_UI_Xaml.IUIElement::query(sv_raw))
+        let sv = @Microsoft_UI_Xaml_Controls.IScrollViewer::query(sv_raw)
         let outer = @Microsoft_UI_Xaml.IUIElement::query(border_raw)
         let outer_fe = @Microsoft_UI_Xaml.IFrameworkElement::query(border_raw)
-        Ok((WScroll(border, canvas_fe, kids), outer, outer_fe))
+        Ok((WScroll(border, canvas_fe, kids, sv), outer, outer_fe))
       }
       Divider => {
         let raw = @Roapi.ro_activate_instance(
@@ -71,6 +72,12 @@ fn WinUI3Surface::create_node(
         )
       }
       Label | Paragraph => {
+        // A Border hosts the TextBlock so labels take styled backgrounds,
+        // borders and corner radii like containers.
+        let border_raw = @Roapi.ro_activate_instance(
+          "Microsoft.UI.Xaml.Controls.Border",
+        )
+        let border = @Microsoft_UI_Xaml_Controls.IBorder::query(border_raw)
         let raw = @Roapi.ro_activate_instance(
           "Microsoft.UI.Xaml.Controls.TextBlock",
         )
@@ -81,11 +88,12 @@ fn WinUI3Surface::create_node(
         } else {
           tb.set_text_trimming(2)
         }
+        border.set_child(@Microsoft_UI_Xaml.IUIElement::query(raw))
         Ok(
           (
-            WLabel(tb),
-            @Microsoft_UI_Xaml.IUIElement::query(raw),
-            @Microsoft_UI_Xaml.IFrameworkElement::query(raw),
+            WLabel(tb, border),
+            @Microsoft_UI_Xaml.IUIElement::query(border_raw),
+            @Microsoft_UI_Xaml.IFrameworkElement::query(border_raw),
           ),
         )
       }
@@ -229,6 +237,11 @@ fn WinUI3Surface::create_node(
         )
       }
       TextField | SearchField => {
+        // The Border swaps its child to a PasswordBox for `__secure`.
+        let border_raw = @Roapi.ro_activate_instance(
+          "Microsoft.UI.Xaml.Controls.Border",
+        )
+        let border = @Microsoft_UI_Xaml_Controls.IBorder::query(border_raw)
         let raw = @Roapi.ro_activate_instance(
           "Microsoft.UI.Xaml.Controls.TextBox",
         )
@@ -240,11 +253,12 @@ fn WinUI3Surface::create_node(
           self.emit_event(id, @UiHostCore.HostEvent::Edit(s))
         })
         ignore(c_subscribe_event(tb.as_com().raw(), 58, cb_id))
+        border.set_child(@Microsoft_UI_Xaml.IUIElement::query(raw))
         Ok(
           (
-            WTextBox(tb),
-            @Microsoft_UI_Xaml.IUIElement::query(raw),
-            @Microsoft_UI_Xaml.IFrameworkElement::query(raw),
+            WTextBox(border, tb),
+            @Microsoft_UI_Xaml.IUIElement::query(border_raw),
+            @Microsoft_UI_Xaml.IFrameworkElement::query(border_raw),
           ),
         )
       }
@@ -318,36 +332,7 @@ fn WinUI3Surface::insert_built_node(
   outer : @Microsoft_UI_Xaml.IUIElement,
   outer_fe : @Microsoft_UI_Xaml.IFrameworkElement,
 ) -> Unit {
-  let node : WinUI3Node = {
-    kind,
-    outer,
-    outer_fe,
-    widget,
-    parent_id: None,
-    children: [],
-    text: "",
-    title: "",
-    symbol: "",
-    selected: "",
-    items: [],
-    font_size: 13.0,
-    font_weight: 400,
-    multiline: kind == Paragraph,
-    vertical: false,
-    popover_open: false,
-    leaf_pad_w: 0.0,
-    leaf_pad_h: 0.0,
-    surface_tok: None,
-    border_on: false,
-    corner_radius: None,
-    styled_radii: None,
-    frame_w: 0.0,
-    frame_h: 0.0,
-    color_tok: None,
-    listener: None,
-    suppress_echo: false,
-    event_cb_ids: [],
-  }
+  let node = new_winui3_node(kind, widget, outer, outer_fe)
   self.nodes[id] = node
   self.apply_semantic_surface(node)
   self.apply_semantic_color(node)
@@ -361,7 +346,7 @@ fn WinUI3Surface::parent_children_vec(
   match self.nodes.get(parent_id) {
     Some(p) =>
       match p.widget {
-        WContainer(_, kids) | WScroll(_, _, kids) => Some(kids)
+        WContainer(_, kids) | WScroll(_, _, kids, _) => Some(kids)
         _ => None
       }
     None => None
@@ -487,6 +472,11 @@ fn WinUI3Surface::destroy_node(self : WinUI3Surface, id : Int32) -> Unit {
         event_callbacks.remove(cb_id)
       }
       node.event_cb_ids.clear()
+      if !node.testid.is_empty() &&
+        self.testids.get(node.testid) is Some(owner) &&
+        owner == id {
+        self.testids.remove(node.testid)
+      }
     }
     None => ()
   }
@@ -738,8 +728,8 @@ fn WinUI3Surface::set_prop(
     Text(s) => {
       node.text = s
       match node.widget {
-        WLabel(tb) => tb.set_text(s) catch { _ => () }
-        WTextBox(box) => box.set_text(s) catch { _ => () }
+        WLabel(tb, _) => tb.set_text(s) catch { _ => () }
+        WTextBox(_, box) => self.set_field_text(node, box, s)
         WCheckbox(cc, _) | WButton(_, cc) | WMenuButton(_, cc, _) =>
           match self.box_str(s) {
             Some(b) => cc.set_content(b) catch { _ => () }
@@ -779,11 +769,24 @@ fn WinUI3Surface::set_prop(
         _ => ()
       }
     }
-    Placeholder(s) =>
+    Placeholder(s) => {
+      node.placeholder = s
       match node.widget {
-        WTextBox(box) => box.set_placeholder_text(s) catch { _ => () }
+        WTextBox(_, box) => {
+          box.set_placeholder_text(s) catch {
+            _ => ()
+          }
+          match node.secure_box {
+            Some(pb) =>
+              com_put_string(pb, PASSWORD_BOX_PUT_PLACEHOLDER, s) catch {
+                _ => ()
+              }
+            None => ()
+          }
+        }
         _ => ()
       }
+    }
     Checked(v) =>
       match node.widget {
         WCheckbox(_, tb) =>
@@ -794,11 +797,13 @@ fn WinUI3Surface::set_prop(
         WSwitch(ts) => ts.set_is_on(v) catch { _ => () }
         _ => ()
       }
-    Value(s) =>
+    Value(s) => {
+      node.text = s
       match node.widget {
-        WTextBox(box) => box.set_text(s) catch { _ => () }
+        WTextBox(_, box) => self.set_field_text(node, box, s)
         _ => ()
       }
+    }
     NumValue(v) =>
       match node.widget {
         WSlider(rb) => rb.set_value(v) catch { _ => () }
@@ -837,7 +842,7 @@ fn WinUI3Surface::set_prop(
     FontSize(sz) => {
       node.font_size = sz
       match node.widget {
-        WLabel(tb) => tb.set_font_size(sz) catch { _ => () }
+        WLabel(tb, _) => tb.set_font_size(sz) catch { _ => () }
         WIcon(tb) => {
           tb.set_font_size(sz) catch {
             _ => ()
@@ -858,7 +863,7 @@ fn WinUI3Surface::set_prop(
       }
       node.font_weight = wt_i
       match node.widget {
-        WLabel(tb) => c_tb_set_fw(tb.as_com().raw(), wt_i.to_uint16())
+        WLabel(tb, _) => c_tb_set_fw(tb.as_com().raw(), wt_i.to_uint16())
         _ => ()
       }
     }
@@ -874,7 +879,7 @@ fn WinUI3Surface::set_prop(
       node.font_size = sz
       node.font_weight = wt_i
       match node.widget {
-        WLabel(tb) => {
+        WLabel(tb, _) => {
           tb.set_font_size(sz) catch {
             _ => ()
           }
@@ -915,7 +920,7 @@ fn WinUI3Surface::set_prop(
       node.leaf_pad_w = ins.left + ins.right
       node.leaf_pad_h = ins.top + ins.bottom
       match node.widget {
-        WLabel(tb) | WIcon(tb) =>
+        WLabel(tb, _) | WIcon(tb) =>
           tb.set_padding({
             left: ins.left,
             top: ins.top,
@@ -942,7 +947,157 @@ fn WinUI3Surface::set_prop(
       }
     }
     Vertical(v) => node.vertical = v
+    TestId(tid) => {
+      if !node.testid.is_empty() &&
+        node.testid != tid &&
+        self.testids.get(node.testid) is Some(owner) &&
+        owner == id {
+        self.testids.remove(node.testid)
+      }
+      node.testid = tid
+      if !tid.is_empty() {
+        self.testids[tid] = id
+      }
+    }
+    CustomProp(key, val) =>
+      match winui3_secure_prop(key, val) {
+        Some(secure) => self.set_field_secure(id, node, secure)
+        None => ()
+      }
     _ => ()
+  }
+}
+
+///|
+/// `UiKitSystem.secure_field`: `custom:__secure` (and the legacy
+/// `custom:secure`) turn a `TextField` into a `PasswordBox`.
+fn winui3_secure_prop(key : String, val : @UiHostCore.HostPropValue) -> Bool? {
+  guard key == "__secure" || key == "secure" else { return None }
+  match val {
+    Bool(b) => Some(b)
+    Num(n) => Some(n != 0.0)
+    Str(s) => Some(s == "true" || s == "1")
+    _ => None
+  }
+}
+
+///|
+fn WinUI3Surface::set_field_text(
+  _self : WinUI3Surface,
+  node : WinUI3Node,
+  box : @Microsoft_UI_Xaml_Controls.ITextBox,
+  s : String,
+) -> Unit {
+  match node.secure_box {
+    Some(pb) if node.secure =>
+      com_put_string(pb, PASSWORD_BOX_PUT_PASSWORD, s) catch {
+        _ => ()
+      }
+    _ => box.set_text(s) catch { _ => () }
+  }
+}
+
+///|
+/// Swap the field's Border child between its `TextBox` and a
+/// `PasswordBox` (created on first use) carrying the same text,
+/// placeholder and `Edit` events.
+fn WinUI3Surface::set_field_secure(
+  self : WinUI3Surface,
+  id : Int32,
+  node : WinUI3Node,
+  secure : Bool,
+) -> Unit {
+  guard node.widget is WTextBox(host, tb) else { return }
+  if node.secure == secure {
+    return
+  }
+  try {
+    if secure {
+      let current = tb.text() catch { _ => node.text }
+      let pb = match node.secure_box {
+        Some(pb) => pb
+        None => {
+          let (_, pb) = activate_as(
+            "Microsoft.UI.Xaml.Controls.PasswordBox", iid_password_box,
+          )
+          @Microsoft_UI_Xaml_Controls.IControl::query(pb).set_font_size(
+            node.font_size,
+          )
+          let cb_id = register_event_cb(fn() {
+            let s = com_get_string(pb, PASSWORD_BOX_GET_PASSWORD) catch {
+              _ => ""
+            }
+            self.emit_event(id, @UiHostCore.HostEvent::Edit(s))
+          })
+          node.event_cb_ids.push(cb_id)
+          ignore(
+            c_subscribe_event(
+              pb.raw(),
+              PASSWORD_BOX_ADD_PASSWORD_CHANGED,
+              cb_id,
+            ),
+          )
+          node.secure_box = Some(pb)
+          pb
+        }
+      }
+      com_put_string(pb, PASSWORD_BOX_PUT_PLACEHOLDER, node.placeholder)
+      com_put_string(pb, PASSWORD_BOX_PUT_PASSWORD, current)
+      host.set_child(@Microsoft_UI_Xaml.IUIElement::query(pb))
+    } else {
+      let current = match node.secure_box {
+        Some(pb) =>
+          com_get_string(pb, PASSWORD_BOX_GET_PASSWORD) catch {
+            _ => node.text
+          }
+        None => node.text
+      }
+      tb.set_text(current)
+      host.set_child(@Microsoft_UI_Xaml.IUIElement::query(tb.as_com()))
+    }
+    node.secure = secure
+  } catch {
+    _ => ()
+  }
+}
+
+///|
+/// Per-side border paint from `ViewVisuals.border_sides` (`None` when every
+/// width is zero). XAML takes one brush: the first painted side's colour.
+fn winui3_border_paint(
+  sides : @TailwindTokens.BorderSides?,
+) -> WinUI3BorderPaint? {
+  guard sides is Some(bs) else { return None }
+  let w = bs.top_width
+    .max(bs.right_width)
+    .max(bs.bottom_width)
+    .max(bs.left_width)
+  guard w > 0.0 else { return None }
+  let color_u32 = if bs.top_width > 0.0 {
+    bs.top_color
+  } else if bs.right_width > 0.0 {
+    bs.right_color
+  } else if bs.bottom_width > 0.0 {
+    bs.bottom_color
+  } else {
+    bs.left_color
+  }
+  Some({
+    left: bs.left_width,
+    top: bs.top_width,
+    right: bs.right_width,
+    bottom: bs.bottom_width,
+    color: @TailwindTokens.RgbaColor::from_u32(color_u32),
+  })
+}
+
+///|
+/// XAML font weight for a CSS weight (`0` keeps `fallback`).
+fn winui3_css_font_weight(weight : Int32, fallback : Int32) -> Int32 {
+  if weight <= 0 {
+    fallback
+  } else {
+    weight.max(100).min(900)
   }
 }
 
@@ -965,32 +1120,263 @@ fn WinUI3Surface::apply_visuals(
   ) catch {
     _ => ()
   }
-  node.outer.set_opacity(visuals.view.opacity) catch {
+  node.outer.set_opacity(visuals.view.opacity.max(0.0).min(1.0)) catch {
     _ => ()
   }
-  if visuals.chrome_mode is Styled {
-    let border_opt : @Microsoft_UI_Xaml_Controls.IBorder? = match node.widget {
-      WContainer(b, _) | WScroll(b, _, _) => Some(b)
-      _ => None
-    }
-    match border_opt {
-      Some(border) => {
-        if visuals.view.background.a() > 0 {
-          match self.make_brush_rgba(visuals.view.background) {
-            Some(br) => border.set_background(br) catch { _ => () }
-            None => ()
+  // Text: size / weight for every text-bearing node, colour when explicit
+  // (Styled), or the system widget colour (System chrome).
+  let (font_size, font_weight, text_color) : (
+    Double,
+    Int32,
+    @TailwindTokens.RgbaColor?,
+  ) = match visuals.chrome_mode {
+    Styled =>
+      (
+        visuals.text.font_size,
+        visuals.text.font_weight,
+        if visuals.text.color_explicit {
+          Some(visuals.text.color)
+        } else {
+          None
+        },
+      )
+    System(_) =>
+      match visuals.system {
+        Some(sys) => (sys.font_size, sys.font_weight, sys.text_color)
+        None => (0.0, 0, None)
+      }
+  }
+  self.apply_visual_text(node, font_size, font_weight, text_color)
+  match visuals.chrome_mode {
+    Styled => {
+      node.visual_bg = if visuals.view.background.a() > 0 {
+        Some(visuals.view.background)
+      } else {
+        None
+      }
+      node.visual_border = winui3_border_paint(visuals.view.border_sides)
+      let had_radii = node.styled_radii is Some(_)
+      node.styled_radii = match visuals.view.corner_radii {
+        Some(cr) => Some((cr.tl, cr.tr, cr.br, cr.bl))
+        None => None
+      }
+      match node.widget {
+        WContainer(b, _)
+        | WScroll(b, _, _, _)
+        | WLabel(_, b)
+        | WSegmented(b, _, _)
+        | WEmpty(b) => {
+          if had_radii &&
+            node.styled_radii is None &&
+            node.corner_radius is None &&
+            winui3_token_radius(node.surface_tok) is None {
+            b.set_corner_radius({
+              top_left: 0.0,
+              top_right: 0.0,
+              bottom_right: 0.0,
+              bottom_left: 0.0,
+            }) catch {
+              _ => ()
+            }
           }
+          self.apply_semantic_surface(node)
         }
-        match visuals.view.corner_radii {
-          Some(cr) => {
-            node.styled_radii = Some((cr.tl, cr.tr, cr.br, cr.bl))
-            self.apply_clamped_corner_radius(node, border)
-          }
+        WButton(ctrl, _) | WMenuButton(ctrl, _, _) =>
+          self.apply_control_paint(node, ctrl)
+        WTextBox(_, box) =>
+          self.apply_control_paint(
+            node,
+            @Microsoft_UI_Xaml_Controls.IControl::query(box.as_com()) catch {
+              _ => return
+            },
+          )
+        _ => ()
+      }
+    }
+    System(_) => ()
+  }
+}
+
+///|
+/// Readable text over a styled control background when no text colour is
+/// given: the theme foreground follows the window theme, so a light `bg-*`
+/// in dark mode would otherwise carry white text (Rec. 601 luma split).
+fn winui3_contrast_fg(
+  bg : @TailwindTokens.RgbaColor,
+) -> @TailwindTokens.RgbaColor? {
+  if bg.a() < 128 {
+    return None
+  }
+  let luma = bg.r() * 299 + bg.g() * 587 + bg.b() * 114
+  Some(
+    @TailwindTokens.RgbaColor::from_u32(
+      if luma > 140000 {
+        0x1A1A1AFFU
+      } else {
+        0xFFFFFFFFU
+      },
+    ),
+  )
+}
+
+///|
+/// Styled background / border on a native XAML `Control` (only painted
+/// values are written, so controls keep their Fluent chrome otherwise).
+fn WinUI3Surface::apply_control_paint(
+  self : WinUI3Surface,
+  node : WinUI3Node,
+  ctrl : @Microsoft_UI_Xaml_Controls.IControl,
+) -> Unit {
+  match node.visual_bg {
+    Some(c) =>
+      match self.make_brush_rgba(c) {
+        Some(br) => ctrl.set_background(br) catch { _ => () }
+        None => ()
+      }
+    None => ()
+  }
+  // Text colour: explicit (`apply_visual_text`) or contrasting the bg.
+  let fg = match node.visual_fg {
+    Some(_) => node.visual_fg
+    None =>
+      match node.visual_bg {
+        Some(bg) => winui3_contrast_fg(bg)
+        None => None
+      }
+  }
+  match fg {
+    Some(c) => {
+      if node.visual_fg is None {
+        match self.make_brush_rgba(c) {
+          Some(br) => ctrl.set_foreground(br) catch { _ => () }
           None => ()
         }
       }
-      None => ()
+      match node.widget {
+        WTextBox(_, box) =>
+          match
+            self.make_brush_rgba(
+              @TailwindTokens.RgbaColor::from_u32(
+                (c.r().reinterpret_as_uint() << 24) |
+                (c.g().reinterpret_as_uint() << 16) |
+                (c.b().reinterpret_as_uint() << 8) |
+                0x99U,
+              ),
+            ) {
+            Some(br) => box.set_placeholder_foreground(br) catch { _ => () }
+            None => ()
+          }
+        _ => ()
+      }
     }
+    None => ()
+  }
+  match node.visual_border {
+    Some(bp) => {
+      match self.make_brush_rgba(bp.color) {
+        Some(br) => ctrl.set_border_brush(br) catch { _ => () }
+        None => ()
+      }
+      ctrl.set_border_thickness({
+        left: bp.left,
+        top: bp.top,
+        right: bp.right,
+        bottom: bp.bottom,
+      }) catch {
+        _ => ()
+      }
+    }
+    None => ()
+  }
+  match node.styled_radii {
+    Some((tl, tr, br, bl)) =>
+      ctrl.set_corner_radius({
+        top_left: tl,
+        top_right: tr,
+        bottom_right: br,
+        bottom_left: bl,
+      }) catch {
+        _ => ()
+      }
+    None => ()
+  }
+}
+
+///|
+/// Font size / weight / colour from `apply_visuals` onto labels and the
+/// text of native controls (`measure_leaf` reads the same size/weight).
+fn WinUI3Surface::apply_visual_text(
+  self : WinUI3Surface,
+  node : WinUI3Node,
+  font_size : Double,
+  font_weight : Int32,
+  color : @TailwindTokens.RgbaColor?,
+) -> Unit {
+  match node.widget {
+    WLabel(tb, _) => {
+      if font_size > 0.0 && font_size != node.font_size {
+        node.font_size = font_size
+        tb.set_font_size(font_size) catch {
+          _ => ()
+        }
+      }
+      let fw = winui3_css_font_weight(font_weight, node.font_weight)
+      if fw != node.font_weight {
+        node.font_weight = fw
+        c_tb_set_fw(tb.as_com().raw(), fw.to_uint16())
+      }
+      if node.visual_fg != color {
+        node.visual_fg = color
+        self.apply_semantic_color(node)
+      }
+    }
+    WIcon(_) =>
+      if node.visual_fg != color {
+        node.visual_fg = color
+        self.apply_semantic_color(node)
+      }
+    WButton(ctrl, _) | WMenuButton(ctrl, _, _) =>
+      match color {
+        Some(c) => {
+          node.visual_fg = color
+          match self.make_brush_rgba(c) {
+            Some(br) => ctrl.set_foreground(br) catch { _ => () }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    WTextBox(_, box) => {
+      let ctrl = @Microsoft_UI_Xaml_Controls.IControl::query(box.as_com()) catch {
+        _ => return
+      }
+      if font_size > 0.0 && font_size != node.font_size {
+        node.font_size = font_size
+        ctrl.set_font_size(font_size) catch {
+          _ => ()
+        }
+        match node.secure_box {
+          Some(pb) =>
+            (@Microsoft_UI_Xaml_Controls.IControl::query(pb) catch {
+              _ => return
+            }).set_font_size(font_size) catch {
+              _ => ()
+            }
+          None => ()
+        }
+      }
+      match color {
+        Some(c) => {
+          node.visual_fg = color
+          match self.make_brush_rgba(c) {
+            Some(br) => ctrl.set_foreground(br) catch { _ => () }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+    _ => ()
   }
 }
 
@@ -1003,7 +1389,7 @@ fn WinUI3Surface::measure_leaf(
 ) -> (Double, Double) {
   guard self.nodes.get(id) is Some(node) else { return (0.0, 0.0) }
   match node.widget {
-    WLabel(_) => {
+    WLabel(_, _) => {
       let inner_max = match avail_w {
         Some(aw) => Some((aw - node.leaf_pad_w).max(0.0))
         None => None
@@ -1056,7 +1442,7 @@ fn WinUI3Surface::measure_leaf(
       } else {
         (140.0, 62.0)
       }
-    WTextBox(_) => (180.0, 34.0)
+    WTextBox(_, _) => (180.0, 34.0)
     WSlider(_) => (140.0, 32.0)
     WProgress(_) => (140.0, 6.0)
     WDivider(_) => if node.vertical { (1.0, 16.0) } else { (16.0, 1.0) }
@@ -1072,7 +1458,7 @@ fn WinUI3Surface::set_scroll_content_size(
   h : Double,
 ) -> Unit {
   guard self.nodes.get(id) is Some(node) else { return }
-  if node.widget is WScroll(_, inner_fe, _) {
+  if node.widget is WScroll(_, inner_fe, _, _) {
     inner_fe.set_width(w.max(0.0)) catch {
       _ => ()
     }
@@ -1131,11 +1517,13 @@ fn WinUI3Surface::set_frame(
   h : Double,
 ) -> Unit {
   guard self.nodes.get(id) is Some(node) else { return }
+  node.frame_x = x
+  node.frame_y = y
   node.frame_w = w.max(0.0)
   node.frame_h = h.max(0.0)
   if id != 0 {
     let y_off = match node.widget {
-      WLabel(_) if !node.multiline => -1.0
+      WLabel(_, _) if !node.multiline => -1.0
       _ => 0.0
     }
     self.canvas_statics.set_left(node.outer, x) catch {
@@ -1153,8 +1541,28 @@ fn WinUI3Surface::set_frame(
   }
   if node.styled_radii is Some(_) || node.corner_radius is Some(_) {
     match node.widget {
-      WContainer(b, _) | WScroll(b, _, _) | WSegmented(b, _, _) =>
-        self.apply_clamped_corner_radius(node, b)
+      WContainer(b, _)
+      | WScroll(b, _, _, _)
+      | WSegmented(b, _, _)
+      | WLabel(_, b) => self.apply_clamped_corner_radius(node, b)
+      _ => ()
+    }
+  }
+}
+
+///|
+fn WinUI3Surface::set_scroll_offset(
+  self : WinUI3Surface,
+  id : Int32,
+  x : Double,
+  y : Double,
+) -> Unit {
+  guard self.nodes.get(id) is Some(node) else { return }
+  if node.widget is WScroll(_, _, _, sv) {
+    sv.scroll_to_horizontal_offset(x.max(0.0)) catch {
+      _ => ()
+    }
+    sv.scroll_to_vertical_offset(y.max(0.0)) catch {
       _ => ()
     }
   }
@@ -1178,7 +1586,9 @@ pub fn WinUI3Surface::host_ops(
         None => ()
       }
     },
-    run_host_effect=fn(_kind, _target, _arg) { "ok" },
+    run_host_effect=fn(kind, target, arg) {
+      self.run_host_effect(kind, target, arg)
+    },
     set_window_title=fn(title) {
       self.window.set_title(title) catch {
         _ => ()
@@ -1191,7 +1601,7 @@ pub fn WinUI3Surface::host_ops(
       }
     },
     engine_layout=true,
-    viewport_size=fn() { (self.viewport_w, self.viewport_h, 1.0) },
+    viewport_size=fn() { (self.viewport_w, self.viewport_h, self.scale) },
     titlebar_safe_insets=fn() { @UiHostCore.Insets::zero() },
     measure_leaf=fn(id, aw, ah) { self.measure_leaf(id, aw, ah) },
     set_frame=fn(id, x, y, w, h) { self.set_frame(id, x, y, w, h) },
@@ -1200,7 +1610,7 @@ pub fn WinUI3Surface::host_ops(
     set_scroll_content_size=fn(id, w, h) {
       self.set_scroll_content_size(id, w, h)
     },
-    set_scroll_offset=fn(_id, _x, _y) { () },
+    set_scroll_offset=fn(id, x, y) { self.set_scroll_offset(id, x, y) },
     bring_to_front=fn(p, c) { self.insert_before(p, c, None) },
     set_popover_frame=fn(_id, _w, _h) { () },
     custom_views=self.custom_views,
@@ -1233,8 +1643,15 @@ pub fn mount_session(
     device?=device_hub,
     design?,
   )
+  let (d, r) = bind_window_lifecycle(
+    surface,
+    on_relayout=fn() { session.relayout() },
+    on_dark_mode=fn(v) { session.set_dark_mode(v) },
+    on_reduce_motion=fn(v) { session.set_reduce_motion(v) },
+  )
+  session.set_dark_mode(d)
+  session.set_reduce_motion(r)
   session.set_safe_area(@UiHostCore.Insets::zero())
-  surface.set_relayout_callback(Some(fn() { session.relayout() }))
   session.relayout()
   (surface, session)
 }

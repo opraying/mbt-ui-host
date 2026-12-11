@@ -2,6 +2,7 @@
 package "opraying/ui-host/HostWinUI3"
 
 import {
+  "moonbitlang/core/json",
   "opraying/tailwind/TailwindTokens",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
@@ -10,6 +11,8 @@ import {
 }
 
 // Values
+pub fn bind_window_lifecycle(WinUI3Surface, on_relayout~ : () -> Unit, on_dark_mode~ : (Bool) -> Unit, on_reduce_motion~ : (Bool) -> Unit) -> (Bool, Bool)
+
 pub fn mount_session(@Microsoft_UI_Xaml.IWindow, width? : Double, height? : Double, dark? : Bool, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (WinUI3Surface) -> Unit) -> (WinUI3Surface, @UiHost.UiHostSession[Int32]) raise @Win32Runtime.Win32Failure
 
 // Errors
@@ -19,14 +22,23 @@ pub struct WinUI3Surface {
   // private fields
 }
 pub fn WinUI3Surface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn WinUI3Surface::click_testid(Self, String) -> Bool
 pub fn WinUI3Surface::close(Self) -> Unit
 pub fn WinUI3Surface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn WinUI3Surface::dpi_scale(Self) -> Double
+pub fn WinUI3Surface::frame_clock(Self) -> String
 pub fn WinUI3Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn WinUI3Surface::is_dark_mode(Self) -> Bool
 pub fn WinUI3Surface::new(@Microsoft_UI_Xaml.IWindow, width? : Double, height? : Double, dark? : Bool) -> Self raise @Win32Runtime.Win32Failure
+pub fn WinUI3Surface::node_by_testid(Self, String) -> Int32?
+pub fn WinUI3Surface::request_frame(Self, (Double) -> Unit) -> Unit
 pub fn WinUI3Surface::set_dark_theme(Self, Bool) -> Unit
 pub fn WinUI3Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn WinUI3Surface::set_on_closed(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_relayout_callback(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
+pub fn WinUI3Surface::snapshot_json(Self) -> @json.Json
+pub fn WinUI3Surface::text_by_testid(Self, String) -> String?
 
 // Type aliases
 

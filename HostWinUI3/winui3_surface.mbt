@@ -145,9 +145,13 @@ priv enum WinUI3Widget {
     @Microsoft_UI_Xaml_Controls.IBorder,
     @Microsoft_UI_Xaml.IFrameworkElement,
     @Win32Runtime.ComPtr,
-  ) // outer Border, inner Canvas IFrameworkElement, children IVector
+    @Microsoft_UI_Xaml_Controls.IScrollViewer,
+  ) // outer Border, inner Canvas IFrameworkElement, children IVector, ScrollViewer
   WDivider(@Microsoft_UI_Xaml_Controls.IBorder)
-  WLabel(@Microsoft_UI_Xaml_Controls.ITextBlock)
+  WLabel(
+    @Microsoft_UI_Xaml_Controls.ITextBlock,
+    @Microsoft_UI_Xaml_Controls.IBorder,
+  ) // TextBlock inside an outer Border (styled background / border)
   WIcon(@Microsoft_UI_Xaml_Controls.ITextBlock)
   WButton(
     @Microsoft_UI_Xaml_Controls.IControl,
@@ -168,10 +172,14 @@ priv enum WinUI3Widget {
     @Microsoft_UI_Xaml_Controls_Primitives.IToggleButton,
   )
   WSwitch(@Microsoft_UI_Xaml_Controls.IToggleSwitch)
-  WTextBox(@Microsoft_UI_Xaml_Controls.ITextBox)
+  WTextBox(
+    @Microsoft_UI_Xaml_Controls.IBorder,
+    @Microsoft_UI_Xaml_Controls.ITextBox,
+  ) // outer Border hosting the TextBox, or a PasswordBox while `__secure`
   WSlider(@Microsoft_UI_Xaml_Controls_Primitives.IRangeBase)
   WProgress(@Microsoft_UI_Xaml_Controls_Primitives.IRangeBase)
   WEmpty(@Microsoft_UI_Xaml_Controls.IBorder)
+  WNative(@Win32Runtime.ComPtr) // native system view control (outer element)
 }
 
 ///|
@@ -198,12 +206,81 @@ priv struct WinUI3Node {
   mut border_on : Bool
   mut corner_radius : Double?
   mut styled_radii : (Double, Double, Double, Double)?
+  mut frame_x : Double
+  mut frame_y : Double
   mut frame_w : Double
   mut frame_h : Double
   mut color_tok : @UiHostCore.ColorToken?
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
   mut suppress_echo : Bool
   event_cb_ids : Array[Int32]
+  // `apply_visuals` (`Styled`) paint, kept so theme refreshes do not wipe it.
+  mut visual_bg : @TailwindTokens.RgbaColor?
+  mut visual_fg : @TailwindTokens.RgbaColor?
+  mut visual_border : WinUI3BorderPaint?
+  mut placeholder : String
+  mut secure : Bool
+  mut secure_box : @Win32Runtime.ComPtr? // IPasswordBox
+  mut testid : String
+}
+
+///|
+/// Per-side border widths and one colour (XAML `Border` / `Control` take a
+/// single `BorderBrush`).
+priv struct WinUI3BorderPaint {
+  left : Double
+  top : Double
+  right : Double
+  bottom : Double
+  color : @TailwindTokens.RgbaColor
+}
+
+///|
+fn new_winui3_node(
+  kind : @UiHostCore.NativeKind,
+  widget : WinUI3Widget,
+  outer : @Microsoft_UI_Xaml.IUIElement,
+  outer_fe : @Microsoft_UI_Xaml.IFrameworkElement,
+) -> WinUI3Node {
+  {
+    kind,
+    outer,
+    outer_fe,
+    widget,
+    parent_id: None,
+    children: [],
+    text: "",
+    title: "",
+    symbol: "",
+    selected: "",
+    items: [],
+    font_size: 13.0,
+    font_weight: 400,
+    multiline: kind == Paragraph,
+    vertical: false,
+    popover_open: false,
+    leaf_pad_w: 0.0,
+    leaf_pad_h: 0.0,
+    surface_tok: None,
+    border_on: false,
+    corner_radius: None,
+    styled_radii: None,
+    frame_x: 0.0,
+    frame_y: 0.0,
+    frame_w: 0.0,
+    frame_h: 0.0,
+    color_tok: None,
+    listener: None,
+    suppress_echo: false,
+    event_cb_ids: [],
+    visual_bg: None,
+    visual_fg: None,
+    visual_border: None,
+    placeholder: "",
+    secure: false,
+    secure_box: None,
+    testid: "",
+  }
 }
 
 ///|
@@ -228,7 +305,16 @@ pub struct WinUI3Surface {
   priv mut window_active : Bool
   priv mut window_visible : Bool
   priv window_cb_ids : Array[Int32]
+  priv mut window_events_bound : Bool
   priv mut closed : Bool
+  priv hwnd : UInt64
+  priv mut scale : Double
+  priv mut os_dark : Bool
+  priv mut reduce_motion : Bool
+  priv mut high_contrast : Bool
+  priv env_listeners : Array[(Bool, Bool) -> Unit]
+  priv mut on_closed : (() -> Unit)?
+  priv testids : Map[String, Int32]
 }
 
 ///|
@@ -481,36 +567,16 @@ pub fn WinUI3Surface::new(
   )
   window.set_content(outer)
 
-  let root_node : WinUI3Node = {
-    kind: Root,
+  let root_node = new_winui3_node(
+    Root,
+    WContainer(border, kids),
     outer,
     outer_fe,
-    widget: WContainer(border, kids),
-    parent_id: None,
-    children: [],
-    text: "",
-    title: "",
-    symbol: "",
-    selected: "",
-    items: [],
-    font_size: 13.0,
-    font_weight: 400,
-    multiline: false,
-    vertical: false,
-    popover_open: false,
-    leaf_pad_w: 0.0,
-    leaf_pad_h: 0.0,
-    surface_tok: Some(Window),
-    border_on: false,
-    corner_radius: None,
-    styled_radii: None,
-    frame_w: width,
-    frame_h: height,
-    color_tok: None,
-    listener: None,
-    suppress_echo: false,
-    event_cb_ids: [],
-  }
+  )
+  root_node.surface_tok = Some(Window)
+  root_node.frame_w = width
+  root_node.frame_h = height
+  let hwnd = window.hwnd()
   let surf : WinUI3Surface = {
     window,
     canvas_statics,
@@ -531,10 +597,21 @@ pub fn WinUI3Surface::new(
     window_active: true,
     window_visible: true,
     window_cb_ids: [],
+    window_events_bound: false,
     closed: false,
+    hwnd,
+    scale: winui3_scale_for_dpi(c_window_dpi(hwnd)),
+    os_dark: @Win32Runtime.system_is_dark_mode(),
+    reduce_motion: @Win32Runtime.is_reduce_motion_enabled(),
+    high_contrast: c_high_contrast() != 0,
+    env_listeners: [],
+    on_closed: None,
+    testids: Map([]),
   }
   surf.apply_semantic_surface(root_node)
   surf.register_system_views()
+  surf.install_frame_clock()
+  surf.bind_window_env()
   surf
 }
 
@@ -579,7 +656,7 @@ pub fn WinUI3Surface::set_viewport_size(
     None => ()
   }
   match self.device_hub {
-    Some(hub) => hub.set_dimensions({ width, height, scale: 1.0, })
+    Some(hub) => hub.set_dimensions({ width, height, scale: self.scale, })
     None => ()
   }
 }
@@ -614,14 +691,17 @@ fn WinUI3Surface::sync_device_hub(self : WinUI3Surface) -> Unit {
   hub.set_dimensions({
     width: self.viewport_w,
     height: self.viewport_h,
-    scale: 1.0,
+    scale: self.scale,
   })
   hub.set_safe_area(@UiHostCore.Insets::zero())
   hub.set_color_scheme(if self.dark { Dark } else { Light })
-  hub.set_accessibility({
-    ..hub.state().accessibility,
-    reduce_motion: @Win32Runtime.is_reduce_motion_enabled(),
-  })
+  hub.set_accessibility(
+    winui3_accessibility(
+      hub.state().accessibility,
+      reduce_motion=self.reduce_motion,
+      high_contrast=self.high_contrast,
+    ),
+  )
   let flow = match self.nodes.get(0) {
     Some(root) => Some(root.outer_fe.flow_direction()) catch { _ => None }
     None => None
@@ -642,14 +722,14 @@ fn WinUI3Surface::sync_device_hub(self : WinUI3Surface) -> Unit {
 /// Subscribe once to `Window.Activated` / `SizeChanged` / `VisibilityChanged`
 /// through the universal delegate (`close` drops the callbacks).
 fn WinUI3Surface::bind_window_events(self : WinUI3Surface) -> Unit {
-  if !self.window_cb_ids.is_empty() {
+  if self.window_events_bound {
     return
   }
+  self.window_events_bound = true
   let win_raw = self.window.as_com().raw()
   let activated = register_event_cb(fn() {
     if !self.closed {
       self.window_active = winui3_window_active_for(c_last_event_i32())
-      // No WM_SETTINGCHANGE hook here: activation re-polls reduce-motion too.
       self.sync_device_hub()
     }
   })
@@ -658,6 +738,7 @@ fn WinUI3Surface::bind_window_events(self : WinUI3Surface) -> Unit {
       let w = c_last_event_width()
       let h = c_last_event_height()
       if w > 0.0 && h > 0.0 {
+        self.refresh_scale()
         self.set_viewport_size(w, h)
         match self.relayout_cb {
           Some(cb) => cb()
@@ -741,11 +822,17 @@ fn winui3_layout_direction_for(
 
 ///|
 pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
+  if self.closed {
+    return
+  }
   self.closed = true
+  c_unhook_window(self.hwnd)
   for cb_id in self.window_cb_ids {
     event_callbacks.remove(cb_id)
   }
   self.window_cb_ids.clear()
+  self.env_listeners.clear()
+  self.on_closed = None
   self.relayout_cb = None
   self.device_hub = None
 }
@@ -772,9 +859,54 @@ pub fn WinUI3Surface::set_dark_theme(self : WinUI3Surface, dark : Bool) -> Unit 
     self.apply_semantic_surface(n)
     self.apply_semantic_color(n)
   }
+  ignore(@Dwmapi.set_immersive_dark_mode(self.hwnd, dark))
   match self.device_hub {
     Some(hub) => hub.set_color_scheme(if dark { Dark } else { Light })
     None => ()
+  }
+}
+
+///|
+/// ARGB bytes for a node's fill: the `apply_visuals` background wins, then
+/// the semantic `SurfaceToken`; `None` leaves the fill alone (dividers paint
+/// their own line), `Some((0, ..))` clears it.
+fn winui3_node_fill(
+  kind : @UiHostCore.NativeKind,
+  tok : @UiHostCore.SurfaceToken?,
+  visual_bg : @TailwindTokens.RgbaColor?,
+  dark : Bool,
+) -> (Int32, Int32, Int32, Int32)? {
+  match visual_bg {
+    Some(c) => return Some((c.a(), c.r(), c.g(), c.b()))
+    None => ()
+  }
+  let d = dark
+  match tok {
+    Some(Window) =>
+      Some(if d { (255, 0x20, 0x20, 0x20) } else { (255, 0xF3, 0xF3, 0xF3) })
+    Some(Sidebar) =>
+      Some(if d { (255, 0x1C, 0x1C, 0x1C) } else { (255, 0xEC, 0xEC, 0xEE) })
+    Some(Toolbar) =>
+      Some(if d { (255, 0x25, 0x25, 0x25) } else { (255, 0xF7, 0xF7, 0xF8) })
+    Some(Card) =>
+      Some(if d { (255, 0x2B, 0x2B, 0x2B) } else { (255, 0xFF, 0xFF, 0xFF) })
+    Some(SubtleCard) =>
+      Some(if d { (255, 0x2D, 0x2D, 0x30) } else { (255, 0xF6, 0xF6, 0xF8) })
+    Some(SelectedRow) | Some(Banner) =>
+      Some(if d { (0x44, 0x4C, 0xC2, 0xFF) } else { (0x22, 0x00, 0x67, 0xC0) })
+    Some(Popover) =>
+      Some(if d { (255, 0x2C, 0x2C, 0x2C) } else { (255, 0xFF, 0xFF, 0xFF) })
+    _ => if kind == Divider { None } else { Some((0, 0, 0, 0)) }
+  }
+}
+
+///|
+/// Corner radius implied by a semantic `SurfaceToken`.
+fn winui3_token_radius(tok : @UiHostCore.SurfaceToken?) -> Double? {
+  match tok {
+    Some(Card) | Some(SubtleCard) | Some(Popover) => Some(8.0)
+    Some(SelectedRow) | Some(Banner) => Some(6.0)
+    _ => None
   }
 }
 
@@ -784,165 +916,22 @@ fn WinUI3Surface::apply_semantic_surface(
   node : WinUI3Node,
 ) -> Unit {
   let border_opt : @Microsoft_UI_Xaml_Controls.IBorder? = match node.widget {
-    WContainer(b, _) | WScroll(b, _, _) | WSegmented(b, _, _) => Some(b)
-    WDivider(b) | WEmpty(b) => Some(b)
+    WContainer(b, _) | WScroll(b, _, _, _) | WSegmented(b, _, _) => Some(b)
+    WDivider(b) | WEmpty(b) | WLabel(_, b) => Some(b)
     _ => None
   }
   guard border_opt is Some(border) else { return }
   let d = self.dark
-  match node.surface_tok {
-    Some(Window) =>
+  match winui3_node_fill(node.kind, node.surface_tok, node.visual_bg, d) {
+    Some((a, r, g, b)) =>
       match
-        (if d {
-          self.make_brush(b'\xFF', b'\x20', b'\x20', b'\x20')
-        } else {
-          self.make_brush(b'\xFF', b'\xF3', b'\xF3', b'\xF3')
-        }) {
+        self.make_brush(a.to_byte(), r.to_byte(), g.to_byte(), b.to_byte()) {
         Some(br) => border.set_background(br) catch { _ => () }
         None => ()
       }
-    Some(Sidebar) =>
-      match
-        (if d {
-          self.make_brush(b'\xFF', b'\x1C', b'\x1C', b'\x1C')
-        } else {
-          self.make_brush(b'\xFF', b'\xEC', b'\xEC', b'\xEE')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-    Some(Toolbar) =>
-      match
-        (if d {
-          self.make_brush(b'\xFF', b'\x25', b'\x25', b'\x25')
-        } else {
-          self.make_brush(b'\xFF', b'\xF7', b'\xF7', b'\xF8')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-    Some(Card) => {
-      match
-        (if d {
-          self.make_brush(b'\xFF', b'\x2B', b'\x2B', b'\x2B')
-        } else {
-          self.make_brush(b'\xFF', b'\xFF', b'\xFF', b'\xFF')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-      border.set_corner_radius({
-        top_left: 8.0,
-        top_right: 8.0,
-        bottom_right: 8.0,
-        bottom_left: 8.0,
-      }) catch {
-        _ => ()
-      }
-    }
-    Some(SubtleCard) => {
-      match
-        (if d {
-          self.make_brush(b'\xFF', b'\x2D', b'\x2D', b'\x30')
-        } else {
-          self.make_brush(b'\xFF', b'\xF6', b'\xF6', b'\xF8')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-      border.set_corner_radius({
-        top_left: 8.0,
-        top_right: 8.0,
-        bottom_right: 8.0,
-        bottom_left: 8.0,
-      }) catch {
-        _ => ()
-      }
-    }
-    Some(SelectedRow) | Some(Banner) => {
-      match
-        (if d {
-          self.make_brush(b'\x44', b'\x4C', b'\xC2', b'\xFF')
-        } else {
-          self.make_brush(b'\x22', b'\x00', b'\x67', b'\xC0')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-      border.set_corner_radius({
-        top_left: 6.0,
-        top_right: 6.0,
-        bottom_right: 6.0,
-        bottom_left: 6.0,
-      }) catch {
-        _ => ()
-      }
-    }
-    Some(Popover) => {
-      match
-        (if d {
-          self.make_brush(b'\xFF', b'\x2C', b'\x2C', b'\x2C')
-        } else {
-          self.make_brush(b'\xFF', b'\xFF', b'\xFF', b'\xFF')
-        }) {
-        Some(br) => border.set_background(br) catch { _ => () }
-        None => ()
-      }
-      border.set_corner_radius({
-        top_left: 8.0,
-        top_right: 8.0,
-        bottom_right: 8.0,
-        bottom_left: 8.0,
-      }) catch {
-        _ => ()
-      }
-    }
-    _ =>
-      if node.kind != Divider {
-        match self.make_brush(b'\x00', b'\x00', b'\x00', b'\x00') {
-          Some(br) => border.set_background(br) catch { _ => () }
-          None => ()
-        }
-      }
+    None => ()
   }
-  if node.border_on || node.kind == Divider {
-    let br_opt = if d {
-      self.make_brush(b'\xFF', b'\x3D', b'\x3D', b'\x3D')
-    } else {
-      self.make_brush(b'\xFF', b'\xDF', b'\xDF', b'\xE2')
-    }
-    match br_opt {
-      Some(br) =>
-        if node.kind == Divider {
-          border.set_background(br) catch {
-            _ => ()
-          }
-        } else {
-          border.set_border_brush(br) catch {
-            _ => ()
-          }
-          border.set_border_thickness({
-            left: 1.0,
-            top: 1.0,
-            right: 1.0,
-            bottom: 1.0,
-          }) catch {
-            _ => ()
-          }
-        }
-      None => ()
-    }
-  } else {
-    border.set_border_thickness({
-      left: 0.0,
-      top: 0.0,
-      right: 0.0,
-      bottom: 0.0,
-    }) catch {
-      _ => ()
-    }
-  }
-  match node.corner_radius {
+  match winui3_token_radius(node.surface_tok) {
     Some(rad) =>
       border.set_corner_radius({
         top_left: rad,
@@ -954,6 +943,63 @@ fn WinUI3Surface::apply_semantic_surface(
       }
     None => ()
   }
+  match node.visual_border {
+    Some(bp) if node.kind != Divider => {
+      match self.make_brush_rgba(bp.color) {
+        Some(br) => border.set_border_brush(br) catch { _ => () }
+        None => ()
+      }
+      border.set_border_thickness({
+        left: bp.left,
+        top: bp.top,
+        right: bp.right,
+        bottom: bp.bottom,
+      }) catch {
+        _ => ()
+      }
+    }
+    _ =>
+      if node.border_on || node.kind == Divider {
+        let br_opt = if d {
+          self.make_brush(b'\xFF', b'\x3D', b'\x3D', b'\x3D')
+        } else {
+          self.make_brush(b'\xFF', b'\xDF', b'\xDF', b'\xE2')
+        }
+        match br_opt {
+          Some(br) =>
+            if node.kind == Divider {
+              border.set_background(br) catch {
+                _ => ()
+              }
+            } else {
+              border.set_border_brush(br) catch {
+                _ => ()
+              }
+              border.set_border_thickness({
+                left: 1.0,
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+              }) catch {
+                _ => ()
+              }
+            }
+          None => ()
+        }
+      } else {
+        border.set_border_thickness({
+          left: 0.0,
+          top: 0.0,
+          right: 0.0,
+          bottom: 0.0,
+        }) catch {
+          _ => ()
+        }
+      }
+  }
+  if node.styled_radii is Some(_) || node.corner_radius is Some(_) {
+    self.apply_clamped_corner_radius(node, border)
+  }
 }
 
 ///|
@@ -962,10 +1008,20 @@ fn WinUI3Surface::apply_semantic_color(
   node : WinUI3Node,
 ) -> Unit {
   let tb_opt : @Microsoft_UI_Xaml_Controls.ITextBlock? = match node.widget {
-    WLabel(tb) | WIcon(tb) => Some(tb)
+    WLabel(tb, _) | WIcon(tb) => Some(tb)
     _ => None
   }
   guard tb_opt is Some(tb) else { return }
+  match node.visual_fg {
+    Some(c) => {
+      match self.make_brush_rgba(c) {
+        Some(br) => tb.set_foreground(br) catch { _ => () }
+        None => ()
+      }
+      return
+    }
+    None => ()
+  }
   let d = self.dark
   let br_opt = match node.color_tok {
     Some(Primary) | None =>

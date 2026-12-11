@@ -4,6 +4,12 @@
  *   - Universal WinRT event delegate subscription (Click/Checked/Unchecked/Toggled/TextChanged/ValueChanged)
  *     with an optional event-args getter (Int32 / Windows.Foundation.Size) latched before dispatch
  *   - Win32 SetWindowPos helper for sizing a WinUI 3 HWND
+ *   - Frame clock: Microsoft.UI.Xaml.Media.CompositionTarget.Rendering (display
+ *     rate, subscribed only while frames are requested; 16 ms SetTimer before
+ *     XAML is up)
+ *   - Window environment hook: a comctl32 subclass on the WinUI HWND forwards
+ *     WM_SETTINGCHANGE / WM_THEMECHANGED / WM_SYSCOLORCHANGE / WM_DPICHANGED
+ *   - GetDpiForWindow, SPI_GETHIGHCONTRAST and local-date FILETIME helpers
  */
 #include <moonbit.h>
 #include <stdint.h>
@@ -38,6 +44,10 @@ double uin_winui3_last_event_height(void) { return g_last_event_h; }
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <commctrl.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "comctl32.lib")
+#endif
 
 typedef struct { uint8_t A, R, G, B; } WinUiColor;
 typedef struct { uint16_t Weight; } WinUiFontWeight;
@@ -76,6 +86,8 @@ typedef struct WinUiEventHandler {
   int32_t cb_id;
   int32_t arg_kind; /* 0 = none, 1 = Int32/enum/Boolean getter, 2 = Windows.Foundation.Size getter */
   int32_t arg_slot; /* args interface vtable slot of that getter */
+  int32_t has_iid;  /* answer QueryInterface for `iid` (the delegate's own IID) */
+  GUID iid;
 } WinUiEventHandler;
 
 typedef struct { float Width, Height; } WinUiSize;
@@ -98,9 +110,10 @@ static void eh_read_args(WinUiEventHandler *h, void *args) {
 
 static HRESULT STDMETHODCALLTYPE eh_qi(void *self, const GUID *riid, void **ppv) {
   if (!ppv) return E_POINTER;
+  WinUiEventHandler *h = (WinUiEventHandler *)self;
   if (memcmp(riid, &kIidIUnknown, sizeof(GUID)) == 0 ||
-      memcmp(riid, &kIidIAgileObject, sizeof(GUID)) == 0) {
-    WinUiEventHandler *h = (WinUiEventHandler *)self;
+      memcmp(riid, &kIidIAgileObject, sizeof(GUID)) == 0 ||
+      (h->has_iid && memcmp(riid, &h->iid, sizeof(GUID)) == 0)) {
     InterlockedIncrement(&h->ref);
     *ppv = self;
     return S_OK;
@@ -158,20 +171,192 @@ int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t
   return uin_winui3_subscribe_event_args(iface_raw, add_slot, cb_id, 0, 0);
 }
 
+/* Like uin_winui3_subscribe_event, for event sources that QueryInterface the
+ * handler for its delegate IID before invoking it (Window.Closed does: without
+ * it the event fails and the window never closes). `iid16` is the GUID in
+ * memory layout (Guid::to_bytes). */
+int64_t uin_winui3_subscribe_event_iid(uint64_t iface_raw, int32_t add_slot, int32_t cb_id,
+                                       const uint8_t *iid16) {
+  void *iface = (void *)(uintptr_t)iface_raw;
+  if (!iface || add_slot < 6 || !iid16) return 0;
+  WinUiEventHandler *h = (WinUiEventHandler *)calloc(1, sizeof(WinUiEventHandler));
+  if (!h) return 0;
+  h->vtbl = kEhVtbl;
+  h->ref = 1;
+  h->cb_id = cb_id;
+  h->has_iid = 1;
+  memcpy(&h->iid, iid16, sizeof(GUID));
+  int64_t token = 0;
+  typedef HRESULT (STDMETHODCALLTYPE *pfn_add)(void *, void *, int64_t *);
+  HRESULT hr = ((pfn_add)(*(void ***)iface)[add_slot])(iface, (void *)h, &token);
+  eh_release(h);
+  return SUCCEEDED(hr) ? token : 0;
+}
+
+/* ---- Frame clock ---- */
+static int g_frame_pending = 0;
 static UINT_PTR g_frame_timer_id = 0;
+static void *g_ct_statics = NULL;   /* ICompositionTargetStatics (owned) */
+static int g_ct_subscribed = 0;
+static int64_t g_ct_token = 0;
+
+static double frame_now_ms(void) {
+  static LARGE_INTEGER freq = {0};
+  LARGE_INTEGER now;
+  if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&now);
+  return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+static void frame_fire(void) {
+  g_frame_pending = 0;
+  if (g_frame_dispatch) g_frame_dispatch(frame_now_ms());
+}
+
 static VOID CALLBACK frame_timer_cb(HWND h, UINT m, UINT_PTR id, DWORD t) {
   (void)h; (void)m; (void)t;
   KillTimer(NULL, id);
   if (g_frame_timer_id == id) g_frame_timer_id = 0;
-  if (g_frame_dispatch) {
-    g_frame_dispatch((double)GetTickCount64());
+  if (g_frame_pending) frame_fire();
+}
+
+static void ct_unsubscribe(void) {
+  if (!g_ct_statics || !g_ct_subscribed) return;
+  /* ICompositionTargetStatics::remove_Rendering (slot 7) */
+  typedef HRESULT (STDMETHODCALLTYPE *pfn_remove)(void *, int64_t);
+  ((pfn_remove)(*(void ***)g_ct_statics)[7])(g_ct_statics, g_ct_token);
+  g_ct_subscribed = 0;
+  g_ct_token = 0;
+}
+
+/* Rendering delegate (EventHandler<IInspectable>): one tick per composed
+ * frame. A tick with no pending request unsubscribes, so an idle surface
+ * does not keep the XAML render loop awake. */
+static HRESULT STDMETHODCALLTYPE ct_invoke(void *self, void *sender, void *args) {
+  (void)self; (void)sender; (void)args;
+  if (g_frame_pending) {
+    frame_fire();
+  } else {
+    ct_unsubscribe();
+  }
+  return S_OK;
+}
+
+static void *kCtVtbl[4] = {
+  (void *)eh_qi,
+  (void *)eh_addref,
+  (void *)eh_release,
+  (void *)ct_invoke
+};
+
+static void ct_subscribe(void) {
+  if (!g_ct_statics || g_ct_subscribed) return;
+  WinUiEventHandler *h = (WinUiEventHandler *)calloc(1, sizeof(WinUiEventHandler));
+  if (!h) return;
+  h->vtbl = kCtVtbl;
+  h->ref = 1;
+  int64_t token = 0;
+  /* ICompositionTargetStatics::add_Rendering (slot 6) */
+  typedef HRESULT (STDMETHODCALLTYPE *pfn_add)(void *, void *, int64_t *);
+  HRESULT hr = ((pfn_add)(*(void ***)g_ct_statics)[6])(g_ct_statics, (void *)h, &token);
+  eh_release(h);
+  if (SUCCEEDED(hr)) {
+    g_ct_subscribed = 1;
+    g_ct_token = token;
   }
 }
 
+/* Adopt (AddRef) ICompositionTargetStatics so frames follow the display. */
+void uin_winui3_frame_clock_attach(uint64_t statics_raw) {
+  void *p = (void *)(uintptr_t)statics_raw;
+  if (!p || g_ct_statics) return;
+  typedef ULONG (STDMETHODCALLTYPE *pfn_addref)(void *);
+  ((pfn_addref)(*(void ***)p)[1])(p);
+  g_ct_statics = p;
+}
+
+/* 1 = CompositionTarget.Rendering, 0 = 16 ms SetTimer fallback. */
+int32_t uin_winui3_frame_clock_kind(void) { return g_ct_statics ? 1 : 0; }
+
+double uin_winui3_now_ms(void) { return frame_now_ms(); }
+
 void uin_winui3_request_frame(void) {
+  g_frame_pending = 1;
+  if (g_ct_statics) {
+    ct_subscribe();
+    if (g_ct_subscribed) return;
+  }
   if (g_frame_timer_id == 0) {
     g_frame_timer_id = SetTimer(NULL, 0, 16, frame_timer_cb);
   }
+}
+
+/* ---- Window environment hook (comctl32 subclass) ---- */
+#define UIN_WINUI3_SUBCLASS_ID ((UINT_PTR)0x55493357u)
+
+static LRESULT CALLBACK winui3_env_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                            UINT_PTR id, DWORD_PTR ref) {
+  if (msg == WM_NCDESTROY) {
+    RemoveWindowSubclass(h, winui3_env_subclass, id);
+    return DefSubclassProc(h, msg, wp, lp);
+  }
+  LRESULT r = DefSubclassProc(h, msg, wp, lp);
+  if (msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED ||
+      msg == WM_SYSCOLORCHANGE || msg == WM_DPICHANGED) {
+    g_last_event_i32 = (int32_t)msg;
+    if (g_event_dispatch) g_event_dispatch((int32_t)ref);
+  }
+  return r;
+}
+
+int32_t uin_winui3_hook_window(uint64_t hwnd_u64, int32_t cb_id) {
+  HWND hwnd = (HWND)(uintptr_t)hwnd_u64;
+  if (!hwnd) return 0;
+  return SetWindowSubclass(hwnd, winui3_env_subclass, UIN_WINUI3_SUBCLASS_ID,
+                           (DWORD_PTR)(uint32_t)cb_id) ? 1 : 0;
+}
+
+void uin_winui3_unhook_window(uint64_t hwnd_u64) {
+  HWND hwnd = (HWND)(uintptr_t)hwnd_u64;
+  if (!hwnd) return;
+  RemoveWindowSubclass(hwnd, winui3_env_subclass, UIN_WINUI3_SUBCLASS_ID);
+}
+
+uint32_t uin_winui3_window_dpi(uint64_t hwnd_u64) {
+  HWND hwnd = (HWND)(uintptr_t)hwnd_u64;
+  if (!hwnd) return 0;
+  return (uint32_t)GetDpiForWindow(hwnd);
+}
+
+int32_t uin_winui3_high_contrast(void) {
+  HIGHCONTRASTW hc;
+  memset(&hc, 0, sizeof(hc));
+  hc.cbSize = sizeof(hc);
+  if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)) return 0;
+  return (hc.dwFlags & HCF_HIGHCONTRASTON) ? 1 : 0;
+}
+
+/* FILETIME ticks of local noon on y-m-d (CalendarDatePicker shows the local
+ * date of its DateTime; noon keeps that date for every UTC offset). */
+int64_t uin_winui3_local_noon_ticks(int32_t y, int32_t m, int32_t d) {
+  SYSTEMTIME lt, ut;
+  FILETIME ft;
+  memset(&lt, 0, sizeof(lt));
+  lt.wYear = (WORD)y; lt.wMonth = (WORD)m; lt.wDay = (WORD)d; lt.wHour = 12;
+  if (!TzSpecificLocalTimeToSystemTime(NULL, &lt, &ut)) ut = lt;
+  if (!SystemTimeToFileTime(&ut, &ft)) return 0;
+  return (int64_t)(((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+}
+
+/* Local calendar date of FILETIME ticks as y * 10000 + m * 100 + d. */
+int32_t uin_winui3_ticks_local_ymd(int64_t ticks) {
+  FILETIME ft;
+  SYSTEMTIME ut, lt;
+  ft.dwLowDateTime = (DWORD)((uint64_t)ticks & 0xFFFFFFFFu);
+  ft.dwHighDateTime = (DWORD)((uint64_t)ticks >> 32);
+  if (!FileTimeToSystemTime(&ft, &ut)) return 0;
+  if (!SystemTimeToTzSpecificLocalTime(NULL, &ut, &lt)) lt = ut;
+  return (int32_t)lt.wYear * 10000 + (int32_t)lt.wMonth * 100 + (int32_t)lt.wDay;
 }
 #else
 void uin_winui3_scb_set_color(uint64_t scb_raw, uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
@@ -190,5 +375,24 @@ int64_t uin_winui3_subscribe_event_args(uint64_t iface_raw, int32_t add_slot, in
 int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t cb_id) {
   (void)iface_raw; (void)add_slot; (void)cb_id; return 0;
 }
+
+int64_t uin_winui3_subscribe_event_iid(uint64_t iface_raw, int32_t add_slot, int32_t cb_id,
+                                       const uint8_t *iid16) {
+  (void)iface_raw; (void)add_slot; (void)cb_id; (void)iid16;
+  return 0;
+}
 void uin_winui3_request_frame(void) {}
+void uin_winui3_frame_clock_attach(uint64_t statics_raw) { (void)statics_raw; }
+int32_t uin_winui3_frame_clock_kind(void) { return 0; }
+double uin_winui3_now_ms(void) { return 0.0; }
+int32_t uin_winui3_hook_window(uint64_t hwnd_u64, int32_t cb_id) {
+  (void)hwnd_u64; (void)cb_id; return 0;
+}
+void uin_winui3_unhook_window(uint64_t hwnd_u64) { (void)hwnd_u64; }
+uint32_t uin_winui3_window_dpi(uint64_t hwnd_u64) { (void)hwnd_u64; return 0; }
+int32_t uin_winui3_high_contrast(void) { return 0; }
+int64_t uin_winui3_local_noon_ticks(int32_t y, int32_t m, int32_t d) {
+  (void)y; (void)m; (void)d; return 0;
+}
+int32_t uin_winui3_ticks_local_ymd(int64_t ticks) { (void)ticks; return 0; }
 #endif
