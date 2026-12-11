@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.48
+
+- Fix (`HostMotionAppKit`): avoid resetting interactive scene `bool:*` / `number:*` / `choice:*` inputs back to stale unchanged props after a pointer click inside `MotionView` (`Live::bound_*` diff-guard + stop marking `live.dirty = true` on pointer events).
+- Feat (`HostMotionDom`, `HostDom`): add `DomNativeSurface::document()` and `HostMotionDom::MotionHost` (Face-A vector scene host rendering `@MotionWidget.Controller` / `@MotionCore.Frame` scenes onto HiDPI HTML5 Canvas2D with pointer hit-testing, clips, gradients, path morphing, trim arcs, replicators, and rAF loop).
+
 ## 0.1.46
 
 - Fix (`HostMotionAppKit`): check `live.view.is_flipped() || layer.is_geometry_flipped()` before clearing `stage.container`'s `isGeometryFlipped`, preventing AppKit child views inside flipped `NSView` trees from double-flipping vector scenes (`Save` checkmark badge) upside down.

@@ -816,6 +816,12 @@ fn DomNativeSurface::sync_device_hub(self : DomNativeSurface) -> Unit {
 }
 
 ///|
+/// Return the `@Dom.Document` owning `self` (for custom view plugins such as `HostMotionDom::MotionHost`).
+pub fn DomNativeSurface::document(self : DomNativeSurface) -> @Dom.Document {
+  self.doc
+}
+
+///|
 /// Return the root node handle (`0`).
 pub fn DomNativeSurface::root_id(self : DomNativeSurface) -> Int32 {
   ignore(self)

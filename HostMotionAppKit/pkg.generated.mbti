@@ -42,6 +42,7 @@ pub fn MotionHost::override_visibility(Self, Bool?) -> Unit
 pub fn MotionHost::start(Self) -> Unit
 pub fn MotionHost::step(Self, Double) -> Unit
 pub fn MotionHost::stop(Self) -> Unit
+pub fn MotionHost::wake(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct MotionStats {

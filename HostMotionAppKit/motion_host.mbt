@@ -34,6 +34,12 @@ priv struct Live {
   /// Controller time at the end of the previous `step` for this view; used to
   /// detect seeks/restarts that happen between ticks.
   mut last_ctl_t : Double
+  /// Last prop values delivered via `bool:*`, `number:*`, `choice:*` so a host
+  /// re-render or pointer click inside the scene does not overwrite an
+  /// interactive input with an unchanged stale prop.
+  bound_bools : Map[String, Bool]
+  bound_numbers : Map[String, Double]
+  bound_choices : Map[String, String]
 }
 
 ///|
@@ -124,6 +130,9 @@ fn MotionHost::create(self : MotionHost) -> Int32 {
     clock_running: false,
     clock_rate: 1.0,
     last_ctl_t: -1.0,
+    bound_bools: Map([]),
+    bound_numbers: Map([]),
+    bound_choices: Map([]),
   }
   id
 }
@@ -231,7 +240,6 @@ fn MotionHost::on_event(
   }
   guard mapped is Some((kind, sx, sy)) else { return }
   ctl.pointer(kind, sx, sy)
-  live.dirty = true
   self.wake_if_needed()
 }
 
@@ -405,6 +413,9 @@ fn MotionHost::apply(self : MotionHost, live : Live) -> Unit {
   if ctl_changed {
     self.release(live)
     live.ctl = Some(ctl)
+    live.bound_bools.clear()
+    live.bound_numbers.clear()
+    live.bound_choices.clear()
   }
   let props = live.view_props()
   ctl.configure(props)
@@ -412,15 +423,27 @@ fn MotionHost::apply(self : MotionHost, live : Live) -> Unit {
   for key, value in live.props {
     if key.has_prefix("bool:") {
       if value is Bool(b) {
-        ctl.bind_bool(key[5:].to_owned(), b)
+        let name = key[5:].to_owned()
+        if live.bound_bools.get(name) != Some(b) {
+          live.bound_bools[name] = b
+          ctl.bind_bool(name, b)
+        }
       }
     } else if key.has_prefix("number:") {
       if value is Num(n) {
-        ctl.bind_number(key[7:].to_owned(), n)
+        let name = key[7:].to_owned()
+        if live.bound_numbers.get(name) != Some(n) {
+          live.bound_numbers[name] = n
+          ctl.bind_number(name, n)
+        }
       }
     } else if key.has_prefix("choice:") {
       if value is Str(s) {
-        ctl.bind_choice(key[7:].to_owned(), s)
+        let name = key[7:].to_owned()
+        if live.bound_choices.get(name) != Some(s) {
+          live.bound_choices[name] = s
+          ctl.bind_choice(name, s)
+        }
       }
     } else if key.has_prefix("fire:") {
       if value is Num(n) {
@@ -728,6 +751,12 @@ pub fn MotionHost::start(self : MotionHost) -> Unit {
   self.auto_link = true
   self.ensure_key_watch()
   self.ensure_link()
+}
+
+///|
+/// Wakes the display link when controller state changes programmatically outside `set_prop` / pointer handlers.
+pub fn MotionHost::wake(self : MotionHost) -> Unit {
+  self.wake_if_needed()
 }
 
 ///|
