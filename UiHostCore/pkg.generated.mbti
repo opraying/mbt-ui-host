@@ -52,6 +52,14 @@ pub fn encode_resolved_rich_runs(ArrayView[ResolvedRichRun]) -> String
 
 pub fn encode_rich_runs(ArrayView[TextRun]) -> String
 
+pub fn frame_pace_every(Int32, Int32) -> Int32
+
+pub fn frame_pace_period_ms(Int32, Int32) -> Double
+
+pub fn frame_pace_tick_ms(Int32) -> Double
+
+pub fn frame_pace_wake_delay_ms(Double, top_hz? : Int32, req_hz? : Int32) -> Double
+
 pub fn has_active_animations() -> Bool
 
 pub fn interpolate(Double, ArrayView[Double], ArrayView[Double], extrapolate? : Extrapolate) -> Double
@@ -250,6 +258,31 @@ pub(all) enum FontWeight {
 pub fn FontWeight::from_token(String) -> Self?
 pub fn FontWeight::to_token(Self) -> String
 pub impl Show for FontWeight
+
+pub struct FrameLateGate {
+  // private fields
+}
+pub fn FrameLateGate::break_chain(Self) -> Unit
+pub fn FrameLateGate::broken_count(Self) -> Int64
+pub fn FrameLateGate::generation(Self) -> UInt32
+pub fn FrameLateGate::is_running(Self) -> Bool
+pub fn FrameLateGate::is_scheduled(Self) -> Bool
+pub fn FrameLateGate::late_rejected_count(Self) -> Int64
+pub fn FrameLateGate::new() -> Self
+pub fn FrameLateGate::on_frame(Self, UInt32, () -> Bool) -> Bool
+pub fn FrameLateGate::request_next(Self) -> UInt32?
+
+pub struct FramePace {
+  // private fields
+}
+pub fn FramePace::every(Self) -> Int32
+pub fn FramePace::last_step_ms(Self) -> Double?
+pub fn FramePace::new(top_hz? : Int32, req_hz? : Int32) -> Self
+pub fn FramePace::on_vsync(Self, Double) -> Bool
+pub fn FramePace::period_ms(Self) -> Double
+pub fn FramePace::reset(Self) -> Unit
+pub fn FramePace::set_rates(Self, top_hz~ : Int32, req_hz~ : Int32) -> Unit
+pub fn FramePace::wake_delay_ms(Self, Double) -> Double
 
 #derive(Eq, @debug.Debug)
 pub(all) enum GridTrack {
@@ -753,6 +786,29 @@ pub(all) struct WindowDimensions {
   height : Double
   scale : Double
 }
+
+#derive(Eq, @debug.Debug)
+pub struct WindowKey(UInt64)
+pub fn WindowKey::from_raw(UInt64) -> Self
+pub fn WindowKey::gen(Self) -> UInt32
+pub fn WindowKey::invalid() -> Self
+pub fn WindowKey::is_valid(Self) -> Bool
+pub fn WindowKey::make(UInt32, UInt32) -> Self
+pub fn WindowKey::raw(Self) -> UInt64
+pub fn WindowKey::wid(Self) -> UInt32
+pub impl Show for WindowKey
+
+pub struct WindowSlotTable {
+  // private fields
+}
+pub fn WindowSlotTable::alloc(Self) -> WindowKey
+pub fn WindowSlotTable::close(Self, WindowKey) -> Bool
+pub fn WindowSlotTable::gate_event(Self, WindowKey) -> Bool
+pub fn WindowSlotTable::is_live(Self, WindowKey) -> Bool
+pub fn WindowSlotTable::live_count(Self) -> Int32
+pub fn WindowSlotTable::new() -> Self
+pub fn WindowSlotTable::rejected_count(Self) -> Int64
+pub fn WindowSlotTable::slot_count(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WrapMode {

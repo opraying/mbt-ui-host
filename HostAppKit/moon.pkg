@@ -23,4 +23,9 @@ import {
   "opraying/ui-host/HostAppleCg",
 }
 
+import {
+  "opraying/ui-host/HostMotionCommon",
+  "opraying/ui-host/HostTesting",
+} for "test"
+
 supported_targets = "native"

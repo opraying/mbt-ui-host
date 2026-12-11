@@ -217,9 +217,13 @@ priv struct AppKitTextMeasureKey {
 const TEXT_MEASURE_CACHE_HALF_CAP : Int32 = 4096
 
 ///|
+let appkit_window_slots : @UiHostCore.WindowSlotTable = @UiHostCore.WindowSlotTable::new()
+
+///|
 /// Live macOS AppKit host surface driving an `NSWindow` for `opraying/ui-native`.
 pub struct AppKitSurface {
   priv window : @AppKit.NSWindow?
+  priv window_key_val : @UiHostCore.WindowKey
   priv headless_width : Double
   priv headless_height : Double
   priv mut backing_scale_val : Double
@@ -476,6 +480,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   nodes[0] = root_node
   let surface : AppKitSurface = {
     window: Some(window),
+    window_key_val: appkit_window_slots.alloc(),
     headless_width: b.size.width,
     headless_height: b.size.height,
     backing_scale_val: win_scale,
@@ -544,6 +549,7 @@ pub fn AppKitSurface::new_headless(
   nodes[0] = root_node
   let surface : AppKitSurface = {
     window: None,
+    window_key_val: appkit_window_slots.alloc(),
     headless_width: w,
     headless_height: h,
     backing_scale_val: 2.0,
@@ -737,6 +743,30 @@ pub fn AppKitSurface::create_custom_view(
   node.subs.push(sub)
   self.nodes[id] = node
   (id, view)
+}
+
+///|
+/// Return the generational `WindowKey` assigned to `self`.
+pub fn AppKitSurface::window_key(self : AppKitSurface) -> @UiHostCore.WindowKey {
+  self.window_key_val
+}
+
+///|
+/// Dispatch an event to `node_id` gated by generational `WindowKey`.
+/// Returns `true` if `self` is open and `key` matches `self.window_key()`.
+pub fn AppKitSurface::dispatch_window_event(
+  self : AppKitSurface,
+  key : @UiHostCore.WindowKey,
+  node_id : Int32,
+  event : @UiHostCore.HostEvent,
+) -> Bool {
+  if self.closed ||
+    !appkit_window_slots.is_live(key) ||
+    key != self.window_key_val {
+    return false
+  }
+  self.emit_event(node_id, event)
+  true
 }
 
 ///|
@@ -1525,6 +1555,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
     return
   }
   self.closed = true
+  ignore(appkit_window_slots.close(self.window_key_val))
   self.flush_cb = None
   match self.flush_waker {
     Some(w) => {

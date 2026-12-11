@@ -768,6 +768,7 @@ pub fn mount_session(
     surface.host_ops(),
     device?=device_hub,
     design?,
+    window_key=surface.window_key(),
   )
   session.set_dark_mode(surface.is_dark_mode())
   session.set_reduce_motion(@AppKit.is_reduce_motion_enabled())

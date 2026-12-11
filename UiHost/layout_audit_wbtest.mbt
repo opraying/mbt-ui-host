@@ -74,4 +74,39 @@ test "UiHostSession::audit_layout_tree detects negative sizes and NaN/Inf geomet
   assert_true(saw_inf)
 
   session.dispose()
+
+  // Stale cached `last_frame` on an engine_layout=true session diverges from fresh recomputation
+  let eng_ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(_kind) {
+      let id = next_id.val
+      next_id.val += 1
+      id
+    },
+    insert_before=fn(_p, _c, _a) { () },
+    detach_node=fn(_c) { () },
+    destroy_node=fn(_id) { () },
+    set_prop=fn(_id, _prop) { () },
+    set_listener=fn(_id, _cb) { () },
+    run_host_effect=fn(_k, _t, _a) { "" },
+    set_window_title=fn(_t) { () },
+    engine_layout=true,
+    viewport_size=fn() { (400.0, 300.0, 1.0) },
+  )
+  let eng_session = UiHostSession::new(eng_ops)
+  eng_session.begin_batch()
+  let box_node = eng_session.create_node(Button)
+  eng_session.set_prop(box_node, Title("Parity"))
+  eng_session.set_class(box_node, "w-[120px] h-[36px]")
+  eng_session.insert_before(eng_session.root_id(), box_node)
+  eng_session.end_batch()
+  let live = eng_session.get_node(box_node).unwrap()
+  let orig = live.last_frame.unwrap()
+  live.last_frame = Some(
+    @Taffy.Rect::new(x=orig.x + 11.0, y=orig.y, w=orig.w, h=orig.h),
+  )
+  let fresh = eng_session.compute_fresh_layout_rects()
+  assert_eq(fresh.get(box_node), Some(orig))
+  assert_true(fresh.get(box_node) != live.last_frame)
+  eng_session.dispose()
 }

@@ -911,6 +911,7 @@ fn[Node] measure_live_node(
   pad_h : Double,
   known_or_styled_w : Double?,
   known_or_styled_h : Double?,
+  bypass_cache~ : Bool = false,
 ) -> @Taffy.LayoutOutput {
   match live.kind {
     Spacer => {
@@ -1062,7 +1063,11 @@ fn[Node] measure_live_node(
             Some(v) => v.max(0.0)
             None => -1.0
           }
-          let mut found = leaf_measure_cache_get(live, ew, eh)
+          let mut found = if bypass_cache {
+            None
+          } else {
+            leaf_measure_cache_get(live, ew, eh)
+          }
           // Text leaves: Taffy probes each leaf with several available sizes
           // per pass (content sizing, then the row's resolved cross size,
           // then the final placement), so an exact (w, h) key misses on every
@@ -1070,7 +1075,7 @@ fn[Node] measure_live_node(
           // unconstrained (no wrap, no clamp), so measure max-content once per
           // content epoch (cached under (-1, -1)) and answer every probe that
           // can hold it; narrower probes still measure with their constraint.
-          if found is None && live.kind is (Label | Paragraph) {
+          if !bypass_cache && found is None && live.kind is (Label | Paragraph) {
             let (iw, ih) = match leaf_measure_cache_get(live, -1.0, -1.0) {
               Some(m) => m
               None => {
@@ -1091,7 +1096,9 @@ fn[Node] measure_live_node(
                 eff_avail_w,
                 eff_avail_h,
               )
-              leaf_measure_cache_put(live, ew, eh, measured)
+              if !bypass_cache {
+                leaf_measure_cache_put(live, ew, eh, measured)
+              }
               measured
             }
           }
@@ -1105,12 +1112,16 @@ fn[Node] measure_live_node(
         Some(v) => v
         None => mh
       }
-      let baseline = match live.leaf_baseline_cache {
-        Some(b) => b
-        None => {
-          let b = (host.leaf_baseline)(live.node)
-          live.leaf_baseline_cache = Some(b)
-          b
+      let baseline = if bypass_cache {
+        (host.leaf_baseline)(live.node)
+      } else {
+        match live.leaf_baseline_cache {
+          Some(b) => b
+          None => {
+            let b = (host.leaf_baseline)(live.node)
+            live.leaf_baseline_cache = Some(b)
+            b
+          }
         }
       }
       @Taffy.LayoutOutput::new(
@@ -2554,6 +2565,623 @@ fn[Node] measure_tree_readonly(
     sanitize_frame_size(box_.width.ceil()),
     sanitize_frame_size(box_.height.ceil()),
   )
+}
+
+///|
+/// Snapshot the current computed `last_frame` rects of all live mounted nodes
+/// in `self` (excluding disposed nodes and closed `Popover` subtrees).
+pub fn[Node] UiHostSession::snapshot_layout_rects(
+  self : UiHostSession[Node],
+) -> Map[Int32, @Taffy.Rect] {
+  let out : Map[Int32, @Taffy.Rect] = Map([])
+  if self.disposed.val {
+    return out
+  }
+  fn walk(nodes : Array[HostNode[Node]]) -> Unit {
+    for live in nodes {
+      if live.disposed {
+        continue
+      }
+      match live.last_frame {
+        Some(r) => out[live.id] = r
+        None => ()
+      }
+      let recurse = match live.kind {
+        Popover => live.props.get("open") is Some(Open(true))
+        _ => true
+      }
+      if recurse && !live.children.is_empty() {
+        walk(live.children)
+      }
+    }
+  }
+  walk(self.root_live.children)
+  out
+}
+
+///|
+/// Run a side-effect-free fresh full layout recomputation on a throwaway
+/// `@Taffy.LayoutTree` (bypassing incremental layout caches and `leaf_measure_cache`)
+/// for the current `UiHostSession` tree and return node-id -> `@Taffy.Rect`.
+pub fn[Node] UiHostSession::compute_fresh_layout_rects(
+  self : UiHostSession[Node],
+) -> Map[Int32, @Taffy.Rect] {
+  if self.disposed.val {
+    return Map([])
+  }
+  guard self.layout_driver is Some(_) else {
+    return self.snapshot_layout_rects()
+  }
+  let host = self.host
+  let style_state = self.style_state
+  let (vw, vh, scale) = (host.viewport_size)()
+  let safe_insets = (host.titlebar_safe_insets)()
+  let scratch = @Taffy.LayoutTree::new()
+  let by_lid : Map[@Taffy.NodeId, HostNode[Node]] = Map([])
+  let lid_by_id : Map[Int32, @Taffy.NodeId] = Map([])
+  let rects : Map[Int32, @Taffy.Rect] = Map([])
+  let root_style : @Taffy.LayoutStyle = {
+    ..@Taffy.LayoutStyle::default(),
+    display: Flex,
+    flex_direction: Column,
+    align_items: Stretch,
+    width: Length(vw),
+    height: Length(vh),
+  }
+  let root_id = scratch.new_leaf(root_style)
+  fn make_fresh_lid(
+    live : HostNode[Node],
+    style : @Taffy.LayoutStyle,
+  ) -> @Taffy.NodeId {
+    let lid = if live.kind.is_container() && live.kind != Popover {
+      scratch.new_leaf(style)
+    } else {
+      scratch.new_leaf_with_context(
+        style,
+        @Taffy.LeafContext::new(text=leaf_context_text(live)),
+      )
+    }
+    by_lid[lid] = live
+    lid_by_id[live.id] = lid
+    lid
+  }
+  fn build_subtree(
+    nodes : Array[HostNode[Node]],
+    parent_kind : @UiHostCore.NativeKind,
+    parent_is_row : Bool,
+    parent_align : @UiHostCore.Align,
+    parent_pad : @Taffy.Edges,
+    parent_w_def : Bool,
+    parent_h_def : Bool,
+  ) -> Array[@Taffy.NodeId] {
+    let parent_main_def = if parent_is_row {
+      parent_w_def
+    } else {
+      parent_h_def
+    }
+    let out : Array[@Taffy.NodeId] = Array(capacity=nodes.length())
+    for live in nodes {
+      if live.disposed {
+        continue
+      }
+      let (style, resolved_opt) = readonly_layout_style_for(
+        style_state, live, parent_kind, parent_is_row, parent_align, parent_pad,
+        parent_main_def, safe_insets, vw, vh,
+      )
+      let lid = make_fresh_lid(live, style)
+      if live.kind.is_container() &&
+        live.kind != Scroll &&
+        live.kind != Popover &&
+        !live.children.is_empty() {
+        let use_safe = live.props.get("titlebar_safe_area")
+          is Some(TitlebarSafeArea(true))
+        let (rl_w, rl_h, base_is_row, my_align, my_pad) = match resolved_opt {
+          Some(rl) => resolved_layout_container_info(rl, use_safe, safe_insets)
+          None => resolved_layout_container_info(style, false, safe_insets)
+        }
+        let my_is_row = if live.kind == Scroll && resolved_opt is None {
+          live.props.get("horizontal") is Some(Horizontal(true))
+        } else {
+          base_is_row
+        }
+        let node_has_w = live.props.contains("width") ||
+          live.props.contains("max_width") ||
+          rl_w
+        let node_has_h = live.props.contains("height") || rl_h
+        let has_grow = style.flex_grow > 0.0
+        let stretches_cross = parent_align == Stretch
+        let my_w_def = if parent_is_row {
+          node_has_w || (has_grow && parent_w_def)
+        } else {
+          node_has_w || (stretches_cross && parent_w_def)
+        }
+        let my_h_def = if parent_is_row {
+          node_has_h || (stretches_cross && parent_h_def)
+        } else {
+          node_has_h || (has_grow && parent_h_def)
+        }
+        let cids = build_subtree(
+          live.children,
+          live.kind,
+          my_is_row,
+          my_align,
+          my_pad,
+          my_w_def,
+          my_h_def,
+        )
+        scratch.set_children(lid, cids)
+      }
+      out.push(lid)
+    }
+    out
+  }
+  let top_ids = build_subtree(
+    self.root_live.children,
+    Root,
+    false,
+    Stretch,
+    @Taffy.Edges::zero(),
+    true,
+    true,
+  )
+  scratch.set_children(root_id, top_ids)
+  let measure_fn = fn(
+    input : @Taffy.LayoutInput,
+    lid : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    let parent_w = @Taffy.flex_available_definite(input.available.width)
+    let parent_h = @Taffy.flex_available_definite(input.available.height)
+    let styled_w = @Taffy.flex_resolve_dimension(style.width, parent_w)
+    let styled_h = @Taffy.flex_resolve_dimension(style.height, parent_h)
+    let min_w = @Taffy.flex_resolve_dimension(style.min_width, parent_w)
+    let max_w = @Taffy.flex_resolve_dimension(style.max_width, parent_w)
+    let min_h = @Taffy.flex_resolve_dimension(style.min_height, parent_h)
+    let max_h = @Taffy.flex_resolve_dimension(style.max_height, parent_h)
+    let pad_w = style.padding.horizontal()
+    let pad_h = style.padding.vertical()
+    let known_or_styled_w : Double? = match input.known_width {
+      Some(v) => Some(v)
+      None => styled_w
+    }
+    let known_or_styled_h : Double? = match input.known_height {
+      Some(v) => Some(v)
+      None => styled_h
+    }
+    match by_lid.get(lid) {
+      None =>
+        @Taffy.LayoutOutput::new(
+          width=clamp_axis(known_or_styled_w.unwrap_or(pad_w), min_w, max_w),
+          height=clamp_axis(known_or_styled_h.unwrap_or(pad_h), min_h, max_h),
+        )
+      Some(live) =>
+        measure_live_node(
+          host,
+          live,
+          parent_w,
+          parent_h,
+          min_w,
+          max_w,
+          min_h,
+          max_h,
+          pad_w,
+          pad_h,
+          known_or_styled_w,
+          known_or_styled_h,
+          bypass_cache=true,
+        )
+    }
+  }
+  fn post_adjust_fresh(nodes : Array[HostNode[Node]]) -> Unit {
+    for live in nodes {
+      if live.disposed {
+        continue
+      }
+      match lid_by_id.get(live.id) {
+        Some(lid) => {
+          if live.kind == Grid {
+            for child in live.children {
+              if child.disposed {
+                continue
+              }
+              match lid_by_id.get(child.id) {
+                Some(cid) =>
+                  if child.kind.is_container() &&
+                    child.kind != Scroll &&
+                    child.kind != Popover &&
+                    !child.children.is_empty() {
+                    let cell = scratch.unrounded_layout(cid)
+                    scratch.cache_clear(cid)
+                    ignore(
+                      scratch.compute_child_layout(
+                        cid,
+                        @Taffy.LayoutInput::perform_layout_known(
+                          @Taffy.SizeSpace::definite(
+                            width=cell.width,
+                            height=cell.height,
+                          ),
+                          Some(cell.width),
+                          Some(cell.height),
+                        ),
+                        measure_fn,
+                      ),
+                    )
+                    let laid = scratch.unrounded_layout(cid)
+                    scratch.set_unrounded_layout(cid, {
+                      ..laid,
+                      x: cell.x,
+                      y: cell.y,
+                    })
+                  }
+                None => ()
+              }
+            }
+          } else if live.kind == ZStack {
+            match live.props.get("align") {
+              Some(Align(Center)) => {
+                let zbox = scratch.unrounded_layout(lid)
+                let pad = scratch.style(lid).padding
+                let inner_w = (zbox.width - pad.horizontal()).max(0.0)
+                let inner_h = (zbox.height - pad.vertical()).max(0.0)
+                for child in live.children {
+                  if child.disposed {
+                    continue
+                  }
+                  match lid_by_id.get(child.id) {
+                    Some(cid) => {
+                      let cb = scratch.unrounded_layout(cid)
+                      scratch.set_unrounded_layout(cid, {
+                        ..cb,
+                        x: pad.left + (inner_w - cb.width) / 2.0,
+                        y: pad.top + (inner_h - cb.height) / 2.0,
+                      })
+                    }
+                    None => ()
+                  }
+                }
+              }
+              _ => ()
+            }
+          }
+          if live.kind != Scroll && live.kind != Popover {
+            post_adjust_fresh(live.children)
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  fn collect_rounded_rects(
+    nodes : Array[HostNode[Node]],
+    parent_unrounded_x : Double,
+    parent_unrounded_y : Double,
+    parent_abs_x : Double,
+    parent_abs_y : Double,
+  ) -> Unit {
+    for live in nodes {
+      if live.disposed {
+        continue
+      }
+      match lid_by_id.get(live.id) {
+        Some(lid) => {
+          let raw = scratch.unrounded_layout(lid)
+          let is_text_leaf = scratch.child_count(lid) == 0 &&
+            scratch.get_node_context(lid) is Some(_)
+          let box_ = @Taffy.round_box_cumulative_with(
+            raw,
+            parent_unrounded_x,
+            parent_unrounded_y,
+            scale,
+            is_text=is_text_leaf,
+          )
+          let frame = @Taffy.Rect::new(
+            x=box_.x,
+            y=box_.y,
+            w=box_.width,
+            h=box_.height,
+          )
+          rects[live.id] = frame
+          let child_ux = parent_unrounded_x + raw.x
+          let child_uy = parent_unrounded_y + raw.y
+          let abs_x = parent_abs_x + box_.x
+          let abs_y = parent_abs_y + box_.y
+          if live.kind == Scroll {
+            if !live.children.is_empty() {
+              let horizontal = match live.props.get("horizontal") {
+                Some(Horizontal(true)) => true
+                _ =>
+                  match live.resolved_layout {
+                    Some(rl) =>
+                      rl.flex_direction == Row ||
+                      rl.flex_direction == RowReverse
+                    None => false
+                  }
+              }
+              let (rl, _) = readonly_layout_style_for(
+                style_state,
+                live,
+                Root,
+                false,
+                Stretch,
+                @Taffy.Edges::zero(),
+                true,
+                safe_insets,
+                vw,
+                vh,
+              )
+              let use_safe = live.props.get("titlebar_safe_area")
+                is Some(TitlebarSafeArea(true))
+              let pad : @Taffy.Edges = if use_safe {
+                {
+                  top: rl.padding.top + safe_insets.top,
+                  right: rl.padding.right + safe_insets.right,
+                  bottom: rl.padding.bottom + safe_insets.bottom,
+                  left: rl.padding.left + safe_insets.left,
+                }
+              } else {
+                rl.padding
+              }
+              let doc_style : @Taffy.LayoutStyle = {
+                ..rl,
+                display: if rl.display == DisplayNone {
+                  Flex
+                } else {
+                  rl.display
+                },
+                flex_direction: if horizontal {
+                  if rl.flex_direction == RowReverse {
+                    RowReverse
+                  } else {
+                    Row
+                  }
+                } else if rl.flex_direction == ColumnReverse {
+                  ColumnReverse
+                } else {
+                  Column
+                },
+                width: if horizontal {
+                  Auto
+                } else {
+                  Length(box_.width)
+                },
+                height: if horizontal {
+                  Length(box_.height)
+                } else {
+                  Auto
+                },
+                padding: pad,
+                margin: @Taffy.Edges::zero(),
+                position: Relative,
+              }
+              let sub_lid = scratch.new_leaf(doc_style)
+              let sub_cids = build_subtree(
+                live.children,
+                Scroll,
+                horizontal,
+                Stretch,
+                pad,
+                !horizontal,
+                horizontal,
+              )
+              scratch.set_children(sub_lid, sub_cids)
+              let avail : @Taffy.SizeSpace = if horizontal {
+                { width: MaxContent, height: Definite(box_.height), }
+              } else {
+                { width: Definite(box_.width), height: MaxContent, }
+              }
+              ignore(
+                scratch.compute_layout_with_measure(sub_lid, avail, measure_fn),
+              )
+              post_adjust_fresh(live.children)
+              collect_rounded_rects(live.children, 0.0, 0.0, abs_x, abs_y)
+              if live.sticky_child_count > 0 {
+                let sticky_items : Array[(HostNode[Node], @Taffy.Rect)] = []
+                for child in live.children {
+                  match (child.props.get("sticky"), rects.get(child.id)) {
+                    (Some(Sticky(true)), Some(nat)) =>
+                      sticky_items.push((child, nat))
+                    _ => ()
+                  }
+                }
+                let scroll_pos = if horizontal {
+                  live.scroll_offset_x.max(0.0)
+                } else {
+                  live.scroll_offset_y.max(0.0)
+                }
+                let cnt = sticky_items.length()
+                for i in 0..<cnt {
+                  let (child, nat) = sticky_items[i]
+                  let (nat_start, nat_size) = if horizontal {
+                    (nat.x, nat.w)
+                  } else {
+                    (nat.y, nat.h)
+                  }
+                  let next_nat_pos : Double? = if i + 1 < cnt {
+                    let next_nat = sticky_items[i + 1].1
+                    Some(if horizontal { next_nat.x } else { next_nat.y })
+                  } else {
+                    None
+                  }
+                  if scroll_pos > nat_start {
+                    let clamped = match next_nat_pos {
+                      Some(n) => scroll_pos.min(n - nat_size)
+                      None => scroll_pos
+                    }
+                    let desired = @Taffy.round_points_to_device(
+                      clamped.max(nat_start),
+                      scale,
+                    )
+                    rects[child.id] = if horizontal {
+                      @Taffy.Rect::new(x=desired, y=nat.y, w=nat.w, h=nat.h)
+                    } else {
+                      @Taffy.Rect::new(x=nat.x, y=desired, w=nat.w, h=nat.h)
+                    }
+                  }
+                }
+              }
+            }
+          } else if live.kind == Popover {
+            let is_open = live.props.get("open") is Some(Open(true))
+            if is_open && !live.children.is_empty() {
+              let explicit_w : Double? = match live.props.get("width") {
+                Some(Width(w)) => Some(w)
+                _ =>
+                  match live.resolved_layout {
+                    Some(rl) =>
+                      match rl.width {
+                        Length(w) => Some(w)
+                        _ => None
+                      }
+                    None => None
+                  }
+              }
+              let explicit_h : Double? = match live.props.get("height") {
+                Some(Height(h)) => Some(h)
+                _ =>
+                  match live.resolved_layout {
+                    Some(rl) =>
+                      match rl.height {
+                        Length(h) => Some(h)
+                        _ => None
+                      }
+                    None => None
+                  }
+              }
+              let rl = match live.resolved_layout {
+                Some(s) => s
+                None => fabric_base_layout(live)
+              }
+              let use_safe = live.props.get("titlebar_safe_area")
+                is Some(TitlebarSafeArea(true))
+              let pad : @Taffy.Edges = if use_safe {
+                {
+                  top: rl.padding.top + safe_insets.top,
+                  right: rl.padding.right + safe_insets.right,
+                  bottom: rl.padding.bottom + safe_insets.bottom,
+                  left: rl.padding.left + safe_insets.left,
+                }
+              } else {
+                rl.padding
+              }
+              let pop_style : @Taffy.LayoutStyle = {
+                ..rl,
+                display: if rl.display == DisplayNone {
+                  Flex
+                } else {
+                  rl.display
+                },
+                width: match explicit_w {
+                  Some(w) => Length(w)
+                  None => Auto
+                },
+                height: match explicit_h {
+                  Some(h) => Length(h)
+                  None => Auto
+                },
+                padding: pad,
+                margin: @Taffy.Edges::zero(),
+                position: Relative,
+              }
+              let sub_lid = scratch.new_leaf(pop_style)
+              let sub_cids = build_subtree(
+                live.children,
+                Popover,
+                false,
+                Stretch,
+                pad,
+                explicit_w is Some(_),
+                explicit_h is Some(_),
+              )
+              scratch.set_children(sub_lid, sub_cids)
+              let avail : @Taffy.SizeSpace = {
+                width: match explicit_w {
+                  Some(w) => Definite(w)
+                  None => MaxContent
+                },
+                height: MaxContent,
+              }
+              ignore(
+                scratch.compute_layout_with_measure(sub_lid, avail, measure_fn),
+              )
+              post_adjust_fresh(live.children)
+              let nat_box = scratch.unrounded_layout(sub_lid)
+              let natural_w = explicit_w.unwrap_or(nat_box.width)
+              let natural_h = explicit_h.unwrap_or(nat_box.height)
+              let cfg : @TaffyVirtual.OverlayConfig = {
+                ..@TaffyVirtual.OverlayConfig::default(),
+                placement: OverlayBottom,
+                align: OverlayAlignStart,
+                offset: 4.0,
+                margin: 8.0,
+              }
+              let placed = @TaffyVirtual.overlay_place_fitted(
+                @Taffy.Rect::new(x=abs_x, y=abs_y, w=box_.width, h=box_.height),
+                natural_w~,
+                natural_h~,
+                @Taffy.Rect::new(x=0.0, y=0.0, w=vw, h=vh),
+                cfg,
+                rtl=false,
+              )
+              let placed_w = sanitize_frame_size(
+                @Taffy.round_points_to_device(
+                  natural_w.min(placed.available_w).max(0.0),
+                  scale,
+                ),
+              )
+              let placed_h = sanitize_frame_size(
+                @Taffy.round_points_to_device(
+                  natural_h.min(placed.available_h).max(0.0),
+                  scale,
+                ),
+              )
+              if placed_w < natural_w || placed_h < natural_h {
+                scratch.set_style(sub_lid, {
+                  ..pop_style,
+                  width: Length(placed_w),
+                  height: Length(placed_h),
+                })
+                ignore(
+                  scratch.compute_layout_with_measure(
+                    sub_lid,
+                    @Taffy.SizeSpace::definite(width=placed_w, height=placed_h),
+                    measure_fn,
+                  ),
+                )
+                post_adjust_fresh(live.children)
+              }
+              collect_rounded_rects(
+                live.children,
+                0.0,
+                0.0,
+                placed.origin_x,
+                placed.origin_y,
+              )
+            }
+          } else if live.kind.is_container() && !live.children.is_empty() {
+            collect_rounded_rects(
+              live.children,
+              child_ux,
+              child_uy,
+              abs_x,
+              abs_y,
+            )
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  ignore(
+    scratch.compute_layout_with_measure(
+      root_id,
+      @Taffy.SizeSpace::definite(width=vw, height=vh),
+      measure_fn,
+    ),
+  )
+  post_adjust_fresh(self.root_live.children)
+  collect_rounded_rects(self.root_live.children, 0.0, 0.0, 0.0, 0.0)
+  rects
 }
 
 ///|

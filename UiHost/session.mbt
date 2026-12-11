@@ -242,6 +242,9 @@ pub struct UiHostSession[Node] {
   priv adv_created : Ref[Int32]
   priv frame_scheduled : Ref[Bool]
   priv prev_frame_ts : Ref[Double?]
+  priv frame_late_gate : @UiHostCore.FrameLateGate
+  priv mut window_key_val : @UiHostCore.WindowKey
+  priv mut stale_window_events : Int64
   priv mut anim_wakeup_unsub : () -> Unit
   priv device_unsubs : Array[() -> Unit]
   priv mut on_before_input : () -> Unit
@@ -298,6 +301,7 @@ pub fn[Node] UiHostSession::new(
   design? : @TailwindTokens.DesignSystemSpec,
   profiler? : @Fabric.FrameProfiler,
   clock_us? : () -> Int64,
+  window_key? : @UiHostCore.WindowKey,
 ) -> UiHostSession[Node] {
   let effective_engine_layout = use_engine_layout.unwrap_or(host.engine_layout)
   let layout_driver : LayoutDriver[Node]? = if effective_engine_layout {
@@ -457,6 +461,9 @@ pub fn[Node] UiHostSession::new(
     adv_created: Ref(0),
     frame_scheduled: Ref(false),
     prev_frame_ts: Ref(None),
+    frame_late_gate: @UiHostCore.FrameLateGate::new(),
+    window_key_val: window_key.unwrap_or(@UiHostCore.WindowKey::make(0U, 1U)),
+    stale_window_events: 0L,
     anim_wakeup_unsub: fn() { () },
     device_unsubs: [],
     on_before_input: fn() { () },
@@ -854,45 +861,55 @@ pub fn[Node] UiHostSession::advance_frame_ms(
 
 ///|
 fn[Node] UiHostSession::schedule_anim_tick(self : UiHostSession[Node]) -> Unit {
-  if self.disposed.val ||
-    self.display_mode_val != Visible ||
-    self.frame_scheduled.val {
+  if self.disposed.val || self.display_mode_val != Visible {
+    self.frame_late_gate.break_chain()
+    self.frame_scheduled.val = false
+    self.prev_frame_ts.val = None
     return
   }
   if !self.has_active_animations() {
+    self.frame_late_gate.break_chain()
+    self.frame_scheduled.val = false
     self.prev_frame_ts.val = None
+    return
+  }
+  if self.frame_scheduled.val || self.frame_late_gate.is_scheduled() {
     return
   }
   match self.host.schedule_frame {
     Some(sched) => {
+      guard self.frame_late_gate.request_next() is Some(token) else { return }
       self.frame_scheduled.val = true
       sched(fn(now_ms : Double) {
         self.frame_scheduled.val = false
-        if self.disposed.val || self.display_mode_val != Visible {
-          self.prev_frame_ts.val = None
-          return
-        }
-        let dt_ms = if now_ms > 0.0 {
-          let dt = match self.prev_frame_ts.val {
-            Some(prev) => {
-              let raw = now_ms - prev
-              if raw < 1.0 {
-                1.0
-              } else if raw > 50.0 {
-                50.0
-              } else {
-                raw
-              }
-            }
-            None => 16.6666667
+        let want_next = self.frame_late_gate.on_frame(token, fn() {
+          if self.disposed.val || self.display_mode_val != Visible {
+            self.prev_frame_ts.val = None
+            return false
           }
-          self.prev_frame_ts.val = Some(now_ms)
-          dt
-        } else {
-          self.prev_frame_ts.val = None
-          16.6666667
-        }
-        if self.advance_frame_ms(dt_ms) {
+          let dt_ms = if now_ms > 0.0 {
+            let dt = match self.prev_frame_ts.val {
+              Some(prev) => {
+                let raw = now_ms - prev
+                if raw < 1.0 {
+                  1.0
+                } else if raw > 50.0 {
+                  50.0
+                } else {
+                  raw
+                }
+              }
+              None => 16.6666667
+            }
+            self.prev_frame_ts.val = Some(now_ms)
+            dt
+          } else {
+            self.prev_frame_ts.val = None
+            16.6666667
+          }
+          self.advance_frame_ms(dt_ms)
+        })
+        if want_next {
           self.schedule_anim_tick()
         } else {
           self.prev_frame_ts.val = None
@@ -3430,6 +3447,69 @@ pub fn[Node] UiHostSession::define_view(
 }
 
 ///|
+/// Return the generational `WindowKey` currently bound to `self`.
+pub fn[Node] UiHostSession::window_key(
+  self : UiHostSession[Node],
+) -> @UiHostCore.WindowKey {
+  self.window_key_val
+}
+
+///|
+/// Bind a new generational `WindowKey` to `self`.
+pub fn[Node] UiHostSession::set_window_key(
+  self : UiHostSession[Node],
+  key : @UiHostCore.WindowKey,
+) -> Unit {
+  self.window_key_val = key
+}
+
+///|
+/// Return `true` iff `self` is live and `key` matches `self.window_key()`.
+/// Stale keys increment `stale_event_rejected_count()` and return `false`.
+pub fn[Node] UiHostSession::accept_window_event(
+  self : UiHostSession[Node],
+  key : @UiHostCore.WindowKey,
+) -> Bool {
+  if self.disposed.val || !key.is_valid() || key != self.window_key_val {
+    self.stale_window_events += 1L
+    return false
+  }
+  true
+}
+
+///|
+/// Gate a delayed/async node event by generational `WindowKey`. Returns `true`
+/// if delivered, `false` if rejected as stale.
+pub fn[Node] UiHostSession::emit_window_event(
+  self : UiHostSession[Node],
+  key : @UiHostCore.WindowKey,
+  id : Int32,
+  ev : @UiHostCore.HostEvent,
+) -> Bool {
+  if !self.accept_window_event(key) {
+    return false
+  }
+  self.emit_node_event(id, ev)
+  true
+}
+
+///|
+/// Cumulative count of stale events rejected by `accept_window_event` / `emit_window_event`.
+pub fn[Node] UiHostSession::stale_event_rejected_count(
+  self : UiHostSession[Node],
+) -> Int64 {
+  self.stale_window_events
+}
+
+///|
+/// Access the `FrameLateGate` protecting `self`'s frame animation loop.
+pub fn[Node] UiHostSession::frame_late_gate(
+  self : UiHostSession[Node],
+) -> @UiHostCore.FrameLateGate {
+  self.frame_late_gate
+}
+
+///|
 /// Emit an event from a node or custom plugin into per-node and session event sinks.
 pub fn[Node] UiHostSession::emit_node_event(
   self : UiHostSession[Node],
@@ -3977,6 +4057,8 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   }
   self.hovered_node.val = None
   self.pending_tx_anim.val = None
+  self.frame_late_gate.break_chain()
+  self.window_key_val = @UiHostCore.WindowKey::invalid()
   self.frame_scheduled.val = false
   self.prev_frame_ts.val = None
   self.global_event_sink = None

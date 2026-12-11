@@ -2,6 +2,7 @@
 package "opraying/ui-host/HostTesting"
 
 import {
+  "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
@@ -11,6 +12,14 @@ import {
 }
 
 // Values
+pub fn[Node] assert_layout_cache_parity(@UiHost.UiHostSession[Node], tolerance? : Double) -> Unit raise Failure
+
+pub fn[Node] assert_ui_craft(@UiHost.UiHostSession[Node], include_layout_audit? : Bool, check_layout_parity? : Bool, parity_tolerance? : Double) -> UiCraftAuditReport raise Failure
+
+pub fn[Node] layout_cache_parity_diffs(@UiHost.UiHostSession[Node], tolerance? : Double) -> Array[LayoutCacheDiff]
+
+pub fn[Node] light_audit(@UiHost.UiHostSession[Node], include_layout_audit? : Bool) -> UiCraftAuditReport
+
 pub fn register_canvas_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
@@ -21,9 +30,73 @@ pub fn register_video_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
+pub fn[Node] scroll_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]
+
+pub fn[Node] unnamed_press_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]
+
+pub fn[Node] unseen_press_faults(@UiHost.UiHostSession[Node], min_visible_px? : Double) -> Array[UiCraftFault]
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum InputStep {
+  PointerDown(testid~ : String, x~ : Double, y~ : Double, time_ms~ : Double)
+  PointerMove(testid~ : String, x~ : Double, y~ : Double, time_ms~ : Double)
+  PointerUp(testid~ : String, x~ : Double, y~ : Double, time_ms~ : Double)
+  PointerCancel(testid~ : String)
+  PressIn(testid~ : String)
+  PressOut(testid~ : String)
+  Click(testid~ : String)
+  Hover(testid~ : String, entered~ : Bool)
+  Focus(testid~ : String, focused~ : Bool)
+  KeyDown(testid~ : String, key~ : String)
+  Edit(testid~ : String, value~ : String)
+  Scroll(testid~ : String, x~ : Double, y~ : Double)
+  Pan(testid~ : String, phase~ : @UiHostCore.PanPhase, gesture~ : @UiHostCore.PanGesture)
+  Resize(width~ : Double, height~ : Double, scale~ : Double)
+  AdvanceFrame(dt_ms~ : Double)
+  Flush
+}
+pub impl Show for InputStep
+
+pub struct InputTape {
+  // private fields
+}
+pub fn InputTape::advance_frame(Self, Double) -> Unit
+pub fn InputTape::clear(Self) -> Unit
+pub fn InputTape::click(Self, String) -> Unit
+pub fn InputTape::edit(Self, String, String) -> Unit
+pub fn InputTape::flush(Self) -> Unit
+pub fn InputTape::focus(Self, String, Bool) -> Unit
+pub fn InputTape::hover(Self, String, Bool) -> Unit
+pub fn InputTape::is_empty(Self) -> Bool
+pub fn InputTape::key_down(Self, String, String) -> Unit
+pub fn InputTape::length(Self) -> Int32
+pub fn InputTape::new(steps? : Array[InputStep]) -> Self
+pub fn InputTape::pointer_cancel(Self, String) -> Unit
+pub fn InputTape::pointer_down(Self, String, Double, Double, time_ms? : Double) -> Unit
+pub fn InputTape::pointer_move(Self, String, Double, Double, time_ms? : Double) -> Unit
+pub fn InputTape::pointer_up(Self, String, Double, Double, time_ms? : Double) -> Unit
+pub fn InputTape::push(Self, InputStep) -> Unit
+pub fn[Node] InputTape::record(Self, @UiHost.UiHostSession[Node], device_hub? : @UiHostCore.HostDeviceHub) -> () -> Unit
+pub fn[Node] InputTape::replay(Self, @UiHost.UiHostSession[Node], on_resize? : (Double, Double, Double) -> Unit) -> Int32
+pub fn InputTape::replay_mock(Self, MockNativeHost, @UiHost.UiHostSession[Int32]) -> Int32
+pub fn InputTape::resize(Self, Double, Double, scale? : Double) -> Unit
+pub fn InputTape::scroll(Self, String, Double, Double) -> Unit
+pub fn InputTape::steps(Self) -> Array[InputStep]
+pub fn InputTape::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutCacheDiff {
+  node_id : Int32
+  testid : String
+  detail : String
+  cached : @Taffy.Rect?
+  fresh : @Taffy.Rect?
+}
+pub impl Show for LayoutCacheDiff
+
 pub(all) struct MockGpuSurfaceEvent {
   host_node_id : Int32
   handle : Int32
@@ -118,6 +191,41 @@ pub fn TestDevice::set_dimensions(Self, Double, Double, scale? : Double) -> Unit
 pub fn TestDevice::set_keyboard(Self, visible~ : Bool, height? : Double, animation_duration_ms? : Double) -> Unit
 pub fn TestDevice::set_layout_direction(Self, @UiHostCore.LayoutDirection) -> Unit
 pub fn TestDevice::set_status_bar_style(Self, @UiHostCore.StatusBarStyle) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UiCraftAuditReport {
+  scroll_faults : Array[UiCraftFault]
+  unseen_press_faults : Array[UiCraftFault]
+  unnamed_press_faults : Array[UiCraftFault]
+  layout_faults : Array[UiCraftFault]
+  faults : Array[UiCraftFault]
+}
+pub fn UiCraftAuditReport::fault_count(Self) -> Int32
+pub fn UiCraftAuditReport::format_summary(Self) -> String
+pub fn UiCraftAuditReport::has_faults(Self) -> Bool
+pub impl Show for UiCraftAuditReport
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UiCraftFault {
+  kind : UiCraftFaultKind
+  node_id : Int32
+  ancestor_id : Int32
+  node_kind : @UiHostCore.NativeKind
+  testid : String
+  detail : String
+  rect : @Taffy.Rect
+}
+pub impl Show for UiCraftFault
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UiCraftFaultKind {
+  ScrollUnboundedAncestor
+  UnseenPressZeroSize
+  UnseenPressClipped
+  UnnamedPress
+  LayoutGeometry(@UiHost.LayoutAuditIssueKind)
+}
+pub impl Show for UiCraftFaultKind
 
 // Type aliases
 
