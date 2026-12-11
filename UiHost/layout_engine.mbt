@@ -721,13 +721,23 @@ fn[Node] sync_style_node(
           safe_changed ||
           live.descendant_layout_dirty
         ) {
-        let cur_style = engine.tree.style(lid)
         let use_safe = live.props.get("titlebar_safe_area")
           is Some(TitlebarSafeArea(true))
-        let (rl_w, rl_h, base_is_row, my_align, my_pad) = match
+        let (rl_w, rl_h, base_is_row, my_align, my_pad, has_grow) = match
           live.resolved_layout {
-          Some(rl) => resolved_layout_container_info(rl, use_safe, safe_insets)
-          None => resolved_layout_container_info(cur_style, false, safe_insets)
+          Some(rl) => {
+            let (w, h, r, a, p) = resolved_layout_container_info(
+              rl, use_safe, safe_insets,
+            )
+            (w, h, r, a, p, rl.flex_grow > 0.0)
+          }
+          None => {
+            let cur_style = engine.tree.style(lid)
+            let (w, h, r, a, p) = resolved_layout_container_info(
+              cur_style, false, safe_insets,
+            )
+            (w, h, r, a, p, cur_style.flex_grow > 0.0)
+          }
         }
         let my_is_row = if live.kind == Scroll && live.resolved_layout is None {
           live.props.get("horizontal") is Some(Horizontal(true))
@@ -738,7 +748,6 @@ fn[Node] sync_style_node(
           live.props.contains("max_width") ||
           rl_w
         let has_h = live.props.contains("height") || rl_h
-        let has_grow = cur_style.flex_grow > 0.0
         let stretches_cross = parent_align == Stretch
         let my_w_def = if live.kind == Scroll {
           let horiz = match live.props.get("horizontal") {

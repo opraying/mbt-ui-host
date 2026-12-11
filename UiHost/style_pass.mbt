@@ -1231,6 +1231,20 @@ fn taffy_geometry_equal(
 }
 
 ///|
+fn should_apply_host_layout(
+  engine_layout : Bool,
+  kind : @UiHostCore.NativeKind,
+) -> Bool {
+  if !engine_layout {
+    return true
+  }
+  match kind {
+    Label | Paragraph | TextField | Custom(_) => true
+    _ => false
+  }
+}
+
+///|
 fn[Node] resolve_single_styled_node(
   host : @UiHostCore.HostOps[Node],
   style_state : StyleState[Node],
@@ -1310,50 +1324,51 @@ fn[Node] resolve_single_styled_node(
       (target_vis, vp, vc, tr)
     }
     None => {
-      let target_vis = match
-        (
-          prev_visuals,
-          resolve_effective_visual_transition(
-            live.props,
-            resolved_visuals,
-            style_state.pending_tx_anim,
-            style_state.reduce_motion,
-            pan_tracking,
-          ),
-        ) {
-        (Some(_), Some(tr)) if resolved_visuals.transition is None =>
-          match tr {
-            Immediate => resolved_visuals
-            Timing(duration_ms~, delay_ms~, easing~) => {
-              let spec : @TailwindTokens.TransitionSpec = match easing {
-                Spring(stiffness~, damping~, mass~) =>
+      let target_vis = match prev_visuals {
+        Some(_) =>
+          match
+            resolve_effective_visual_transition(
+              live.props,
+              resolved_visuals,
+              style_state.pending_tx_anim,
+              style_state.reduce_motion,
+              pan_tracking,
+            ) {
+            Some(tr) if resolved_visuals.transition is None =>
+              match tr {
+                Immediate => resolved_visuals
+                Timing(duration_ms~, delay_ms~, easing~) => {
+                  let spec : @TailwindTokens.TransitionSpec = match easing {
+                    Spring(stiffness~, damping~, mass~) =>
+                      {
+                        duration_ms,
+                        delay_ms,
+                        spring: Some((stiffness, damping, mass)),
+                      }
+                    _ => { duration_ms, delay_ms, spring: None, }
+                  }
                   {
-                    duration_ms,
-                    delay_ms,
+                    ..resolved_visuals,
+                    transition: Some(spec),
+                    transition_property: Some("all"),
+                  }
+                }
+                Spring(stiffness~, damping~, mass~, ..) => {
+                  let spec : @TailwindTokens.TransitionSpec = {
+                    duration_ms: 0.0,
+                    delay_ms: 0.0,
                     spring: Some((stiffness, damping, mass)),
                   }
-                _ => { duration_ms, delay_ms, spring: None, }
+                  {
+                    ..resolved_visuals,
+                    transition: Some(spec),
+                    transition_property: Some("all"),
+                  }
+                }
               }
-              {
-                ..resolved_visuals,
-                transition: Some(spec),
-                transition_property: Some("all"),
-              }
-            }
-            Spring(stiffness~, damping~, mass~, ..) => {
-              let spec : @TailwindTokens.TransitionSpec = {
-                duration_ms: 0.0,
-                delay_ms: 0.0,
-                spring: Some((stiffness, damping, mass)),
-              }
-              {
-                ..resolved_visuals,
-                transition: Some(spec),
-                transition_property: Some("all"),
-              }
-            }
+            _ => resolved_visuals
           }
-        _ => resolved_visuals
+        None => resolved_visuals
       }
       let eff = style_state.transitions.sync_target(
         live.id,
@@ -1374,17 +1389,7 @@ fn[Node] resolve_single_styled_node(
   } else {
     match prev_visuals {
       Some(_) => vpatch.is_visual_only_from(prev_visuals)
-      None => {
-        let baseline : @FabricStyle.NodeVisuals = {
-          ..@FabricStyle.NodeVisuals::default(),
-          chrome_mode: default_chrome_for_kind(live.kind, live.props),
-        }
-        let (init_patch, init_changed) = @FabricStyle.diff_visuals(
-          Some(baseline),
-          effective_visuals,
-        )
-        !init_changed || init_patch.is_visual_only_from(Some(baseline))
-      }
+      None => !node_uses_host_measure(live.kind)
     }
   }
   let prev_eff_z = effective_z_index(live)
@@ -1415,7 +1420,8 @@ fn[Node] resolve_single_styled_node(
   let geom_changed = if live.resolved_layout != next_layout {
     let gc = !taffy_geometry_equal(live.resolved_layout, next_layout)
     live.resolved_layout = next_layout
-    if gc || !host.engine_layout {
+    if (gc || !host.engine_layout) &&
+      should_apply_host_layout(host.engine_layout, live.kind) {
       (host.apply_layout)(live.node, next_layout)
     }
     gc
@@ -1664,7 +1670,9 @@ fn[Node] resolve_style_subtree(
       }
       if live.resolved_layout is Some(_) {
         live.resolved_layout = None
-        (host.apply_layout)(live.node, None)
+        if should_apply_host_layout(host.engine_layout, live.kind) {
+          (host.apply_layout)(live.node, None)
+        }
         if !host.engine_layout {
           for k, prop in live.props {
             if k != "class" && k != "chrome" && is_layout_style_prop(k) {

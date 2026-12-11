@@ -226,6 +226,7 @@ pub struct UiHostSession[Node] {
   priv mut batch_depth : Int32
   priv mut in_end_batch : Bool
   priv mut needs_followup_flush : Bool
+  priv mut host_dirty : Bool
   priv anim_registry : @UiHostCore.AnimRegistry
   priv mut anim_registry_pushed : Bool
   priv recycle_pool : HostViewRecyclePool[Node]
@@ -437,6 +438,7 @@ pub fn[Node] UiHostSession::new(
     batch_depth: 0,
     in_end_batch: false,
     needs_followup_flush: false,
+    host_dirty: false,
     anim_registry,
     anim_registry_pushed: false,
     recycle_pool: HostViewRecyclePool::new(),
@@ -1635,6 +1637,7 @@ fn[Node] UiHostSession::run_single_commit_pass(
       self.active_focused.val,
     ),
   )
+  let z_dirty = !self.style_state.z_dirty_parents.is_empty()
   sync_z_order_parents(self.host, self.style_state)
   self.style_state.pending_tx_anim = None
   let t_sty1 = (self.now_us)()
@@ -1680,7 +1683,9 @@ fn[Node] UiHostSession::run_single_commit_pass(
   self.batch_nodes_patched.val = 0
   self.batch_nodes_created.val = 0
   self.style_state.patches_applied = 0
-  if do_commit {
+  let had_host_dirty = self.host_dirty
+  self.host_dirty = false
+  if do_commit && (patched > 0 || created > 0 || layout_ran || z_dirty || had_host_dirty) {
     (self.host.commit)()
   }
   if !self.after_flush_hooks.is_empty() {
@@ -2064,6 +2069,7 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   child : HostNode[Node],
   anchor : HostNode[Node]?,
 ) -> Unit {
+  self.host_dirty = true
   for i = 0; i < parent.children.length(); i = i + 1 {
     if parent.children[i].id == child.id {
       ignore(parent.children.remove(i))
@@ -2167,6 +2173,7 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   parent : HostNode[Node],
   child : HostNode[Node],
 ) -> Unit {
+  self.host_dirty = true
   for i = 0; i < parent.children.length(); i = i + 1 {
     if parent.children[i].id == child.id {
       ignore(parent.children.remove(i))
@@ -2422,6 +2429,7 @@ pub fn[Node] UiHostSession::destroy_host_node(
   if live.disposed {
     return
   }
+  self.host_dirty = true
   live.disposed = true
   live.event_listener = None
   live.layout_listener = None
@@ -2689,7 +2697,13 @@ pub fn[Node] UiHostSession::set_prop_on_node(
       }
     }
   }
-  if live.host_view_alive {
+  let is_style_only_meta = match prop {
+    CustomProp(ck, _) =>
+      !(live.kind is Custom(_)) &&
+      (ck == "theme_scope" || ck == "data_state" || ck.has_prefix("__motion"))
+    _ => false
+  }
+  if live.host_view_alive && !is_style_only_meta {
     (self.host.set_prop)(live.node, prop)
     match live.kind {
       Custom(name) =>
@@ -2700,9 +2714,15 @@ pub fn[Node] UiHostSession::set_prop_on_node(
       _ => ()
     }
   }
-  match self.layout_driver {
-    Some(d) => (d.mark_prop_dirty)(live, key)
-    None => ()
+  let skip_layout_prop_dirty = match prop {
+    ClassName(_) | Chrome(_) | CustomProp(_, _) => true
+    _ => false
+  }
+  if !skip_layout_prop_dirty {
+    match self.layout_driver {
+      Some(d) => (d.mark_prop_dirty)(live, key)
+      None => ()
+    }
   }
 }
 
