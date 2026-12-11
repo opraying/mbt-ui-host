@@ -447,8 +447,32 @@ fn map_grid_tracks(
 /// Lower a node without a pre-resolved Fabric `class`/`chrome` style through
 /// `base_patch_from_legacy_props` + `@FabricStyle.to_taffy_style` so there is
 /// only ONE Taffy lowering pipeline across styled and unstyled nodes.
+let default_leaf_taffy_style : @Taffy.LayoutStyle = {
+  ..@Taffy.LayoutStyle::default(),
+  min_width: Length(0.0),
+  min_height: Length(0.0),
+  flex_shrink: 0.0,
+}
+
+///|
 fn[Node] fabric_base_layout(live : HostNode[Node]) -> @Taffy.LayoutStyle {
   let props = live.props
+  if !live.kind.is_container() &&
+    live.kind != Divider &&
+    live.kind != Spacer &&
+    live.kind != Popover &&
+    props.length() <= 2 {
+    let mut has_layout_prop = false
+    for k, _ in props {
+      if k != "text" && k != "title" && k != "value" && k != "placeholder" && k != "symbol" && k != "testid" {
+        has_layout_prop = true
+        break
+      }
+    }
+    if !has_layout_prop {
+      return default_leaf_taffy_style
+    }
+  }
   let base = @FabricStyle.to_taffy_style(
     @Tailwind.ResolvedStyle::default(),
     base_patch?=base_patch_from_legacy_props(live.kind, props),

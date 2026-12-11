@@ -63,6 +63,7 @@ priv struct UIKitNode {
   mut button_symbol : String
   mut checked : Bool
   mut disabled : Bool
+  mut is_hidden : Bool
   mut last_text_value : String
   mut slider_min : Double
   mut slider_max : Double
@@ -71,6 +72,8 @@ priv struct UIKitNode {
   mut indeterminate : Bool
   mut last_frame : @Taffy.Rect
   mut opacity : Double
+  mut applied_alpha : Double
+  mut bg_rgba : UInt
   mut translate_x : Double
   mut translate_y : Double
   mut scale_x : Double
@@ -92,6 +95,7 @@ priv struct UIKitNode {
   subs : Array[@Objc2Runtime.Subscription]
   mut visuals_applied : Bool
   mut visuals_active : Bool
+  label_measures : Array[(Double, Double, Double)]
 }
 
 ///|
@@ -197,6 +201,7 @@ fn make_base_node(
     button_symbol: "",
     checked: false,
     disabled: false,
+    is_hidden: false,
     last_text_value: "",
     slider_min: 0.0,
     slider_max: 1.0,
@@ -205,6 +210,8 @@ fn make_base_node(
     indeterminate: false,
     last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0),
     opacity: 1.0,
+    applied_alpha: 1.0,
+    bg_rgba: 0U,
     translate_x: 0.0,
     translate_y: 0.0,
     scale_x: 1.0,
@@ -226,6 +233,7 @@ fn make_base_node(
     subs: [],
     visuals_applied: false,
     visuals_active: false,
+    label_measures: [],
   }
 }
 

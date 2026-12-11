@@ -17,6 +17,39 @@ fn UIKitSurface::titlebar_safe_insets(
 }
 
 ///|
+fn uikit_label_measures_lookup(
+  node : UIKitNode,
+  key : Double,
+) -> (Double, Double)? {
+  for e in node.label_measures {
+    if e.0 == key {
+      return Some((e.1, e.2))
+    }
+  }
+  if key > 0.0 {
+    for e in node.label_measures {
+      if e.0 < 0.0 && key >= e.1 {
+        return Some((e.1, e.2))
+      }
+    }
+  }
+  None
+}
+
+///|
+fn uikit_label_measures_store(
+  node : UIKitNode,
+  key : Double,
+  w : Double,
+  h : Double,
+) -> Unit {
+  if node.label_measures.length() >= 8 {
+    node.label_measures.clear()
+  }
+  node.label_measures.push((key, w, h))
+}
+
+///|
 fn UIKitSurface::measure_leaf(
   self : UIKitSurface,
   node_id : Int32,
@@ -40,6 +73,14 @@ fn UIKitSurface::measure_leaf(
     Label | Paragraph =>
       match node.label {
         Some(lbl) => {
+          let key = match avail_w {
+            Some(v) => v.max(1.0)
+            None => -1.0
+          }
+          match uikit_label_measures_lookup(node, key) {
+            Some(hit) => return hit
+            None => ()
+          }
           let inner_avail_w = match avail_w {
             Some(v) if v - pad_w > 1.0 => v - pad_w
             _ => 10000.0
@@ -47,7 +88,9 @@ fn UIKitSurface::measure_leaf(
           let sz = lbl
             .as_uiview()
             .size_that_fits(@CoreFoundation.CGSize::new(inner_avail_w, 10000.0))
-          (sz.width.ceil() + pad_w, sz.height.ceil() + pad_h)
+          let res = (sz.width.ceil() + pad_w, sz.height.ceil() + pad_h)
+          uikit_label_measures_store(node, key, res.0, res.1)
+          res
         }
         None => (pad_w, pad_h)
       }
