@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.40
+
+- Fix (`UiHost/session.mbt`): clear host `TestId` immediately when retiring a subtree in `will_retire_host_node` so retiring views disappear from `by_testid` lookups immediately, and track active retirements per parent (`retiring_by_parent`) to idempotently finalize them when an ancestor container is destroyed before retirement finishes (preventing retired subviews from leaking into recycled containers).
+- Fix (`HostAppKit/appkit_tree.mbt`): guard `AppKitSurface::should_recycle` on `node.children.is_empty()` so views still holding retiring child subviews are never pushed into the recycle pool.
+- Fix (`HostMotionAppKit/appkit_motion.mbt`): set `PointerEvents::None_` on retiring views so they cannot intercept clicks during exit animations.
+
 ## 0.1.39
 
 - Fix (`UiHost/session.mbt`): convert exited `matched_geometry` presentation frames into root-space coordinates recursively (`record_engine_matched_exits` + `parent_abs_origin`) before detaching so cross-container FLIP transitions start from the true ancestor-offset frame instead of `(0, 0)`.

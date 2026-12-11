@@ -232,6 +232,7 @@ pub struct UiHostSession[Node] {
   priv mut anim_registry_pushed : Bool
   priv recycle_pool : HostViewRecyclePool[Node]
   priv retiring_nodes : Map[Int32, Bool]
+  priv retiring_by_parent : Map[Int32, Array[(Int32, () -> Unit)]]
   priv mut display_mode_val : DisplayMode
   priv mut needs_resume_flush : Bool
   priv in_advance_frame : Ref[Bool]
@@ -453,6 +454,7 @@ pub fn[Node] UiHostSession::new(
     anim_registry_pushed: false,
     recycle_pool: HostViewRecyclePool::new(),
     retiring_nodes: Map([]),
+    retiring_by_parent: Map([]),
     display_mode_val: Visible,
     needs_resume_flush: false,
     in_advance_frame: Ref(false),
@@ -2359,6 +2361,22 @@ pub fn[Node] UiHostSession::detach_node(
 }
 
 ///|
+fn[Node] UiHostSession::flush_retiring_children(
+  self : UiHostSession[Node],
+  parent_id : Int32,
+) -> Unit {
+  match self.retiring_by_parent.get(parent_id) {
+    Some(entries) => {
+      self.retiring_by_parent.remove(parent_id)
+      for entry in entries {
+        (entry.1)()
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 /// Attempt compositor presence-exit retirement for `live`. Returns `true` when
 /// deferred retirement took ownership of destroying the subtree.
 pub fn[Node] UiHostSession::will_retire_host_node(
@@ -2373,6 +2391,10 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   }
   guard node_presence_exit_spec(live.props) is Some((fx, ptr_opt)) else {
     return false
+  }
+  let parent_id_opt : Int32? = match live.parent {
+    Some(p) => Some(p.id)
+    None => None
   }
   match self.layout_driver {
     Some(d) => {
@@ -2435,6 +2457,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   }
   let cleanup_fns : Array[() -> Unit] = []
   let retiring = self.retiring_nodes
+  let retiring_by_parent = self.retiring_by_parent
   fn detach_subtree(cur : HostNode[Node]) -> Unit {
     for child in cur.children {
       detach_subtree(child)
@@ -2443,6 +2466,11 @@ pub fn[Node] UiHostSession::will_retire_host_node(
     cur.parent = None
     // Never allow retiring / exiting nodes to enter the view recycle pool.
     retiring[cur.id] = true
+    match cur.props.get("testid") {
+      Some(TestId(tid)) if !tid.is_empty() =>
+        (self.host.set_prop)(cur.node, TestId(""))
+      _ => ()
+    }
     if (cur.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
       self.style_state.focus_within_tracked_count > 0 {
       self.style_state.focus_within_tracked_count -= 1
@@ -2503,6 +2531,15 @@ pub fn[Node] UiHostSession::will_retire_host_node(
     cur.host_view_alive = false
     let host_ops = self.host
     cleanup_fns.push(fn() {
+      match retiring_by_parent.get(cur_id) {
+        Some(entries) => {
+          retiring_by_parent.remove(cur_id)
+          for entry in entries {
+            (entry.1)()
+          }
+        }
+        None => ()
+      }
       retiring.remove(cur_id)
       (m.cancel_node)(hnode)
       match hkind {
@@ -2520,12 +2557,44 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   }
   detach_subtree(live)
   let root_node = live.node
+  let live_id = live.id
   let host_ops = self.host
+  let finalized : Ref[Bool] = { val: false, }
   let finalize = fn() {
+    if finalized.val {
+      return
+    }
+    finalized.val = true
+    match parent_id_opt {
+      Some(pid) =>
+        match retiring_by_parent.get(pid) {
+          Some(entries) => {
+            for i = 0; i < entries.length(); i = i + 1 {
+              if entries[i].0 == live_id {
+                ignore(entries.remove(i))
+                break
+              }
+            }
+            if entries.is_empty() {
+              retiring_by_parent.remove(pid)
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
     (host_ops.detach_node)(root_node)
     for f in cleanup_fns {
       f()
     }
+  }
+  match parent_id_opt {
+    Some(pid) =>
+      match retiring_by_parent.get(pid) {
+        Some(entries) => entries.push((live_id, finalize))
+        None => retiring_by_parent[pid] = [(live_id, finalize)]
+      }
+    None => ()
   }
   if !(m.retire_node)(root_node, fx, exit_tr, finalize) {
     finalize()
@@ -2543,6 +2612,7 @@ pub fn[Node] UiHostSession::destroy_host_node(
   if live.disposed {
     return
   }
+  self.flush_retiring_children(live.id)
   self.host_dirty = true
   live.disposed = true
   live.event_listener = None
@@ -4198,6 +4268,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     }
     live.children.clear()
     live.parent = None
+    self.flush_retiring_children(live.id)
     if live.disposed {
       return
     }
@@ -4244,6 +4315,18 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     teardown_bottom_up(live)
   }
   self.nodes_by_id.clear()
+  if !self.retiring_by_parent.is_empty() {
+    let pending_retires : Array[() -> Unit] = []
+    for _pid, entries in self.retiring_by_parent {
+      for entry in entries {
+        pending_retires.push(entry.1)
+      }
+    }
+    self.retiring_by_parent.clear()
+    for cb in pending_retires {
+      cb()
+    }
+  }
   self.retiring_nodes.clear()
   self.drain_recycle_pool()
   match self.layout_driver {

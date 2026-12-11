@@ -104,3 +104,77 @@ test "matched_geometry nested cross-container exit records root-space frame and 
 
   session.dispose()
 }
+
+///|
+test "retiring node clears TestId immediately and finalizes when parent is destroyed" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let retire_cbs : Array[(Int32, () -> Unit)] = []
+  let cancelled : Array[Int32] = []
+  mock.set_motion_ops(
+    Some(
+      @UiHostCore.HostMotionOps::make(
+        animate_frame=fn(_n, _from, _to, _tr) { () },
+        animate_visuals=fn(_n, _prev, _next, _patch, _tr) { () },
+        retire_node=fn(node, _fx, _tr, finalize) {
+          retire_cbs.push((node, finalize))
+          true
+        },
+        cancel_node=fn(node) { cancelled.push(node) },
+      ),
+    ),
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let container = session.create_node(VStack)
+  let card = session.create_node(VStack)
+  session.set_prop(card, Width(120.0))
+  session.set_prop(card, Height(40.0))
+  session.set_prop(card, TestId("retiring-card"))
+  session.set_prop(card, CustomProp("__presence_exit", Str("fade")))
+  session.set_prop(
+    card,
+    CustomProp(
+      "__presence_transition",
+      Str(@UiHostCore.anim_timing(duration_ms=200.0, easing=EaseOut).encode()),
+    ),
+  )
+  session.insert_before(session.root_node().id, container)
+  session.insert_before(container, card)
+  session.end_batch()
+  session.flush()
+
+  let container_host = session.host_node_of(container).unwrap()
+  let card_host = session.host_node_of(card).unwrap()
+  assert_eq(mock.node_by_testid("retiring-card"), Some(card_host))
+
+  // 1. Retiring card must clear TestId immediately before completion callback fires.
+  session.begin_batch()
+  session.destroy_node(card)
+  session.end_batch()
+  assert_eq(retire_cbs.length(), 1)
+  assert_eq(mock.node_by_testid("retiring-card"), None)
+  // Retiring child stays physically under container until finalize() or parent teardown.
+  assert_eq(mock.children_of(container_host), [card_host])
+
+  // 2. Destroying the parent container while card is mid-retire must immediately finalize
+  //    the retiring child (cancelling its CA animation, detaching, destroying) before
+  //    container is recycled or destroyed.
+  let destroys_before = mock.destroyed_count()
+  session.begin_batch()
+  session.destroy_node(container)
+  session.end_batch()
+  assert_true(cancelled.contains(card_host))
+  assert_eq(mock.children_of(container_host), [])
+  let destroys_after_parent = mock.destroyed_count()
+  assert_true(destroys_after_parent >= destroys_before + 1)
+
+  // 3. Stale compositor completion callback firing later is an idempotent no-op.
+  (retire_cbs[0].1)()
+  assert_eq(mock.destroyed_count(), destroys_after_parent)
+
+  session.dispose()
+}

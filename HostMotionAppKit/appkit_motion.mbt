@@ -215,6 +215,7 @@ pub fn AppKitMotion::motion_ops(
         return false
       }
       if self.surface.view_of(node_id) is Some(view) {
+        ignore(view.set_pointer_events(@AppKit.PointerEvents::None_))
         if view.layer() is Some(layer) {
           @QuartzCore.CATransaction::without_actions(fn() {
             layer.set_z_position(-100.0)

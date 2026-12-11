@@ -1165,6 +1165,9 @@ fn AppKitSurface::should_recycle(
   node_id : Int32,
 ) -> Bool {
   guard self.nodes.get(node_id) is Some(node) else { return false }
+  if !node.children.is_empty() {
+    return false
+  }
   match kind {
     VStack | HStack | ZStack | Grid | RowButton | Button | Spacer | Divider =>
       true
