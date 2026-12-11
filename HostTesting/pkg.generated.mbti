@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/json",
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
   "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
@@ -14,13 +15,19 @@ import {
 // Values
 pub fn[Node] assert_layout_cache_parity(@UiHost.UiHostSession[Node], tolerance? : Double) -> Unit raise Failure
 
+pub fn[Node] assert_quiet_at_rest(@UiHost.UiHostSession[Node], frames? : Int32, dt_ms? : Double) -> Unit raise Failure
+
 pub fn[Node] assert_ui_craft(@UiHost.UiHostSession[Node], include_layout_audit? : Bool, check_layout_parity? : Bool, parity_tolerance? : Double) -> UiCraftAuditReport raise Failure
+
+pub fn[Node] contrast_faults(@UiHost.UiHostSession[Node], min_ratio? : Double) -> Array[ContrastFault]
 
 pub fn count_non_uniform_rgba(Bytes, Int32, Int32) -> Int32
 
 pub fn diff_rgba_frames(Bytes, Bytes, Int32, Int32) -> RgbaDiffSummary
 
 pub fn diff_rgba_frames_resized(Bytes, Int32, Int32, Bytes, Int32, Int32) -> RgbaDiffSummary
+
+pub fn[Node] focus_visible_faults(@UiHost.UiHostSession[Node], min_visible_px? : Double) -> Array[UiCraftFault]
 
 pub fn[Node] layout_cache_parity_diffs(@UiHost.UiHostSession[Node], tolerance? : Double) -> Array[LayoutCacheDiff]
 
@@ -38,13 +45,32 @@ pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Un
 
 pub fn[Node] scroll_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]
 
+pub fn[Node] unasked_frame_faults(@UiHost.UiHostSession[Node], frames? : Int32, dt_ms? : Double) -> Array[UiCraftFault]
+
 pub fn[Node] unnamed_press_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]
 
 pub fn[Node] unseen_press_faults(@UiHost.UiHostSession[Node], min_visible_px? : Double) -> Array[UiCraftFault]
 
+pub fn wcag_contrast_ratio(@TailwindTokens.RgbaColor, @TailwindTokens.RgbaColor) -> Double
+
+pub fn wcag_relative_luminance(@TailwindTokens.RgbaColor) -> Double
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct ContrastFault {
+  node_id : Int32
+  label : String
+  testid : String
+  x : Double
+  y : Double
+  fg : @TailwindTokens.RgbaColor
+  bg : @TailwindTokens.RgbaColor
+  ratio : Double
+}
+pub impl Show for ContrastFault
+
 #derive(Eq, @debug.Debug)
 pub(all) struct FilmFrameReport {
   index : Int32
@@ -286,6 +312,10 @@ pub(all) enum UiCraftFaultKind {
   UnseenPressZeroSize
   UnseenPressClipped
   UnnamedPress
+  UnaskedLayoutPass
+  UnaskedRectDrift
+  ContrastTooLow
+  FocusNotVisible
   LayoutGeometry(@UiHost.LayoutAuditIssueKind)
 }
 pub impl Show for UiCraftFaultKind

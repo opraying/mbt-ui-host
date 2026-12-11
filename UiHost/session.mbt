@@ -4184,3 +4184,104 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     None => ()
   }
 }
+
+///|
+/// Return the node ID that currently holds session focus, if any.
+pub fn[Node] UiHostSession::focused_node_id(
+  self : UiHostSession[Node],
+) -> Int32? {
+  self.active_focused.val.map(fn(live) { live.id })
+}
+
+///|
+/// Return whether this session is currently styled in dark mode.
+pub fn[Node] UiHostSession::is_dark_mode(self : UiHostSession[Node]) -> Bool {
+  self.style_state.dark
+}
+
+///|
+fn composite_rgba_over(
+  src : @TailwindTokens.RgbaColor,
+  dst : @TailwindTokens.RgbaColor,
+  opacity : Double,
+) -> @TailwindTokens.RgbaColor {
+  let op = opacity.max(0.0).min(1.0)
+  let sa = src.a().to_double() / 255.0 * op
+  if sa <= 0.0 {
+    return dst
+  }
+  if sa >= 1.0 {
+    return @TailwindTokens.RgbaColor::rgba(src.r(), src.g(), src.b(), a=255)
+  }
+  let inv = 1.0 - sa
+  let r = (src.r().to_double() * sa + dst.r().to_double() * inv)
+    .round()
+    .to_int()
+    .max(0)
+    .min(255)
+  let g = (src.g().to_double() * sa + dst.g().to_double() * inv)
+    .round()
+    .to_int()
+    .max(0)
+    .min(255)
+  let b = (src.b().to_double() * sa + dst.b().to_double() * inv)
+    .round()
+    .to_int()
+    .max(0)
+    .min(255)
+  @TailwindTokens.RgbaColor::rgba(r, g, b, a=255)
+}
+
+///|
+/// Resolve the effective `(foreground, background, chrome_mode)` colors of
+/// node `id` by compositing translucent ancestor backgrounds over the root
+/// canvas (`#111111` dark / `#FFFFFF` light) and compositing semi-transparent
+/// text colors over that effective background.
+pub fn[Node] UiHostSession::resolved_visual_colors(
+  self : UiHostSession[Node],
+  id : Int32,
+) -> (
+  @TailwindTokens.RgbaColor,
+  @TailwindTokens.RgbaColor,
+  @FabricStyle.ChromeMode,
+)? {
+  guard self.nodes_by_id.get(id) is Some(target) else { return None }
+  if target.disposed {
+    return None
+  }
+  let chain : Array[HostNode[Node]] = []
+  let mut cur : HostNode[Node]? = Some(target)
+  while cur is Some(node) {
+    chain.push(node)
+    cur = node.parent
+  }
+  let mut bg = if self.style_state.dark {
+    @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
+  } else {
+    @TailwindTokens.RgbaColor::rgba(255, 255, 255, a=255)
+  }
+  let mut i = chain.length() - 1
+  while i >= 0 {
+    match chain[i].committed_visuals {
+      Some(vis) =>
+        bg = composite_rgba_over(vis.view.background, bg, vis.view.opacity)
+      None => ()
+    }
+    i -= 1
+  }
+  let (raw_fg, opacity, chrome_mode) = match target.committed_visuals {
+    Some(vis) => (vis.text.color, vis.view.opacity, vis.chrome_mode)
+    None =>
+      (
+        if self.style_state.dark {
+          @TailwindTokens.RgbaColor::rgba(245, 245, 245, a=255)
+        } else {
+          @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
+        },
+        1.0,
+        @FabricStyle.ChromeMode::Styled,
+      )
+  }
+  let fg = composite_rgba_over(raw_fg, bg, opacity)
+  Some((fg, bg, chrome_mode))
+}

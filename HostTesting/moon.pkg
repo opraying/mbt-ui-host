@@ -1,6 +1,8 @@
 import {
   "moonbitlang/core/env",
+  "moonbitlang/core/math",
   "opraying/taffy/Taffy",
+  "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
@@ -9,5 +11,9 @@ import {
   "opraying/ui-host/UiWebView",
   "opraying/ui-host/UiVideo",
 }
+
+import {
+  "opraying/reactive/Reactive",
+} for "test"
 
 supported_targets = "native+js"

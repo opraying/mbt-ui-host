@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.34
+
+- Feat: add next-gen UX craft audit gates in `HostTesting/craft_audit.mbt`:
+  - `unasked_frame_faults` / `assert_quiet_at_rest` (`UnaskedLayoutPass`, `UnaskedRectDrift`) detecting idle layout passes or rect drift with zero input.
+  - `contrast_faults(min_ratio~ = 3.0)` (`ContrastFault`, `wcag_contrast_ratio`, `wcag_relative_luminance`, `UiHostSession::resolved_visual_colors`) checking WCAG 2.1 contrast of visible styled text against composited ancestor backgrounds (excluding `ChromeMode::System`).
+  - `focus_visible_faults` (`FocusNotVisible`, `UiHostSession::focused_node_id`, `UiHostSession::is_dark_mode`) verifying focused nodes remain live, visible, non-zero-size, and unclipped.
+  - Refined `scroll_faults`: `Scroll` containers (or enclosing ancestors) with an explicit fixed height/width along the scroll axis (e.g. `h-[340px]`) are recognized as bounded rather than false-positiving.
+
 ## 0.1.33
 
 - Feat: `HostAndroid` registers native system views: multi-line `EditText` (`text_area`), `RadioButton` kept controlled (`radio`), `NumberPicker` mapping `min` / `max` / `step` onto integer positions (`stepper`), a compact button opening `DatePickerDialog` / `TimePickerDialog` (`date_picker`), and a translucent rounded `FrameLayout` (`glass_view`; no `RenderEffect`, which would blur the children). `color_well` keeps the fallback. `__secure` sets the password input type.
