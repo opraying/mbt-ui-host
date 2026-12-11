@@ -1104,6 +1104,9 @@ fn AppKitSurface::destroy_node_inner(
   if self.focused_node == Some(node_id) {
     self.focused_node = None
   }
+  node.label_dirty = false
+  node.label_attr = None
+  node.label_measures.clear()
   node.listener = None
 }
 
