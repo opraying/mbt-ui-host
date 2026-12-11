@@ -221,6 +221,7 @@ fn AppKitSurface::create_node(
       base.subs.push(
         sv.on_did_scroll(fn(s) {
           if !applying.val {
+            self.clear_pending_scroll_for(id)
             cancel_all_interactive_presses()
             let b = s.content_view().as_nsview().bounds()
             let sx = b.origin.x

@@ -147,6 +147,7 @@ pub fn AppKitSurface::scroll_testid(
   guard node.scroll_view is Some(sv) else { return false }
   guard node.clip_view is Some(clip) else { return false }
   node.applying.val = true
+  self.clear_pending_scroll_for(id)
   clip.scroll_to_point(@CoreFoundation.CGPoint::new(x, y))
   sv.reflect_scrolled_clip_view(clip)
   node.applying.val = false
@@ -209,6 +210,10 @@ pub fn AppKitSurface::click_through_window_testid(
   let b = target.bounds()
   // A user scrolls the widget into view before clicking it.
   ignore(target.scroll_rect_to_visible(b))
+  match self.enclosing_scroll_id(id) {
+    Some(scroll_id) => self.clear_pending_scroll_for(scroll_id)
+    None => ()
+  }
   let top = match self.window {
     Some(win) => {
       let cv = match win.content_view() {

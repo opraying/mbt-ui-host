@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.26
+
+- Fix: `HostAppKit::AppKitSurface` clears any pending deferred scroll/reveal (`pending_scrolls` / `pending_reveals`) targeting the same `Scroll` view when the user scrolls (`on_did_scroll`), `scroll_testid`, or `click_through_window_testid` (`scroll_rect_to_visible`) moves it first, preventing a subsequent hover/press `commit()` from teleporting the viewport back to an older `scroll_into_view` target.
+
 ## 0.1.25
 
 - Fix: `HostAppKit::AppKitSurface::click_through_window_testid` flushes `layout_subtree_if_needed()` + `win.display_if_needed()` after `target.scroll_rect_to_visible(b)` so `NSClipView.layer.bounds` matches `NSClipView.bounds` before `mouse_down`/`mouse_up` call `convert_layer_point_from_view`.

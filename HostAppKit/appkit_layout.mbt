@@ -594,6 +594,57 @@ fn AppKitSurface::set_scroll_offset(
 }
 
 ///|
+fn AppKitSurface::enclosing_scroll_id(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> Int32? {
+  guard self.nodes.get(node_id) is Some(node) else { return None }
+  let mut pid = node.parent_id
+  for _ in 0..<256 {
+    guard self.nodes.get(pid) is Some(p) else { return None }
+    if p.kind == Scroll {
+      return Some(pid)
+    }
+    if p.parent_id == pid {
+      return None
+    }
+    pid = p.parent_id
+  }
+  None
+}
+
+///|
+fn AppKitSurface::clear_pending_scroll_for(
+  self : AppKitSurface,
+  scroll_id : Int32,
+) -> Unit {
+  if !self.pending_scrolls.is_empty() {
+    let keep : Array[(Int32, Double, Double)] = []
+    for entry in self.pending_scrolls {
+      if entry.0 != scroll_id {
+        keep.push(entry)
+      }
+    }
+    self.pending_scrolls.clear()
+    for entry in keep {
+      self.pending_scrolls.push(entry)
+    }
+  }
+  if !self.pending_reveals.is_empty() {
+    let keep : Array[(Int32, Double)] = []
+    for entry in self.pending_reveals {
+      if self.enclosing_scroll_id(entry.0) != Some(scroll_id) {
+        keep.push(entry)
+      }
+    }
+    self.pending_reveals.clear()
+    for entry in keep {
+      self.pending_reveals.push(entry)
+    }
+  }
+}
+
+///|
 /// Scroll the nearest enclosing `Scroll` so `node_id` starts `margin` points
 /// below the top of the viewport (CSS `scrollIntoView()` + `scroll-margin-top`).
 fn AppKitSurface::reveal_node(

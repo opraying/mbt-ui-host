@@ -904,3 +904,53 @@ test "Wave4.2 regression: click_through_window_testid flushes scroll CALayer geo
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave4.2 regression: scroll_into_view does not replay stale pending_reveals across click_through_window_testid" {
+  let win = make_vibrant_window(
+    title="Wave4.2 StaleReveal",
+    width=640.0,
+    height=480.0,
+    chromeless=true,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  let btn_events : Array[@UiHostCore.HostEvent] = []
+
+  session.begin_batch()
+  let sc = session.create_node(Scroll)
+  session.set_prop(sc, TestId("stale-reveal-sv"))
+  session.set_class(sc, "w-full h-full flex flex-col")
+
+  let btn = session.create_node(RowButton)
+  session.set_prop(btn, TestId("top-btn"))
+  session.set_class(
+    btn, "w-[140px] h-[36px] shrink-0 bg-blue-600 rounded-lg active:[translate:0_2px]",
+  )
+  session.set_event_listener(btn, Some(fn(ev) { btn_events.push(ev) }))
+
+  let spacer = session.create_node(VStack)
+  session.set_class(spacer, "w-full h-[2400px] shrink-0")
+
+  let bottom = session.create_node(VStack)
+  session.set_prop(bottom, TestId("bottom-target"))
+  session.set_class(bottom, "w-full h-[120px] shrink-0 bg-slate-200")
+
+  session.insert_before(session.root_node().id, sc)
+  session.insert_before(sc, btn)
+  session.insert_before(sc, spacer)
+  session.insert_before(sc, bottom)
+  session.end_batch()
+
+  win.display_if_needed()
+  let res = session.run_op("scroll_into_view", target_id=bottom, arg=Str("16"))
+  assert_eq(res, Ok(Str("true")))
+  assert_false(surface.pending_reveals.is_empty())
+
+  assert_true(surface.click_through_window_testid("top-btn"))
+  assert_true(btn_events.contains(Press))
+  assert_true(surface.pending_reveals.is_empty())
+
+  session.dispose()
+  surface.close()
+}
