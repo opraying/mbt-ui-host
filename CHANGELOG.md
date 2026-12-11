@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.25
+
+- Fix: `HostAppKit::AppKitSurface::click_through_window_testid` flushes `layout_subtree_if_needed()` + `win.display_if_needed()` after `target.scroll_rect_to_visible(b)` so `NSClipView.layer.bounds` matches `NSClipView.bounds` before `mouse_down`/`mouse_up` call `convert_layer_point_from_view`.
+
 ## 0.1.24
 
 - `HostMotionAppKit`: move `MotionHost` (`ui:custom:motion` scene player + `view_name` + `register_motion_controller`) here from `opraying/ui-native/UiMotionAppKit`, so any `HostAppKit` consumer (including `opraying/ui-native` and Hermes guests) shares the native motion view host directly.

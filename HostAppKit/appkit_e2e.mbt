@@ -209,20 +209,28 @@ pub fn AppKitSurface::click_through_window_testid(
   let b = target.bounds()
   // A user scrolls the widget into view before clicking it.
   ignore(target.scroll_rect_to_visible(b))
+  let top = match self.window {
+    Some(win) => {
+      let cv = match win.content_view() {
+        Some(cv) => cv
+        None => self.root_nsview()
+      }
+      cv.layout_subtree_if_needed()
+      win.display_if_needed()
+      cv
+    }
+    None => {
+      let rv = self.root_nsview()
+      rv.layout_subtree_if_needed()
+      rv
+    }
+  }
   let in_window = target.convert_point_to_view(
     @CoreFoundation.CGPoint::new(
       b.origin.x + b.size.width / 2.0,
       b.origin.y + b.size.height / 2.0,
     ),
   )
-  let top = match self.window {
-    Some(win) =>
-      match win.content_view() {
-        Some(cv) => cv
-        None => self.root_nsview()
-      }
-    None => self.root_nsview()
-  }
   let q = match top.superview() {
     Some(sv) => sv.convert_point_from_view(in_window)
     None => in_window

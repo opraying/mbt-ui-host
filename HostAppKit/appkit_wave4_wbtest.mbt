@@ -858,3 +858,49 @@ test "text measure cache scales to 900+ distinct labels without thrashing and sh
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave4.2 regression: click_through_window_testid flushes scroll CALayer geometry after scroll_rect_to_visible" {
+  let win = make_vibrant_window(
+    title="Wave4.2 ScrollClick",
+    width=640.0,
+    height=480.0,
+    chromeless=true,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  let btn_events : Array[@UiHostCore.HostEvent] = []
+
+  session.begin_batch()
+  let sc = session.create_node(Scroll)
+  session.set_prop(sc, TestId("scroll-click-sv"))
+  session.set_class(sc, "w-full h-full flex flex-col")
+
+  let btn = session.create_node(RowButton)
+  session.set_prop(btn, TestId("top-btn"))
+  session.set_class(btn, "w-[140px] h-[36px] shrink-0 bg-blue-600 rounded-lg")
+  session.set_event_listener(btn, Some(fn(ev) { btn_events.push(ev) }))
+
+  let spacer = session.create_node(VStack)
+  session.set_class(spacer, "w-full h-[2400px] shrink-0")
+
+  session.insert_before(session.root_node().id, sc)
+  session.insert_before(sc, btn)
+  session.insert_before(sc, spacer)
+  session.end_batch()
+
+  win.display_if_needed()
+  let sc_hid = surface.node_by_testid("scroll-click-sv").unwrap()
+  let sc_node = surface.nodes.get(sc_hid).unwrap()
+  let sv = sc_node.scroll_view.unwrap()
+  let clip = sc_node.clip_view.unwrap()
+  clip.scroll_to_point(@CoreFoundation.CGPoint::new(0.0, 2000.0))
+  sv.reflect_scrolled_clip_view(clip)
+  win.display_if_needed()
+
+  assert_true(surface.click_through_window_testid("top-btn"))
+  assert_true(btn_events.contains(Press))
+
+  session.dispose()
+  surface.close()
+}
