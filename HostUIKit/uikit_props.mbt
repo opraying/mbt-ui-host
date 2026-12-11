@@ -40,6 +40,7 @@ fn UIKitSurface::set_prop(
       )
     Padding(insets) => {
       node.insets = insets
+      node.label_measures.clear()
       if (node.kind == Label || node.kind == Paragraph) &&
         (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
         layout_text_child(node, node.last_frame.w, node.last_frame.h)
@@ -53,6 +54,7 @@ fn UIKitSurface::set_prop(
       }
     Wrap(w) =>
       if node.kind == Label {
+        node.label_measures.clear()
         match node.label {
           Some(lbl) =>
             match w {
@@ -188,6 +190,7 @@ fn UIKitSurface::set_prop(
     Text(txt) =>
       match node.label {
         Some(lbl) => {
+          node.label_measures.clear()
           lbl.set_text(Some(@Foundation.NSString::of(txt)))
           if (node.kind == Label || node.kind == Paragraph) &&
             (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {

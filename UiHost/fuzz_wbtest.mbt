@@ -10,7 +10,7 @@ fn fuzz_next_u32(seed : Ref[UInt32]) -> UInt32 {
 }
 
 ///|
-fn fuzz_rand_int(seed : Ref[UInt32], bound : Int) -> Int {
+fn fuzz_rand_int(seed : Ref[UInt32], bound : Int32) -> Int32 {
   if bound <= 1 {
     return 0
   }
@@ -89,14 +89,8 @@ test "FUZZ UiHost: random tree mutations, reparenting, resizes, measure_content_
     Paragraph,
   ]
   let classes : Array[String] = [
-    "",
-    "flex flex-col gap-2 p-2",
-    "flex flex-row gap-1 items-center",
-    "w-40 h-24",
-    "flex-1 p-1",
-    "grid grid-cols-2 gap-2",
-    "text-sm font-medium",
-    "line-clamp-2",
+    "", "flex flex-col gap-2 p-2", "flex flex-row gap-1 items-center", "w-40 h-24",
+    "flex-1 p-1", "grid grid-cols-2 gap-2", "text-sm font-medium", "line-clamp-2",
     "hidden",
   ]
   let live_ids : Array[Int32] = []
@@ -166,8 +160,8 @@ test "FUZZ UiHost: random tree mutations, reparenting, resizes, measure_content_
       session.set_class(id, cls)
     } else if op == 7 {
       // Viewport resize (mostly same scale=2.0, occasionally scale=1.0)
-      let w = 600.0 + (fuzz_rand_int(seed, 600)).to_double()
-      let h = 400.0 + (fuzz_rand_int(seed, 400)).to_double()
+      let w = 600.0 + fuzz_rand_int(seed, 600).to_double()
+      let h = 400.0 + fuzz_rand_int(seed, 400).to_double()
       let sc = if fuzz_rand_int(seed, 8) == 0 { 1.0 } else { 2.0 }
       vp.val = (w, h, sc)
     } else if op == 8 {

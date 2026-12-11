@@ -385,9 +385,9 @@ fn apply_uikit_border_sides(
   border_sides : @TailwindTokens.BorderSides?,
 ) -> Unit {
   let target = UIKitSurface::surface_target_view(node)
-  let layer = target.layer()
   match border_sides {
     Some(bs) if bs.is_visible() => {
+      let layer = target.layer()
       let uniform = bs.top_width > 0.0 &&
         (bs.top_color & 0xFFU) > 0U &&
         bs.top_width == bs.right_width &&
@@ -415,12 +415,16 @@ fn apply_uikit_border_sides(
         sync_uikit_border_layers(node)
       }
     }
-    _ => {
-      clear_uikit_border_layers(node)
-      node.has_border = false
-      layer.set_border_width(0.0)
-      layer.set_border_color(None)
-    }
+    _ =>
+      if node.has_border ||
+        node.border_layers is Some(_) ||
+        node.border_sides_spec is Some(_) {
+        clear_uikit_border_layers(node)
+        node.has_border = false
+        let layer = target.layer()
+        layer.set_border_width(0.0)
+        layer.set_border_color(None)
+      }
   }
 }
 
@@ -434,7 +438,10 @@ fn sync_node_alpha(node : UIKitNode) -> Unit {
   } else {
     base
   }
-  node.view.set_alpha(eff)
+  if node.applied_alpha != eff {
+    node.applied_alpha = eff
+    node.view.set_alpha(eff)
+  }
 }
 
 ///|
@@ -505,11 +512,15 @@ fn UIKitSurface::apply_visuals(
   patch : @FabricStyle.VisualPatch,
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
-  let full = !node.visuals_applied || !(patch.chrome_mode is Keep)
+  let was_applied = node.visuals_applied
+  let full = !was_applied || !(patch.chrome_mode is Keep)
   node.visuals_applied = true
   node.visuals_active = true
   if full || !(patch.hidden is Keep) {
-    node.view.set_hidden(visuals.view.hidden)
+    if node.is_hidden != visuals.view.hidden {
+      node.is_hidden = visuals.view.hidden
+      node.view.set_hidden(visuals.view.hidden)
+    }
   }
   if full || !(patch.opacity is Keep) {
     let op = if visuals.view.opacity < 0.0 {
@@ -519,8 +530,13 @@ fn UIKitSurface::apply_visuals(
     } else {
       visuals.view.opacity
     }
-    node.opacity = op
-    sync_node_alpha(node)
+    if node.opacity != op ||
+      node.applied_alpha != op ||
+      node.disabled ||
+      node.is_pressed {
+      node.opacity = op
+      sync_node_alpha(node)
+    }
   }
   if full || !(patch.pointer_events is Keep) {
     let pe_none = visuals.view.pointer_events ==
@@ -556,26 +572,41 @@ fn UIKitSurface::apply_visuals(
   match visuals.chrome_mode {
     Styled => {
       if full || !(patch.background is Keep) {
-        target.set_background_color(
-          Some(rgba_to_uicolor(visuals.view.background)),
-        )
+        let bg = visuals.view.background
+        let bg_u32 = bg.to_u32()
+        if !was_applied && bg.a() == 0 {
+          ()
+        } else if was_applied && bg_u32 == node.bg_rgba {
+          ()
+        } else {
+          node.bg_rgba = bg_u32
+          target.set_background_color(Some(rgba_to_uicolor(bg)))
+        }
       }
       if full || !(patch.corner_radii is Keep) || !(patch.clips is Keep) {
-        let layer = target.layer()
-        let (rad, mask, curve) = resolve_uikit_corner_radii_and_mask(
-          visuals.view.corner_radii,
-        )
-        node.corner_radius = rad
-        node.corner_curve = curve
-        node.clips_to_bounds = visuals.view.clips
-        let (fw, fh) = uikit_node_layout_size(node)
-        let eff_rad = clamp_uikit_corner_radius(rad, fw, fh)
-        layer.set_corner_radius(eff_rad)
-        layer.set_masked_corners(mask)
-        apply_uikit_corner_curve(layer, curve)
-        target.set_clips_to_bounds(
-          visuals.view.clips || node.kind == Image || node.kind == Scroll,
-        )
+        let fast_unclipped = node.kind != Image &&
+          node.kind != Scroll &&
+          visuals.view.corner_radii is None &&
+          !visuals.view.clips &&
+          node.corner_radius == 0.0 &&
+          !node.clips_to_bounds
+        if !fast_unclipped {
+          let layer = target.layer()
+          let (rad, mask, curve) = resolve_uikit_corner_radii_and_mask(
+            visuals.view.corner_radii,
+          )
+          node.corner_radius = rad
+          node.corner_curve = curve
+          node.clips_to_bounds = visuals.view.clips
+          let (fw, fh) = uikit_node_layout_size(node)
+          let eff_rad = clamp_uikit_corner_radius(rad, fw, fh)
+          layer.set_corner_radius(eff_rad)
+          layer.set_masked_corners(mask)
+          apply_uikit_corner_curve(layer, curve)
+          target.set_clips_to_bounds(
+            visuals.view.clips || node.kind == Image || node.kind == Scroll,
+          )
+        }
       }
       if full || !(patch.border_sides is Keep) {
         apply_uikit_border_sides(node, visuals.view.border_sides)
@@ -587,6 +618,7 @@ fn UIKitSurface::apply_visuals(
         !(patch.font_family is Keep) ||
         !(patch.italic is Keep)
       if font_dirty && has_text_ctl {
+        node.label_measures.clear()
         match
           self.resolve_cached_font(
             visuals.text.font_size,
@@ -663,20 +695,27 @@ fn UIKitSurface::apply_visuals(
           _ => ()
         }
       }
-      if full || !(patch.text_align is Keep) {
-        let align = match visuals.text.text_align {
-          1 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_CENTER)
-          2 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_RIGHT)
-          3 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_JUSTIFIED)
-          _ => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_LEFT)
-        }
-        match node.label {
-          Some(lbl) => lbl.set_text_alignment(align)
-          None => ()
-        }
-        match node.field {
-          Some(tf) => tf.set_text_alignment(align)
-          None => ()
+      if (full || !(patch.text_align is Keep)) && has_text_ctl {
+        if !was_applied &&
+          visuals.text.text_align == 0 &&
+          node.field is None &&
+          node.label is Some(_) {
+          ()
+        } else {
+          let align = match visuals.text.text_align {
+            1 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_CENTER)
+            2 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_RIGHT)
+            3 => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_JUSTIFIED)
+            _ => @UIKit.NSTextAlignment(@UIKit.NS_TEXT_ALIGNMENT_LEFT)
+          }
+          match node.label {
+            Some(lbl) => lbl.set_text_alignment(align)
+            None => ()
+          }
+          match node.field {
+            Some(tf) => tf.set_text_alignment(align)
+            None => ()
+          }
         }
       }
     }
@@ -685,6 +724,7 @@ fn UIKitSurface::apply_visuals(
         // Suppress conflicting outer box fills & borders so OS controls never get double chrome.
         let layer = target.layer()
         target.set_background_color(Some(@UIKit.UIColor::clear_color()))
+        node.bg_rgba = 0U
         node.corner_radius = 0.0
         node.has_border = false
         clear_uikit_border_layers(node)

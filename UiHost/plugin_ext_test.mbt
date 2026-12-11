@@ -152,3 +152,35 @@ test "UiHostSession plugin/op introspection and idempotent namespace replacement
 
   session.dispose()
 }
+
+///|
+test "UiHostSession emits one diagnostic per unknown custom view name and exposes device_hub" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let ops = mock.host_ops()
+  let hub = @UiHostCore.HostDeviceHub::new()
+  let session = @UiHost.UiHostSession::new(ops, device=hub)
+  assert_true(session.device_hub() is Some(h) && physical_equal(h, hub))
+  assert_true(@UiHost.UiHostSession::new(ops).device_hub() is None)
+
+  let diags : Array[String] = []
+  session.set_diagnostic_handler(Some(fn(msg) { diags.push(msg) }))
+  session.define_view(
+    "known",
+    @UiHostCore.HostCustomViewSpec::make(create=fn() {
+      (ops.create_node)(Custom("known"))
+    }),
+  )
+  let root = session.create_node(VStack)
+  for name in ["date_picker", "known", "date_picker", "color_well"] {
+    session.insert_before(root, session.create_node(Custom(name)))
+  }
+  session.flush()
+  assert_eq(diags, [
+    "[ui-host] unknown custom view \"ui:custom:date_picker\": no define_view registered on this session; rendering an empty host view",
+    "[ui-host] unknown custom view \"ui:custom:color_well\": no define_view registered on this session; rendering an empty host view",
+  ])
+  session.dispose()
+}

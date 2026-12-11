@@ -33,6 +33,8 @@ pub fn register_default_plugins(AppKitSurface, @UiHost.UiHostSession[Int32]) -> 
 
 pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> AppKitGpuRegistry
 
+pub fn register_system_views(AppKitSurface) -> Unit
+
 pub fn register_video_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitVideoRegistry
 
 pub fn register_webview_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> AppKitWebViewRegistry

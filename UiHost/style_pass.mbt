@@ -1063,7 +1063,8 @@ fn base_patch_from_legacy_props(
         _ => Override(Center)
       }
       has_any = true
-    } else if (kind == VStack || kind == HStack) && fill_cross_opt == Some(false) {
+    } else if (kind == VStack || kind == HStack) &&
+      fill_cross_opt == Some(false) {
       align_items = Override(FlexStart)
       has_any = true
     }

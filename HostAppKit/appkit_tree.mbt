@@ -855,17 +855,21 @@ fn AppKitSurface::attach_child_view_to_parent(
   parent : AppKitNode,
   child : AppKitNode,
   logical_idx : Int32,
+  hint_relative~ : @AppKit.NSView? = None,
+  check_wants_layer~ : Bool = true,
 ) -> Unit {
   let host = node_children_host(parent)
-  let mut relative_view : @AppKit.NSView? = None
-  for i = logical_idx + 1; i < parent.children.length(); i = i + 1 {
-    match self.nodes.get(parent.children[i]) {
-      Some(next_node) =>
-        if next_node.view.superview() == Some(host) {
-          relative_view = Some(next_node.view)
-          break
-        }
-      None => ()
+  let mut relative_view : @AppKit.NSView? = hint_relative
+  if relative_view is None {
+    for i = logical_idx + 1; i < parent.children.length(); i = i + 1 {
+      match self.nodes.get(parent.children[i]) {
+        Some(next_node) =>
+          if next_node.view.superview() is Some(_) {
+            relative_view = Some(next_node.view)
+            break
+          }
+        None => ()
+      }
     }
   }
   if relative_view is None && parent.clip_container is None {
@@ -887,7 +891,7 @@ fn AppKitSurface::attach_child_view_to_parent(
       )
     None => host.add_subview(child.view)
   }
-  if !host.wants_layer() {
+  if check_wants_layer && !host.wants_layer() {
     host.set_wants_layer(true)
   }
 }
@@ -902,6 +906,8 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
   let scale = self.backing_scale()
   let mut last_parent_id : Int32 = -1
   let mut hint_idx : Int32 = -1
+  let mut last_attached_view : @AppKit.NSView? = None
+  let mut last_host_layered = false
   // Iterate in reverse so sibling attachments to the same parent see the next
   // sibling already attached at `logical_idx + 1` in O(1) instead of scanning O(N).
   for pi = pending.length() - 1; pi >= 0; pi = pi - 1 {
@@ -912,12 +918,20 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
       continue
     }
     let mut logical_idx = -1
-    if parent_id == last_parent_id &&
+    let mut hint_relative : @AppKit.NSView? = None
+    let same_parent_prev = parent_id == last_parent_id
+    if same_parent_prev &&
       hint_idx >= 0 &&
       hint_idx < parent.children.length() &&
       parent.children[hint_idx] == child_id {
       logical_idx = hint_idx
+      hint_relative = last_attached_view
     } else {
+      if same_parent_prev {
+        last_attached_view = None
+      } else {
+        last_host_layered = false
+      }
       for i in 0..<parent.children.length() {
         if parent.children[i] == child_id {
           logical_idx = i
@@ -928,9 +942,17 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
     if logical_idx < 0 {
       continue
     }
+    self.attach_child_view_to_parent(
+      parent,
+      child,
+      logical_idx,
+      hint_relative~,
+      check_wants_layer=!last_host_layered,
+    )
     last_parent_id = parent_id
     hint_idx = logical_idx - 1
-    self.attach_child_view_to_parent(parent, child, logical_idx)
+    last_attached_view = Some(child.view)
+    last_host_layered = true
     if child.backing_scale != scale {
       child.backing_scale = scale
       sync_node_decoration_scales(child, scale)
@@ -985,8 +1007,14 @@ fn AppKitSurface::insert_before_nodes(
   }
 
   child.parent_id = parent_id
-  self.key_view_loop_dirty = true
-  self.mark_ancestor_row_button_ax_dirty(parent_id)
+  if is_native_key_view_kind(child.kind) ||
+    child.tab_index_focusable ||
+    !child.logical_children.is_empty() {
+    self.key_view_loop_dirty = true
+  }
+  if parent_id > 0 {
+    self.mark_ancestor_row_button_ax_dirty(parent_id)
+  }
   if child.kind == RowButton && child.aria_label.is_empty() {
     self.mark_row_button_ax_dirty(child_id)
   }
@@ -1041,9 +1069,15 @@ fn AppKitSurface::destroy_node_inner(
     self.active_live_scrolls -= 1
     node.user_scrolling = false
   }
-  self.hovered_nodes.remove(node_id)
-  focusable_view(node).set_next_key_view(None)
-  self.key_view_loop_dirty = true
+  if !self.hovered_nodes.is_empty() {
+    self.hovered_nodes.remove(node_id)
+  }
+  if is_native_key_view_kind(node.kind) ||
+    node.tab_index_focusable ||
+    !node.logical_children.is_empty() {
+    focusable_view(node).set_next_key_view(None)
+    self.key_view_loop_dirty = true
+  }
   teardown_clip_container(node)
   match node.popover {
     Some(pop) => {
@@ -1154,9 +1188,15 @@ fn AppKitSurface::prepare_for_recycle(
   set_view_pan_handler(node.view, None)
   set_view_has_overflow_hit(node.view, false)
   node.has_overflow_hit_descendant = false
-  self.hovered_nodes.remove(node_id)
-  focusable_view(node).set_next_key_view(None)
-  self.key_view_loop_dirty = true
+  if !self.hovered_nodes.is_empty() {
+    self.hovered_nodes.remove(node_id)
+  }
+  if is_native_key_view_kind(node.kind) ||
+    node.tab_index_focusable ||
+    !node.logical_children.is_empty() {
+    focusable_view(node).set_next_key_view(None)
+    self.key_view_loop_dirty = true
+  }
   node.pan_enabled = false
   node.hover_enabled = false
   node.tracked_states = 0U
