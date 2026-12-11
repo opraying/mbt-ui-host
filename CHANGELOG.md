@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+- `UiGuest`: `HostGuestUi::create` routes every non-`ui:` tag to the `ComponentHost` (bare component names such as `Dialog`, namespaced `acme:Counter`); the `kit:` prefix is no longer special. The component host owns naming validation (ui-native rejects `kit:`). Part of the Component Authoring wire switch (spec §5.3).
+
 ## 0.1.18
 
 - `UiHostCore`: add `DeviceChange` (one variant per `HostDeviceHub::set_*` setter) with `HostDeviceHub::apply` / `apply_all`, so engines push environment changes through the device hub alone.

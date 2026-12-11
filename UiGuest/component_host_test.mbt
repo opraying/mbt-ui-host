@@ -81,7 +81,7 @@ impl @UiGuest.ComponentHost for FakeKit with fn drain_events(self) {
 }
 
 ///|
-test "kit:* components route through the ComponentHost hook" {
+test "component-name tags route through the ComponentHost hook" {
   let mock = @HostTesting.MockNativeHost::new()
   let ui = @UiGuest.HostGuestUi::new(
     @UiHost.UiHostSession::new(mock.host_ops()),
@@ -89,7 +89,7 @@ test "kit:* components route through the ComponentHost hook" {
   let kit = { ui, ids: {}, log: [], events: [], args: [], }
   ui.set_component_host(kit)
   let g : &@UiGuest.GuestUi = ui
-  let dlg = g.create("kit:Dialog").unwrap()
+  let dlg = g.create("Dialog").unwrap()
   g.insert_before(g.root(), dlg, None).unwrap()
   let title = g.create("ui:label").unwrap()
   g.set_prop(title, "slot", Str("title")).unwrap()
@@ -103,16 +103,25 @@ test "kit:* components route through the ComponentHost hook" {
   assert_true(mock.node_by_testid("dlg-title") is Some(_))
   g.destroy(dlg).unwrap()
   assert_eq(kit.log, [
-    "slot title", "prop kit:Dialog open", "cmd kit:Dialog close", "destroy kit:Dialog",
+    "slot title", "prop Dialog open", "cmd Dialog close", "destroy Dialog",
   ])
-  // Without a component host, kit tags are an explicit unsupported op.
+  // Without a component host, component tags are an explicit unsupported op.
   let bare = @UiGuest.HostGuestUi::new(
     @UiHost.UiHostSession::new(mock.host_ops()),
   )
   let b : &@UiGuest.GuestUi = bare
-  match b.create("kit:Select") {
+  match b.create("Select") {
     Err(e) => assert_eq(e.code, UnsupportedOp)
-    Ok(_) => fail("kit tag without host must fail")
+    Ok(_) => fail("component tag without host must fail")
+  }
+  // Namespaced third-party names route to the host too; ui: stays elemental.
+  match b.create("acme:Counter") {
+    Err(e) => assert_eq(e.code, UnsupportedOp)
+    Ok(_) => fail("namespaced component without host must fail")
+  }
+  match b.create("ui:nope") {
+    Err(e) => assert_eq(e.code, BadArgs)
+    Ok(_) => fail("unknown ui: element must fail")
   }
 }
 
@@ -125,7 +134,7 @@ test "ComponentHost::command receives typed args unchanged (Bytes intact)" {
   let kit = { ui, ids: {}, log: [], events: [], args: [], }
   ui.set_component_host(kit)
   let g : &@UiGuest.GuestUi = ui
-  let list = g.create("kit:List").unwrap()
+  let list = g.create("List").unwrap()
   let payload = Bytes::from_array([b'\x00', b'\xFF', b'\x10', b'\x80'])
   // run_op forwards the HostArg as-is and returns the component's HostRet.
   assert_eq(

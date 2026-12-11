@@ -48,7 +48,7 @@ pub fn[Node] HostGuestUi::detach_events(self : HostGuestUi[Node]) -> Unit {
 }
 
 ///|
-/// Route `kit:*` tags and component instances to `host`.
+/// Route component-name tags (every non-`ui:` tag) and component instances to `host`.
 pub fn[Node] HostGuestUi::set_component_host(
   self : HostGuestUi[Node],
   host : &ComponentHost,
@@ -205,8 +205,17 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn root(self) {
 }
 
 ///|
+/// Element tags are the `ui:` vocabulary (`ui:vstack`, `ui:custom:<name>`);
+/// every other tag is a component name — bare built-in (`Dialog`) or
+/// namespaced third-party (`acme:Counter`) — and routes to the
+/// `ComponentHost`, which owns component naming and validation.
+fn is_component_tag(tag : String) -> Bool {
+  !tag.has_prefix("ui:")
+}
+
+///|
 pub impl[Node] GuestUi for HostGuestUi[Node] with fn create(self, tag) {
-  if tag.has_prefix("kit:") {
+  if is_component_tag(tag) {
     return match self.components {
       Some(c) => c.create(tag)
       None =>
