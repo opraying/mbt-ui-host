@@ -870,6 +870,33 @@ fn clamp_axis(val : Double, min_v : Double?, max_v : Double?) -> Double {
 }
 
 ///|
+fn[Node] leaf_measure_cache_get(
+  live : HostNode[Node],
+  ew : Double,
+  eh : Double,
+) -> (Double, Double)? {
+  for e in live.leaf_measure_cache {
+    if e.0 == ew && e.1 == eh {
+      return Some((e.2, e.3))
+    }
+  }
+  None
+}
+
+///|
+fn[Node] leaf_measure_cache_put(
+  live : HostNode[Node],
+  ew : Double,
+  eh : Double,
+  measured : (Double, Double),
+) -> Unit {
+  if live.leaf_measure_cache.length() >= 16 {
+    ignore(live.leaf_measure_cache.remove(0))
+  }
+  live.leaf_measure_cache.push((ew, eh, measured.0, measured.1))
+}
+
+///|
 #inline(never)
 fn[Node] measure_live_node(
   host : @UiHostCore.HostOps[Node],
@@ -1035,11 +1062,25 @@ fn[Node] measure_live_node(
             Some(v) => v.max(0.0)
             None => -1.0
           }
-          let mut found : (Double, Double)? = None
-          for e in live.leaf_measure_cache {
-            if e.0 == ew && e.1 == eh {
-              found = Some((e.2, e.3))
-              break
+          let mut found = leaf_measure_cache_get(live, ew, eh)
+          // Text leaves: Taffy probes each leaf with several available sizes
+          // per pass (content sizing, then the row's resolved cross size,
+          // then the final placement), so an exact (w, h) key misses on every
+          // probe. Text that fits the probe box measures the same as
+          // unconstrained (no wrap, no clamp), so measure max-content once per
+          // content epoch (cached under (-1, -1)) and answer every probe that
+          // can hold it; narrower probes still measure with their constraint.
+          if found is None && live.kind is (Label | Paragraph) {
+            let (iw, ih) = match leaf_measure_cache_get(live, -1.0, -1.0) {
+              Some(m) => m
+              None => {
+                let m = (host.measure_leaf)(live.node, None, None)
+                leaf_measure_cache_put(live, -1.0, -1.0, m)
+                m
+              }
+            }
+            if (ew < 0.0 || ew >= iw) && (eh < 0.0 || eh >= ih) {
+              found = Some((iw, ih))
             }
           }
           match found {
@@ -1050,10 +1091,7 @@ fn[Node] measure_live_node(
                 eff_avail_w,
                 eff_avail_h,
               )
-              if live.leaf_measure_cache.length() >= 16 {
-                ignore(live.leaf_measure_cache.remove(0))
-              }
-              live.leaf_measure_cache.push((ew, eh, measured.0, measured.1))
+              leaf_measure_cache_put(live, ew, eh, measured)
               measured
             }
           }

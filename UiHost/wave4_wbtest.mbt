@@ -407,6 +407,131 @@ test "UiHost HostNode caches leaf_measure and leaf_baseline across repeated Taff
 }
 
 ///|
+/// `HostOps` whose `measure_leaf` models text: max-content `nat_w` × `line_h`,
+/// wrapping greedily (`ceil(nat_w / w)` lines) when the available width is
+/// narrower. Every call is logged.
+fn text_measure_host(
+  nat_w : Double,
+  line_h : Double,
+  calls : Array[(Double?, Double?)],
+) -> @UiHostCore.HostOps[Int32] {
+  let next_id : Ref[Int32] = { val: 1, }
+  @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(_kind) {
+      let id = next_id.val
+      next_id.val += 1
+      id
+    },
+    insert_before=fn(_p, _c, _b) { () },
+    detach_node=fn(_id) { () },
+    destroy_node=fn(_id) { () },
+    set_prop=fn(_id, _p) { () },
+    set_listener=fn(_id, _l) { () },
+    run_host_effect=fn(_k, _t, _a) { "" },
+    set_window_title=fn(_t) { () },
+    schedule_flush=fn(_cb) { () },
+    schedule_frame=fn(_cb) { () },
+    commit=fn() { () },
+    engine_layout=true,
+    viewport_size=fn() { (1280.0, 4000.0, 2.0) },
+    measure_leaf=fn(_id, aw, ah) {
+      calls.push((aw, ah))
+      match aw {
+        Some(w) if w < nat_w => (w, (nat_w / w).ceil() * line_h)
+        _ => (nat_w, line_h)
+      }
+    },
+    leaf_baseline=fn(_id) { Some(line_h - 4.0) },
+  )
+}
+
+///|
+test "UiHost measures each single-line label once per content epoch across Taffy's probes" {
+  let calls : Array[(Double?, Double?)] = []
+  let session = UiHostSession::new(text_measure_host(40.0, 17.0, calls))
+  let col = session.create_node(VStack)
+  session.set_class(col, "p-1")
+  session.insert_before(session.root_node().id, col)
+  let labels : Array[Int32] = []
+  for r in 0..<10 {
+    let row = session.create_node(HStack)
+    session.set_class(row, "p-1")
+    session.insert_before(col, row)
+    for c in 0..<9 {
+      let lbl = session.create_node(Label)
+      session.set_class(lbl, "text-sm")
+      session.set_prop(lbl, Text("item \{r * 9 + c}"))
+      session.insert_before(row, lbl)
+      labels.push(lbl)
+    }
+  }
+  session.flush()
+  // One max-content measurement per label answers every probe (each probe's
+  // available box holds 40 × 17).
+  assert_eq(calls.length(), labels.length())
+  for c in calls {
+    assert_eq(c, (None, None))
+  }
+  let f = session.frame_of_id(labels[0]).unwrap()
+  assert_eq((f.w, f.h), (40.0, 17.0))
+
+  // Unrelated relayouts (forced, and a padding change that moves every
+  // probe's available box) measure nothing.
+  calls.clear()
+  session.relayout()
+  assert_eq(calls.length(), 0)
+  session.set_class(col, "p-3")
+  session.flush()
+  assert_eq(calls.length(), 0)
+
+  // A text change re-measures that label only.
+  session.set_prop(labels[3], Text("changed"))
+  session.flush()
+  assert_eq(calls.length(), 1)
+  session.dispose()
+}
+
+///|
+test "UiHost still measures wrapping text with its width constraint when it does not fit" {
+  let calls : Array[(Double?, Double?)] = []
+  let session = UiHostSession::new(text_measure_host(300.0, 20.0, calls))
+  let box_ = session.create_node(VStack)
+  session.set_class(box_, "w-32 items-start")
+  session.insert_before(session.root_node().id, box_)
+  let p = session.create_node(Paragraph)
+  session.set_prop(p, Text("a long paragraph that wraps"))
+  session.insert_before(box_, p)
+  session.flush()
+  // 300 > 128: the max-content size does not fit, so the constrained probe
+  // reaches the host and the paragraph wraps to 3 lines.
+  assert_true(calls.contains((None, None)))
+  assert_true(
+    calls.iter().any(fn(c) { c.0 is Some(w) && w > 0.0 && w < 300.0 }),
+  )
+  let f = session.frame_of_id(p).unwrap()
+  assert_eq((f.w, f.h), (128.0, 60.0))
+
+  // A new width constraint re-measures (the max-content size stays cached).
+  calls.clear()
+  session.set_class(box_, "w-64 items-start")
+  session.flush()
+  assert_true(calls.length() > 0)
+  assert_true(!calls.contains((None, None)))
+  let f2 = session.frame_of_id(p).unwrap()
+  assert_eq((f2.w, f2.h), (256.0, 40.0))
+
+  // Wide enough again: answered from the cached max-content size.
+  calls.clear()
+  session.set_class(box_, "w-96 items-start")
+  session.flush()
+  assert_eq(calls.length(), 0)
+  let f3 = session.frame_of_id(p).unwrap()
+  assert_eq((f3.w, f3.h), (300.0, 20.0))
+  session.dispose()
+}
+
+///|
 test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scroll subpass and preserves leaf caches" {
   let vp : Ref[(Double, Double, Double)] = Ref((800.0, 600.0, 2.0))
   let next_id : Ref[Int32] = Ref(1)

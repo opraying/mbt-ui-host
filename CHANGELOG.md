@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.23
+
+- Perf: `UiHost` measures each `Label` / `Paragraph` once per content epoch instead of once per Taffy probe. Taffy probes a leaf with a different available box at each step of a pass (e.g. 1264×4000, then 1272×17, then 1280×50 for a label in a padded row), so the exact-key `leaf_measure_cache` missed every time and a single-line label hit `host.measure_leaf` 3× per pass. The leaf now measures max-content once (`measure_leaf(None, None)`, cached with the other entries and invalidated with them) and answers every probe whose available box holds that size; narrower probes (wrapping text) still measure with their constraint. On the 900-label AppKit bench, `measure_leaf` calls drop from 2700 to 900 per first frame.
+
 ## 0.1.22
 
 - Fix: `HostAppKit` ARIA sync no longer resets the accessibility label / role / element flag of `Custom(_)` views; `define_view` controls own their accessibility (e.g. a custom `NSSwitch` exposes its title as the accessibility label).
