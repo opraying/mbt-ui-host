@@ -558,7 +558,25 @@ fn Win32Surface::apply_prop_to_node(
       }
     }
     Tooltip(tip) => node.tooltip = tip
-    ClassName(_) | Chrome(_) | CustomProp(_, _) => ()
+    ClassName(_) | Chrome(_) => ()
+    CustomProp(key, val) =>
+      // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
+      if key == "__secure" && val is Bool(secure) {
+        match node.widget {
+          WTextField(c) => {
+            ignore(
+              win32_send_msg(
+                c.hwnd(),
+                W32_EM_SETPASSWORDCHAR,
+                win32_password_char(secure),
+                0L,
+              ),
+            )
+            win32_invalidate_hwnd(c.hwnd())
+          }
+          _ => ()
+        }
+      }
   }
 }
 

@@ -111,6 +111,7 @@ pub fn Win32Surface::new(
     closed: false,
   }
   surface.install_window_hooks()
+  surface.register_system_views()
   match device_hub {
     Some(hub) => surface.seed_device_hub(hub)
     None => ()

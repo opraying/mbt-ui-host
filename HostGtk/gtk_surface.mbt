@@ -18,6 +18,9 @@ priv enum GtkWidgetKind {
   WSlider(@Gtk.Scale)
   WProgress(@Gtk.ProgressBar)
   WRefresh(@Gtk.Spinner)
+  /// A leaf widget owned by a system extended view spec
+  /// (`gtk_system_views.mbt`); the spec handles its props and events.
+  WCustomWidget(@Gtk.Widget)
 }
 
 ///|
@@ -151,6 +154,7 @@ fn GtkNode::outer_widget(self : GtkNode) -> @Gtk.Widget {
     WSlider(s) => s.as_gtk_widget()
     WProgress(p) => p.as_gtk_widget()
     WRefresh(sp) => sp.as_gtk_widget()
+    WCustomWidget(w) => w
   }
 }
 
@@ -574,7 +578,7 @@ pub fn GtkSurface::new(
   let root_node = new_gtk_node(WFixed(root_fixed))
   let nodes : Map[Int32, GtkNode] = Map([])
   nodes[0] = root_node
-  {
+  let surface : GtkSurface = {
     root_box,
     root_fixed,
     window,
@@ -589,6 +593,8 @@ pub fn GtkSurface::new(
     device_subs: [],
     closed: false,
   }
+  surface.register_system_views()
+  surface
 }
 
 ///|

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.33
+
+- Feat: `HostAndroid` registers native system views: multi-line `EditText` (`text_area`), `RadioButton` kept controlled (`radio`), `NumberPicker` mapping `min` / `max` / `step` onto integer positions (`stepper`), a compact button opening `DatePickerDialog` / `TimePickerDialog` (`date_picker`), and a translucent rounded `FrameLayout` (`glass_view`; no `RenderEffect`, which would blur the children). `color_well` keeps the fallback. `__secure` sets the password input type.
+- Feat: `HostGtk` registers native system views: `TextView` in a `ScrolledWindow`, a grouped `CheckButton` radio, `SpinButton`, a `MenuButton` popover with `Calendar` and hour/minute `SpinButton`s, `ColorDialogButton`, and a `Fixed` glass container with CSS alpha materials. `__secure` sets `Entry` visibility.
+- Feat: `HostWin32` registers native system views: `ES_MULTILINE` edit, `BS_RADIOBUTTON`, up-down control with a buddy edit, date-time picker (`DTM_SETFORMATW` per mode), and a button opening `ChooseColorW`. `glass_view` keeps the fallback. `__secure` toggles `EM_SETPASSWORDCHAR`. Missing commctrl / winuser constants are defined locally.
+- Feat: `HostWinUI3` registers `text_area` (`TextBox` with `AcceptsReturn`) and `radio` (`RadioButton`). The other views keep the fallback until `NumberBox`, `CalendarDatePicker`, `TimePicker`, `ColorPicker`, `PasswordBox` and `AcrylicBrush` are bound.
+- Feat: `UiHostCore` wire helpers for native pickers: `date_wire_fields` / `date_from_wire_fields` (UTC calendar fields), `stepper_max_index` / `stepper_value_at` / `stepper_index_of` (integer stepper positions), `format_stepper_wire`, `hex_color_channels` / `hex_color_from_channels`.
+- Docs: `docs/system-views.md` matrix covers Android, GTK4, Win32 and WinUI3, with per-backend notes.
+
 ## 0.1.32
 
 - Feat: system extended views (`ui:custom:text_area`, `radio`, `stepper`, `date_picker`, `color_well`, `glass_view`) no longer render as an empty view on backends that do not register them. `UiHostSession` installs the portable `UiHost.system_view_fallback_spec` on first use. The fallback is a plain container whose spec-owned parts use only standard host kinds (`Checkbox` with radio semantics, `Button`/`Label`/`Button` stepper, ISO-validated `TextField` date, swatch + hex `TextField` color well, `SubtleCard` `VStack` glass), and it emits AppKit's event shape (`Edit`, `Press`, `ChangeNum`, `ChangeNum(epoch_ms)`, `ChangeStr("#rrggbb")`). New `UiHostSession::has_native_view` / `is_fallback_view`. Unknown names keep the one-time dev diagnostic.

@@ -499,7 +499,10 @@ fn Win32Surface::destroy_node(self : Win32Surface, id : Int32) -> Unit {
     | WSlider(h)
     | WProgress(h)
     | WRefresh(h) => win32_destroy_hwnd(h)
-    WRowButton(h, cmd_id) | WCheckbox(h, cmd_id) | WSwitch(h, cmd_id) => {
+    WRowButton(h, cmd_id)
+    | WCheckbox(h, cmd_id)
+    | WSwitch(h, cmd_id)
+    | WSystem(h, cmd_id) => {
       self.cmd_to_node.remove(cmd_id)
       win32_destroy_hwnd(h)
     }

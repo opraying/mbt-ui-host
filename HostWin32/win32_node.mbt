@@ -25,6 +25,9 @@ priv enum Win32WidgetKind {
   WProgress(UInt64)
   WRefresh(UInt64)
   WCustom(String, Int32)
+  /// A control owned by a system extended view spec
+  /// (`win32_system_views.mbt`): HWND and command id.
+  WSystem(UInt64, Int32)
 }
 
 ///|
@@ -140,6 +143,7 @@ fn Win32Node::outer_hwnd(self : Win32Node) -> UInt64 {
     WProgress(h) => h
     WRefresh(h) => h
     WCustom(_, _) => 0UL
+    WSystem(h, _) => h
   }
 }
 

@@ -374,6 +374,7 @@ pub fn AndroidSurface::new(
       None => ()
     }
     surface.attach_system_listeners()
+    surface.register_system_views()
     surface
   })
 }

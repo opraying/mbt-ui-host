@@ -667,8 +667,16 @@ fn AndroidSurface::apply_prop_to_node(
     | ScrollOffsetY(_)
     | AnchorWidth(_)
     | ClassName(_)
-    | Chrome(_)
-    | CustomProp(_, _) => ()
+    | Chrome(_) => ()
+    CustomProp(key, val) =>
+      // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
+      if key == "__secure" && val is Bool(secure) {
+        match node.widget {
+          AEditText(et, _) =>
+            et.set_input_type(android_text_input_type(secure~, multiline=false))
+          _ => ()
+        }
+      }
   }
 }
 

@@ -35,20 +35,39 @@ Each cell is one of:
 
 | View | AppKit | UIKit | Dom | Android | GTK4 | Win32 | WinUI3 | holt TUI / HostTesting |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `text_area` | native `NSTextView` in `NSScrollView` | native `UITextView` | native `<textarea>` | fallback | fallback | fallback | fallback | fallback |
-| `radio` | native `NSButton` radio | fallback (UIKit has no radio control) | native `<input type=radio>` | fallback | fallback | fallback | fallback | fallback |
-| `stepper` | native `NSStepper` | native `UIStepper` | native `<input type=number>` | fallback | fallback | fallback | fallback | fallback |
-| `date_picker` | native `NSDatePicker` | native `UIDatePicker` (compact) | native `<input type=date/time/datetime-local>` | fallback | fallback | fallback | fallback | fallback |
-| `color_well` | native `NSColorWell` | native `UIColorWell` (iOS 14+) | native `<input type=color>` | fallback | fallback | fallback | fallback | fallback |
-| `glass_view` | native `NSGlassEffectView` (macOS 26) / `NSVisualEffectView` | native `UIVisualEffectView` (`UIGlassEffect` on iOS 26, else `UIBlurEffect`) | native `div.uin-glass` (`backdrop-filter`) | fallback | fallback | fallback | fallback | fallback |
-| `secure_field` | native `NSSecureTextField` | native `secureTextEntry` | native `type=password` | gap | gap | gap | gap | gap (holt TUI masks `custom:secure`, not `__secure`) |
+| `text_area` | native `NSTextView` in `NSScrollView` | native `UITextView` | native `<textarea>` | native multi-line `EditText` | native `TextView` in `ScrolledWindow` | native `ES_MULTILINE` `EDIT` | native `TextBox` (`AcceptsReturn`, wrap) | fallback |
+| `radio` | native `NSButton` radio | fallback (UIKit has no radio control) | native `<input type=radio>` | native `RadioButton` | native grouped `CheckButton` | native `BS_RADIOBUTTON` | native `RadioButton` | fallback |
+| `stepper` | native `NSStepper` | native `UIStepper` | native `<input type=number>` | native `NumberPicker` | native `SpinButton` | native up-down (`msctls_updown32`) + buddy `EDIT` | fallback (no `NumberBox` binding) | fallback |
+| `date_picker` | native `NSDatePicker` | native `UIDatePicker` (compact) | native `<input type=date/time/datetime-local>` | native `Button` + `DatePickerDialog` / `TimePickerDialog` | native `MenuButton` + popover `Calendar` / hour-minute `SpinButton`s | native `SysDateTimePick32` | fallback (no `CalendarDatePicker` / `TimePicker` binding) | fallback |
+| `color_well` | native `NSColorWell` | native `UIColorWell` (iOS 14+) | native `<input type=color>` | fallback (no platform color picker) | native `ColorDialogButton` | native button + `ChooseColorW` | fallback (no `ColorPicker` binding) | fallback |
+| `glass_view` | native `NSGlassEffectView` (macOS 26) / `NSVisualEffectView` | native `UIVisualEffectView` (`UIGlassEffect` on iOS 26, else `UIBlurEffect`) | native `div.uin-glass` (`backdrop-filter`) | native translucent rounded `FrameLayout` (no backdrop blur) | native `Fixed` + CSS alpha material (no blur) | fallback | fallback (no `AcrylicBrush` binding) | fallback |
+| `secure_field` | native `NSSecureTextField` | native `secureTextEntry` | native `type=password` | native `TYPE_TEXT_VARIATION_PASSWORD` | native `Entry` `visibility=false` | native `EM_SETPASSWORDCHAR` | gap (no `PasswordBox` binding) | gap (holt TUI masks `custom:secure`, not `__secure`) |
 
 `UiHostSession::has_native_view(name)` and `UiHostSession::is_fallback_view(name)`
 report which column applies at runtime. A host `define_view`, made before or
 after the backend registers its views, always wins.
 
-Dates: AppKit and UIKit show local wall-clock time. Dom and the fallback format
-and parse the wire value in UTC. The emitted value is always epoch milliseconds.
+Dates: AppKit and UIKit show local wall-clock time. Dom, Android, GTK4, Win32
+and the fallback format and parse the wire value in UTC. The emitted value is
+always epoch milliseconds.
+
+## Backend notes
+
+Each native mapping lives in one file, registered by the surface constructor
+(`register_system_views`), with its pure prop mapping helpers unit-tested in
+the matching `*_wbtest.mbt`:
+
+| Backend | File | Notes |
+| --- | --- | --- |
+| Android | `HostAndroid/android_system_views.mbt` | `NumberPicker` positions are integers: position `i` is `min + i * step` (`@UiHostCore.stepper_value_at`), shown through a `Formatter`. `date_picker` is a compact button. `datetime` chains the date dialog into the time dialog and emits once. `glass_view` does not use `RenderEffect` blur: `View.setRenderEffect` (API 31+) blurs the view's own children, not the backdrop, so every API level gets the translucent material tint |
+| GTK4 | `HostGtk/gtk_system_views.mbt` | `radio` is a `CheckButton` grouped with a hidden anchor button that holds the unchecked state. Clicking an already-checked radio emits nothing (GTK sends no `toggled`). `date_picker` sets the `Calendar` with `set_year` / `set_month` / `set_day` (GTK 4.14+). `glass_view` materials are the `.uin-glass-*` classes in `GTK_THEME_CSS` |
+| Win32 | `HostWin32/win32_system_views.mbt` | Up-down, date-time picker, `WM_NOTIFY`, `EM_SETPASSWORDCHAR` and `ChooseColorW` flag constants are not exported by `opraying/win32` 0.1.18, so they are defined locally (commctrl.h / winuser.h values). Notifications are routed by source HWND (`WM_COMMAND` / `WM_VSCROLL` `lParam`, `WM_NOTIFY` `NMHDR.hwndFrom`). `radio` uses the non-auto `BS_RADIOBUTTON` so `checked` stays controlled. The stepper's buddy `EDIT` commits typed values on focus loss. `date_picker` switches modes with `DTM_SETFORMATW` |
+| WinUI3 | `HostWinUI3/winui3_system_views.mbt` | Only bound XAML classes are used. Missing bindings: `NumberBox` (`stepper`), `CalendarDatePicker` / `TimePicker` (`date_picker`), `ColorPicker` (`color_well`), `PasswordBox` (`secure_field`), `AcrylicBrush` / `DesktopAcrylicBackdrop` (`glass_view`). `IRadioButton` has no `GroupName` binding, so XAML auto-groups sibling radios |
+
+The Android, GTK4, Win32 and WinUI3 mappings are type-checked by
+`./scripts/ci.sh` on every host. Their pure helpers run as unit tests
+(`HostAndroid`, `HostWin32` in CI, `HostGtk` on Linux CI). The widget code
+itself has not been exercised on a device in this repository's CI.
 
 ## Portable fallback (`UiHost/system_view_fallback.mbt`)
 

@@ -477,8 +477,15 @@ fn GtkSurface::apply_prop_to_node(
     | ScrollOffsetX(_)
     | ScrollOffsetY(_)
     | ClassName(_)
-    | Chrome(_)
-    | CustomProp(_, _) => ()
+    | Chrome(_) => ()
+    CustomProp(key, val) =>
+      // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
+      if key == "__secure" && val is Bool(secure) {
+        match node.widget {
+          WTextField(e) => e.set_visibility(!secure)
+          _ => ()
+        }
+      }
   }
 }
 

@@ -222,3 +222,162 @@ pub fn normalize_hex_color(raw : String) -> String? {
   }
   Some(sb.to_string().to_lower())
 }
+
+///|
+/// Split an epoch-milliseconds `date_picker` value into UTC wall-clock
+/// fields `(year, month 1-12, day, hour, minute)` for native pickers that
+/// speak calendar fields (Android picker dialogs, GTK `Calendar`, Win32
+/// `SYSTEMTIME`). Seconds are dropped, matching `format_date_wire`.
+pub fn date_wire_fields(
+  epoch_ms : Double,
+) -> (Int32, Int32, Int32, Int32, Int32) {
+  let day = (epoch_ms / MS_PER_DAY).floor()
+  let rem_min = ((epoch_ms - day * MS_PER_DAY) / 60000.0).floor().to_int64()
+  let (y, m, d) = civil_from_days(day.to_int64())
+  (
+    y.to_int(),
+    m.to_int(),
+    d.to_int(),
+    (rem_min / 60L).to_int(),
+    (rem_min % 60L).to_int(),
+  )
+}
+
+///|
+/// Inverse of `date_wire_fields`: UTC calendar fields to epoch milliseconds.
+/// Returns `None` for out-of-range or impossible fields (e.g. February 30).
+pub fn date_from_wire_fields(
+  year : Int32,
+  month : Int32,
+  day : Int32,
+  hour : Int32,
+  minute : Int32,
+) -> Double? {
+  guard month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= 31 &&
+    hour >= 0 &&
+    hour < 24 &&
+    minute >= 0 &&
+    minute < 60 else {
+    return None
+  }
+  let (y, m, d) = (year.to_int64(), month.to_int64(), day.to_int64())
+  let days = days_from_civil(y, m, d)
+  guard civil_from_days(days) == (y, m, d) else { return None }
+  Some(
+    days.to_double() * MS_PER_DAY + (hour * 60 + minute).to_double() * 60000.0,
+  )
+}
+
+///|
+/// Highest integer position of a `stepper` over `[min, max]` at `step`,
+/// for integer-only native steppers (Android `NumberPicker`, Win32 up-down):
+/// position `i` is the value `min + i * step`. A non-positive `step` or an
+/// empty range yields `0`; the count is capped at `1_000_000`.
+pub fn stepper_max_index(min : Double, max : Double, step : Double) -> Int32 {
+  if !(step > 0.0) || !(max > min) {
+    return 0
+  }
+  let n = ((max - min) / step + 1.0e-9).floor()
+  if n > 1000000.0 {
+    1000000
+  } else {
+    n.to_int()
+  }
+}
+
+///|
+/// The `stepper` value at integer position `index` (see
+/// `stepper_max_index`), clamped to `[min, max]` and rounded to 1e-9 so
+/// fractional steps do not leak float noise (`0.1 * 3` is `0.3`).
+pub fn stepper_value_at(
+  index : Int32,
+  min : Double,
+  max : Double,
+  step : Double,
+) -> Double {
+  let s = if step > 0.0 { step } else { 1.0 }
+  let raw = ((min + index.to_double() * s) * 1.0e9).round() / 1.0e9
+  if raw < min {
+    min
+  } else if max >= min && raw > max {
+    max
+  } else {
+    raw
+  }
+}
+
+///|
+/// The integer position nearest to `value` (clamped to
+/// `[0, stepper_max_index(min, max, step)]`).
+pub fn stepper_index_of(
+  value : Double,
+  min : Double,
+  max : Double,
+  step : Double,
+) -> Int32 {
+  let hi = stepper_max_index(min, max, step)
+  let s = if step > 0.0 { step } else { 1.0 }
+  let raw = ((value - min) / s).round()
+  if !(raw > 0.0) {
+    0
+  } else if raw >= hi.to_double() {
+    hi
+  } else {
+    raw.to_int()
+  }
+}
+
+///|
+/// Display text for a `stepper` value: integral values without a decimal
+/// point (`3`), others with MoonBit's shortest round-trip form (`0.25`).
+pub fn format_stepper_wire(v : Double) -> String {
+  if v == v.floor() && v.abs() < 1.0e15 {
+    v.to_int64().to_string()
+  } else {
+    v.to_string()
+  }
+}
+
+///|
+fn hex_nibble(c : Char) -> Int32 {
+  if c >= '0' && c <= '9' {
+    c.to_int() - '0'.to_int()
+  } else if c >= 'a' && c <= 'f' {
+    c.to_int() - 'a'.to_int() + 10
+  } else {
+    c.to_int() - 'A'.to_int() + 10
+  }
+}
+
+///|
+/// Parse a `color_well` hex value (any `normalize_hex_color` shape) into
+/// 8-bit `(r, g, b)` channels.
+pub fn hex_color_channels(raw : String) -> (Int32, Int32, Int32)? {
+  guard normalize_hex_color(raw) is Some(hex) else { return None }
+  let cs = hex.to_array()
+  Some(
+    (
+      hex_nibble(cs[1]) * 16 + hex_nibble(cs[2]),
+      hex_nibble(cs[3]) * 16 + hex_nibble(cs[4]),
+      hex_nibble(cs[5]) * 16 + hex_nibble(cs[6]),
+    ),
+  )
+}
+
+///|
+/// Format 8-bit channels (each clamped to `0..=255`) as the `"#rrggbb"`
+/// `color_well` wire value.
+pub fn hex_color_from_channels(r : Int32, g : Int32, b : Int32) -> String {
+  let digits = "0123456789abcdef".to_array()
+  let sb = StringBuilder()
+  sb.write_char('#')
+  for c0 in [r, g, b] {
+    let c = c0.max(0).min(255)
+    sb.write_char(digits[c >> 4])
+    sb.write_char(digits[c & 0xF])
+  }
+  sb.to_string()
+}

@@ -534,6 +534,7 @@ pub fn WinUI3Surface::new(
     closed: false,
   }
   surf.apply_semantic_surface(root_node)
+  surf.register_system_views()
   surf
 }
 

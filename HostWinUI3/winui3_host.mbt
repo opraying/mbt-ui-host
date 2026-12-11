@@ -300,43 +300,57 @@ fn WinUI3Surface::create_node(
   }
   match built {
     Ok((widget, outer, outer_fe)) => {
-      let node : WinUI3Node = {
-        kind,
-        outer,
-        outer_fe,
-        widget,
-        parent_id: None,
-        children: [],
-        text: "",
-        title: "",
-        symbol: "",
-        selected: "",
-        items: [],
-        font_size: 13.0,
-        font_weight: 400,
-        multiline: kind == Paragraph,
-        vertical: false,
-        popover_open: false,
-        leaf_pad_w: 0.0,
-        leaf_pad_h: 0.0,
-        surface_tok: None,
-        border_on: false,
-        corner_radius: None,
-        styled_radii: None,
-        frame_w: 0.0,
-        frame_h: 0.0,
-        color_tok: None,
-        listener: None,
-        suppress_echo: false,
-        event_cb_ids: [],
-      }
-      self.nodes[id] = node
-      self.apply_semantic_surface(node)
-      self.apply_semantic_color(node)
+      self.insert_built_node(id, kind, widget, outer, outer_fe)
       id
     }
     Err(_) => id
   }
+}
+
+///|
+/// Register a built widget as node `id` (shared by `create_node` and the
+/// system extended views in `winui3_system_views.mbt`).
+fn WinUI3Surface::insert_built_node(
+  self : WinUI3Surface,
+  id : Int32,
+  kind : @UiHostCore.NativeKind,
+  widget : WinUI3Widget,
+  outer : @Microsoft_UI_Xaml.IUIElement,
+  outer_fe : @Microsoft_UI_Xaml.IFrameworkElement,
+) -> Unit {
+  let node : WinUI3Node = {
+    kind,
+    outer,
+    outer_fe,
+    widget,
+    parent_id: None,
+    children: [],
+    text: "",
+    title: "",
+    symbol: "",
+    selected: "",
+    items: [],
+    font_size: 13.0,
+    font_weight: 400,
+    multiline: kind == Paragraph,
+    vertical: false,
+    popover_open: false,
+    leaf_pad_w: 0.0,
+    leaf_pad_h: 0.0,
+    surface_tok: None,
+    border_on: false,
+    corner_radius: None,
+    styled_radii: None,
+    frame_w: 0.0,
+    frame_h: 0.0,
+    color_tok: None,
+    listener: None,
+    suppress_echo: false,
+    event_cb_ids: [],
+  }
+  self.nodes[id] = node
+  self.apply_semantic_surface(node)
+  self.apply_semantic_color(node)
 }
 
 ///|
