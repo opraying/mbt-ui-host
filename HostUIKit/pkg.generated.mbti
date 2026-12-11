@@ -99,6 +99,7 @@ pub fn UIKitSurface::register_system_views(Self) -> Unit
 pub fn UIKitSurface::register_view(Self, @UIKit.UIView) -> Int32
 pub fn UIKitSurface::scroll_testid(Self, String, Double, Double) -> Bool
 pub fn UIKitSurface::select_testid(Self, String, String) -> Bool
+pub fn UIKitSurface::send_to_back(Self, Int32) -> Unit
 pub fn UIKitSurface::set_appearance(Self, Bool?) -> Unit
 pub fn UIKitSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn UIKitSurface::set_num_testid(Self, String, Double) -> Bool

@@ -155,6 +155,7 @@ pub fn AppKitSurface::register_view(Self, @AppKit.NSView) -> Int32
 pub fn AppKitSurface::root_nsview(Self) -> @AppKit.NSView
 pub fn AppKitSurface::scroll_testid(Self, String, Double, Double) -> Bool
 pub fn AppKitSurface::select_testid(Self, String, String) -> Bool
+pub fn AppKitSurface::send_to_back(Self, Int32) -> Unit
 pub fn AppKitSurface::set_appearance(Self, Bool?) -> Unit
 pub fn AppKitSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn AppKitSurface::set_num_testid(Self, String, Double) -> Bool

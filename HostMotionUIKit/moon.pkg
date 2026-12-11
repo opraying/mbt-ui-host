@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/math",
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionLower",
+  "opraying/motion/MotionUi",
   "opraying/motion/MotionCa",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/HostUIKit",

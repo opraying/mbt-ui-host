@@ -682,6 +682,43 @@ pub fn AppKitSurface::bounds_mirror_layers_of(
 }
 
 ///|
+/// Move `node_id`'s view behind its active sibling subviews while keeping it
+/// above any `backdrop_view` and in front of its parent layer's `backgroundColor`
+/// (`zPosition == 0.0`).
+pub fn AppKitSurface::send_to_back(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  guard node.parent_id > 0 else { return }
+  guard self.nodes.get(node.parent_id) is Some(parent) else { return }
+  let host = node_children_host(parent)
+  let subs = host.subviews()
+  for i in 0..<subs.len() {
+    match subs.get_as(i) {
+      Some(v) => {
+        let is_backdrop = match parent.backdrop_view {
+          Some(bv) => bv == v
+          None => false
+        }
+        if is_backdrop {
+          continue
+        }
+        if v != node.view {
+          host.add_subview_positioned(
+            node.view,
+            @AppKit.NSWindowOrderingMode::below(),
+            relative_to=v,
+          )
+        }
+        return
+      }
+      None => ()
+    }
+  }
+}
+
+///|
 /// Register a custom native view implementation (`define_view`) for `NativeKind::Custom(name)`.
 pub fn AppKitSurface::define_view(
   self : AppKitSurface,

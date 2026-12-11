@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.45
+
+- Fix (`HostMotionAppKit`, `HostMotionUIKit`, `HostAppKit`, `HostUIKit`):
+  - Upgrade `Residual` `animate_frame` changes to `FromPresentation` whenever a folded non-additive `ui.<keyPath>` animation is already active, and persist `mirror_backend` for `bounds_mirror_layers_of` so rapid-click toggling (4+ clicks in flight) never teleports layout siblings or desynchronizes mirror borders/clips.
+  - Replace `layer.set_z_position(-100.0)` on retiring views with `AppKitSurface::send_to_back` / `UIKitSurface::send_to_back` so exiting children stay behind active siblings while remaining visible above opaque parent `backgroundColor`.
+
 ## 0.1.44
 
 - Feat (`HostWinUI3`): WinUI 3 parity for holt's Windows renderer.

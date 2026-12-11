@@ -29,6 +29,11 @@ pub impl Show for UIKitMotionStats with fn output(self, logger) {
 pub struct UIKitMotion {
   surface : @HostUIKit.UIKitSurface?
   backend : @MotionCa.CABackend
+  priv mirror_backend : @MotionCa.CABackend
+  priv mirror_layers : Map[Int32, @QuartzCore.CALayer]
+  priv mirror_id_by_ptr : Map[Int64, Int32]
+  priv mirror_ids_by_node : Map[Int32, Array[Int32]]
+  priv next_mirror_id : Ref[Int32]
   priv mut mirror_clock_origin : Double?
   priv mut frame_anims : Int32
   priv mut visual_anims : Int32
@@ -273,9 +278,20 @@ pub fn UIKitMotion::new(
     clock_origin?,
     centered_anchor=true,
   )
+  let mirror_layers : Map[Int32, @QuartzCore.CALayer] = Map([])
+  let mirror_backend = @MotionCa.CABackend::new(
+    fn(mid, _ch) { mirror_layers.get(mid) },
+    clock_origin?,
+    centered_anchor=true,
+  )
   {
     surface: None,
     backend,
+    mirror_backend,
+    mirror_layers,
+    mirror_id_by_ptr: Map([]),
+    mirror_ids_by_node: Map([]),
+    next_mirror_id: { val: 1, },
     mirror_clock_origin: clock_origin,
     frame_anims: 0,
     visual_anims: 0,
@@ -296,9 +312,20 @@ pub fn UIKitMotion::attach(
     clock_origin?,
     centered_anchor=true,
   )
+  let mirror_layers : Map[Int32, @QuartzCore.CALayer] = Map([])
+  let mirror_backend = @MotionCa.CABackend::new(
+    fn(mid, _ch) { mirror_layers.get(mid) },
+    clock_origin?,
+    centered_anchor=true,
+  )
   let host : UIKitMotion = {
     surface: Some(surface),
     backend,
+    mirror_backend,
+    mirror_layers,
+    mirror_id_by_ptr: Map([]),
+    mirror_ids_by_node: Map([]),
+    next_mirror_id: { val: 1, },
     mirror_clock_origin: clock_origin,
     frame_anims: 0,
     visual_anims: 0,
@@ -318,6 +345,7 @@ pub fn UIKitMotion::set_clock_origin(
 ) -> Unit {
   self.mirror_clock_origin = clock_origin
   self.backend.set_clock_origin(clock_origin)
+  self.mirror_backend.set_clock_origin(clock_origin)
 }
 
 ///|
@@ -346,6 +374,29 @@ pub fn UIKitMotion::stats(self : UIKitMotion) -> UIKitMotionStats {
 }
 
 ///|
+fn upgrade_residual_if_non_additive_active(
+  resolve : (@MotionLower.Channel) -> @QuartzCore.CALayer?,
+  changes : Array[@MotionUi.Change],
+) -> Array[@MotionUi.Change] {
+  changes.map(fn(ch) {
+    if ch.mode is Residual {
+      let kp = ch.channel.key_path(Group)
+      match resolve(ch.channel) {
+        Some(layer) =>
+          if layer.animation_for_key(ca_ns("ui.\{kp}")) is Some(_) {
+            { ..ch, mode: FromPresentation, }
+          } else {
+            ch
+          }
+        None => ch
+      }
+    } else {
+      ch
+    }
+  })
+}
+
+///|
 /// Build the `@UiHostCore.HostMotionOps[Int32]` vtable backed by `self`.
 pub fn UIKitMotion::motion_ops(
   self : UIKitMotion,
@@ -356,35 +407,54 @@ pub fn UIKitMotion::motion_ops(
       if curve.is_instant() {
         return
       }
-      let changes = @HostMotionCommon.build_frame_changes(
+      let raw_changes = @HostMotionCommon.build_frame_changes(
         from_rect,
         to_rect,
         curve,
         centered_anchor=true,
       )
-      if !changes.is_empty() {
+      if !raw_changes.is_empty() {
+        let changes = upgrade_residual_if_non_additive_active(
+          fn(ch) {
+            match self.surface {
+              Some(s) => resolve_surface_layer(s, node_id, ch)
+              None => None
+            }
+          },
+          raw_changes,
+        )
         self.frame_anims += 1
         self.backend.apply(node_id, changes)
         if self.surface is Some(surface) {
-          let bounds_changes = changes.filter(fn(ch) { ch.channel is Bounds })
+          let bounds_changes = raw_changes.filter(fn(ch) {
+            ch.channel is Bounds
+          })
           if !bounds_changes.is_empty() {
             let mirrors = surface.bounds_mirror_layers_of(node_id)
             if !mirrors.is_empty() {
-              let mirror_backend = @MotionCa.CABackend::new(
-                fn(i, _ch) {
-                  let idx = i.to_int()
-                  if idx >= 0 && idx < mirrors.length() {
-                    Some(mirrors[idx])
-                  } else {
-                    None
+              let node_mids = self.mirror_ids_by_node.get(node_id).unwrap_or([])
+              for mirror_layer in mirrors {
+                let addr = mirror_layer.as_object().raw_ptr().addr()
+                let mid = match self.mirror_id_by_ptr.get(addr) {
+                  Some(existing) => existing
+                  None => {
+                    let id = self.next_mirror_id.val
+                    self.next_mirror_id.val = id + 1
+                    self.mirror_id_by_ptr[addr] = id
+                    id
                   }
-                },
-                clock_origin?=self.mirror_clock_origin,
-                centered_anchor=true,
-              )
-              for idx in 0..<mirrors.length() {
-                mirror_backend.apply(idx, bounds_changes)
+                }
+                self.mirror_layers[mid] = mirror_layer
+                if !node_mids.contains(mid) {
+                  node_mids.push(mid)
+                }
+                let eff_bounds = upgrade_residual_if_non_additive_active(
+                  fn(_ch) { Some(mirror_layer) },
+                  bounds_changes,
+                )
+                self.mirror_backend.apply(mid, eff_bounds)
               }
+              self.mirror_ids_by_node[node_id] = node_mids
             }
           }
         }
@@ -434,9 +504,7 @@ pub fn UIKitMotion::motion_ops(
       }
       if self.surface is Some(surface) && surface.view_of(node_id) is Some(view) {
         view.set_user_interaction_enabled(false)
-        @QuartzCore.CATransaction::without_actions(fn() {
-          view.layer().set_z_position(-100.0)
-        })
+        surface.send_to_back(node_id)
       }
       let accepted = self.backend.retire(node_id, changes, finalize)
       if accepted {
@@ -454,6 +522,16 @@ pub fn UIKitMotion::motion_ops(
       if self.surface is Some(surface) &&
         resolve_surface_layer(surface, node_id, AffineTransform) is Some(layer) {
         layer.remove_animation_for_key(ca_ns("tw.animate"))
+      }
+      if self.mirror_ids_by_node.get(node_id) is Some(mids) {
+        for mid in mids {
+          self.mirror_backend.cancel(mid)
+          if self.mirror_layers.get(mid) is Some(ml) {
+            self.mirror_id_by_ptr.remove(ml.as_object().raw_ptr().addr())
+          }
+          self.mirror_layers.remove(mid)
+        }
+        self.mirror_ids_by_node.remove(node_id)
       }
       self.backend.cancel(node_id)
     },

@@ -351,6 +351,26 @@ pub fn UIKitSurface::bounds_mirror_layers_of(
 }
 
 ///|
+/// Move `node_id`'s view behind its active sibling subviews while keeping it
+/// in front of its parent layer's `backgroundColor` (`zPosition == 0.0`).
+pub fn UIKitSurface::send_to_back(self : UIKitSurface, node_id : Int32) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  guard node.parent_id > 0 else { return }
+  guard self.nodes.get(node.parent_id) is Some(parent) else { return }
+  for cid in parent.children {
+    if cid != node_id {
+      match self.nodes.get(cid) {
+        Some(sib) => {
+          parent.content_view.insert_subview_below_subview(node.view, sib.view)
+          return
+        }
+        None => ()
+      }
+    }
+  }
+}
+
+///|
 /// Return the surface target `UIView` (where background, corner radius, and border
 /// visuals are applied) for `id`, if it exists.
 pub fn UIKitSurface::surface_view_of(

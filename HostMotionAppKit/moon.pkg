@@ -3,6 +3,7 @@ import {
   "opraying/motion/MotionCore",
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionLower",
+  "opraying/motion/MotionUi",
   "opraying/motion/MotionWidget",
   "opraying/motion/MotionCa",
   "opraying/ui-host/UiHostCore",
