@@ -41,6 +41,9 @@ fn set_view_pan_handler(
   view : @AppKit.NSView,
   handler : ((@UiHostCore.HostEvent) -> Unit)?,
 ) -> Unit {
+  if handler is None && pan_container_handlers.is_empty() {
+    return
+  }
   let key = view.as_object().raw_ptr().addr()
   match pan_container_handlers.get(key) {
     Some(prev) if prev.active =>
@@ -57,6 +60,9 @@ fn set_view_pan_handler(
 
 ///|
 fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
+  if active_interactive_press_count.val == 0 {
+    return
+  }
   let key = view.as_object().raw_ptr().addr()
   match interactive_view_handlers.get(key) {
     Some(st) if st.active && !st.cancelled => {
@@ -270,6 +276,9 @@ let overflow_hit_subview_scans : Ref[Int32] = { val: 0, }
 
 ///|
 fn set_view_has_overflow_hit(view : @AppKit.NSView, has : Bool) -> Unit {
+  if !has && overflow_hit_views.is_empty() {
+    return
+  }
   let key = view.as_object().raw_ptr().addr()
   if has {
     overflow_hit_views[key] = true
@@ -488,6 +497,9 @@ let window_drag_views : Map[Int64, Bool] = Map([])
 
 ///|
 fn set_view_window_drag(view : @AppKit.NSView, enabled : Bool) -> Unit {
+  if !enabled && window_drag_views.is_empty() {
+    return
+  }
   let key = view.as_object().raw_ptr().addr()
   if enabled {
     window_drag_views[key] = true

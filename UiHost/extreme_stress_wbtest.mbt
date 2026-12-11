@@ -30,13 +30,30 @@ test "EXTREME_STRESS UiHost: 5000-node container mount+destroy, 50-level deep ne
   let big_list = session.create_node(VStack)
   session.set_class(big_list, "flex flex-col gap-1")
   session.insert_before(0, big_list)
-  for i in 0..<4999 {
-    let lbl = session.create_node(Label)
-    session.set_prop(lbl, Text("Row \{i}"))
-    session.insert_before(big_list, lbl)
+  let mut create_ms = 0
+  let mut prop_ms = 0
+  let mut insert_ms = 0
+  let ids : Array[Int32] = Array(capacity=4999)
+  let tc0 = @env.now()
+  for _i in 0..<4999 {
+    ids.push(session.create_node(Label))
   }
+  let tc1 = @env.now()
+  create_ms = (tc1 - tc0).to_int()
+  for i in 0..<4999 {
+    session.set_prop(ids[i], Text("Row \{i}"))
+  }
+  let tp1 = @env.now()
+  prop_ms = (tp1 - tc1).to_int()
+  for i in 0..<4999 {
+    session.insert_before(big_list, ids[i])
+  }
+  let t_build = @env.now()
+  insert_ms = (t_build - tp1).to_int()
   session.end_batch()
   let t1 = @env.now()
+  let build_5k_ms = (t_build - t0).to_int()
+  let flush_5k_ms = (t1 - t_build).to_int()
   let mount_5k_ms = (t1 - t0).to_int()
   assert_eq(session.node_count(), 5000)
 
@@ -101,7 +118,7 @@ test "EXTREME_STRESS UiHost: 5000-node container mount+destroy, 50-level deep ne
   assert_true(session.nodes_by_id.is_empty())
 
   println(
-    "EXTREME_STRESS mount_5k_ms=\{mount_5k_ms} destroy_5k_ms=\{destroy_5k_ms} deep_50_ms=\{deep_50_ms} churn_5k_ms=\{churn_5k_ms}",
+    "EXTREME_STRESS mount_5k_ms=\{mount_5k_ms} (build=\{build_5k_ms} [create=\{create_ms}, prop=\{prop_ms}, insert=\{insert_ms}], flush=\{flush_5k_ms}) destroy_5k_ms=\{destroy_5k_ms} deep_50_ms=\{deep_50_ms} churn_5k_ms=\{churn_5k_ms}",
   )
   session.dispose()
 }

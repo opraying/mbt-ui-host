@@ -560,7 +560,9 @@ fn AppKitSurface::set_prop_on_node(
           if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
             layout_text_child(node, node.last_frame.w, node.last_frame.h)
           }
-          self.mark_ancestor_row_button_ax_dirty(node_id)
+          if node.parent_id > 0 {
+            self.mark_ancestor_row_button_ax_dirty(node_id)
+          }
         }
       } else {
         match node.field {
@@ -1087,7 +1089,9 @@ fn AppKitSurface::set_prop_on_node(
         if node.aria_label != raw {
           node.aria_label = raw
           self.sync_node_accessibility(node)
-          self.mark_ancestor_row_button_ax_dirty(node_id)
+          if node.parent_id > 0 {
+            self.mark_ancestor_row_button_ax_dirty(node_id)
+          }
         }
       } else if ck == "aria-checked" || ck == "aria_checked" {
         if node.aria_checked != raw {

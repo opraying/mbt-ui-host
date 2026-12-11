@@ -2152,7 +2152,9 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   } else if effective_z_index(child) != 0 {
     mark_z_order_dirty(self.style_state, parent)
   }
-  propagate_z_index_upward(self.style_state, parent)
+  if effective_z_index(child) != 0 {
+    propagate_z_index_upward(self.style_state, parent)
+  }
   parent.children_pos_dirty = true
   parent.layout_children_dirty = true
   child.style_dirty = true
@@ -2224,7 +2226,9 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     }
     mark_z_order_dirty(self.style_state, parent)
   }
-  propagate_z_index_upward(self.style_state, parent)
+  if effective_z_index(child) != 0 {
+    propagate_z_index_upward(self.style_state, parent)
+  }
   if child.host_view_alive && !self.style_state.reduce_motion {
     match (self.host.motion, self.layout_driver, self.host_flip) {
       (Some(m), Some(d), _) =>
@@ -2321,7 +2325,9 @@ pub fn[Node] UiHostSession::will_retire_host_node(
         }
         mark_z_order_dirty(self.style_state, parent)
       }
-      propagate_z_index_upward(self.style_state, parent)
+      if effective_z_index(live) != 0 {
+        propagate_z_index_upward(self.style_state, parent)
+      }
       parent.children_pos_dirty = true
       parent.layout_children_dirty = true
       parent.descendant_layout_dirty = true
