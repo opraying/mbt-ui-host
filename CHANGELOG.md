@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.55
+
+- Fix (`HostUIKit`): scroll inertia, touch responsiveness, and deferred scroll parity with `HostAppKit`. `UIScrollView` is configured with `delaysContentTouches=false`, `canCancelContentTouches=true`, `directionalLockEnabled=true`, and `keyboardDismissMode=.interactive`; `didScroll` emissions are deduplicated; programmatic offsets queue in `pending_scrolls` and are re-applied in `commit()`; and layout flushes never overwrite `contentOffset` while the user is `tracking || dragging || decelerating`, so 2 Hz live snapshots and virtual lists no longer kill inertia and rubber-band bounce.
+- Feat (`HostUIKit`): `host_ops()` wires `apply_layout` (padding + border insets on `Label`/`Paragraph`/`TextField`) and `leaf_baseline` (`UIFont.ascender + insets.top`). Visuals support `text.max_lines`, the outer `BoxShadowSpec`, `OutlineSpec` (`CAShapeLayer`), linear `GradientSpec` (`CAGradientLayer`), and `backdrop_filter` blur (`UIVisualEffectView`).
+- Fix (`HostUIKit`): `bounds_mirror_layers_of` also returns the `RowButton` hit `UIButton` layer, the gradient layer, and the backdrop-blur view layer, so `Bounds` motion resizes them in lockstep with the node.
+- Fix (`HostUIKit`): `PressedSurface` / `PressedOpacity` updates while a `RowButton`/`Button` is held repaint the pressed chrome and alpha immediately (and `PressedOpacity` is clamped to `[0, 1]`), matching `HostAppKit`.
+
 ## 0.1.54
 
 - Fix (`HostWinUI3`): `measure_text` rounds its line-height floor up to whole pixels (`(size * 1.35).ceil()`, `(size * 1.42).max(16).ceil()`). The 16.2 px height of 12 px text rounded to 17 px in the leaf but 16 px in its container, so `--audit-layout` reported text rows overflowing their parents (`ui-playground`: `issues=9 out_of_bounds=9`, now `issues=0`).

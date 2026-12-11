@@ -578,8 +578,32 @@ fn UIKitSurface::set_prop(
         None => ()
       }
     }
-    PressedSurface(tok) => node.pressed_surface = tok
-    PressedOpacity(op) => node.pressed_opacity = op
+    PressedSurface(tok) => {
+      node.pressed_surface = tok
+      if node.is_pressed &&
+        !node.visuals_active &&
+        (
+          node.kind == RowButton ||
+          (
+            node.kind == Button &&
+            !is_filled_button_variant(node.button_variant)
+          )
+        ) {
+        self.apply_node_chrome(node)
+      }
+    }
+    PressedOpacity(op) => {
+      node.pressed_opacity = if op < 0.0 {
+        0.0
+      } else if op > 1.0 {
+        1.0
+      } else {
+        op
+      }
+      if node.is_pressed {
+        sync_node_alpha(node)
+      }
+    }
     HoverEnabled(en) => {
       node.hover_enabled = en
       if en && !node.pointer_events_none {

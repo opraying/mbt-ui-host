@@ -269,6 +269,16 @@ fn UIKitSurface::set_frame(
   if node.kind != Popover {
     if size_changed {
       sync_uikit_corner_radius(node, w, h)
+      sync_uikit_outline(node)
+      sync_uikit_gradient(node)
+      match node.backdrop_view {
+        Some(bv) =>
+          bv.as_uiview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+        None => ()
+      }
+      if !node.shadows_spec.is_empty() {
+        sync_uikit_shadows(node)
+      }
     }
     if node.border_sides_spec is Some(_) {
       sync_uikit_border_layers(node)
@@ -292,6 +302,86 @@ fn UIKitSurface::set_frame(
 }
 
 ///|
+
+///|
+fn uikit_scroll_user_active(sv : @UIKit.UIScrollView) -> Bool {
+  is_uikit_available() &&
+  (sv.is_tracking() || sv.is_dragging() || sv.is_decelerating())
+}
+
+///|
+fn UIKitSurface::clear_pending_scroll_for(
+  self : UIKitSurface,
+  scroll_id : Int32,
+) -> Unit {
+  if !self.pending_scrolls.is_empty() {
+    let keep : Array[(Int32, Double, Double)] = []
+    for entry in self.pending_scrolls {
+      if entry.0 != scroll_id {
+        keep.push(entry)
+      }
+    }
+    self.pending_scrolls.clear()
+    for entry in keep {
+      self.pending_scrolls.push(entry)
+    }
+  }
+}
+
+///|
+fn UIKitSurface::apply_layout(
+  self : UIKitSurface,
+  node_id : Int32,
+  layout : @Taffy.LayoutStyle?,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.kind != Label && node.kind != Paragraph && node.kind != TextField {
+    return
+  }
+  let next_insets = match layout {
+    Some(st) =>
+      @UiHostCore.Insets::make(
+        top=st.padding.top + st.border.top,
+        right=st.padding.right + st.border.right,
+        bottom=st.padding.bottom + st.border.bottom,
+        left=st.padding.left + st.border.left,
+      )
+    None =>
+      match node.props.get("padding") {
+        Some(Padding(ins)) => ins
+        _ => @UiHostCore.Insets::zero()
+      }
+  }
+  if node.insets != next_insets {
+    node.insets = next_insets
+    node.label_measures.clear()
+    if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
+      layout_text_child(node, node.last_frame.w, node.last_frame.h)
+    }
+  }
+}
+
+///|
+fn UIKitSurface::label_first_baseline(
+  self : UIKitSurface,
+  node_id : Int32,
+) -> Double? {
+  guard is_uikit_available() else { return None }
+  guard self.nodes.get(node_id) is Some(node) else { return None }
+  if node.kind != Label && node.kind != Paragraph {
+    return None
+  }
+  match node.label {
+    Some(lbl) =>
+      match lbl.font() {
+        Some(font) => Some(font.ascender() + node.insets.top)
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
 fn UIKitSurface::set_scroll_content_size(
   self : UIKitSurface,
   node_id : Int32,
@@ -302,49 +392,47 @@ fn UIKitSurface::set_scroll_content_size(
   if node.kind != Scroll {
     return
   }
-  node.content_view.set_frame(
-    @CoreFoundation.CGRect::new(0.0, 0.0, doc_w, doc_h),
-  )
+  let dw = doc_w.max(0.0)
+  let dh = doc_h.max(0.0)
+  node.content_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, dw, dh))
   guard node.scroll_view is Some(sv) else { return }
   let prev_applying = node.applying.val
   node.applying.val = true
-  sv.set_content_size(@CoreFoundation.CGSize::new(doc_w, doc_h))
+  sv.set_content_size(@CoreFoundation.CGSize::new(dw, dh))
+  let user_active = uikit_scroll_user_active(sv)
   let has_frame = node.last_frame.w > 0.0 || node.last_frame.h > 0.0
-  let max_x = if has_frame {
-    (doc_w - node.last_frame.w).max(0.0)
-  } else {
-    doc_w.max(0.0)
-  }
-  let max_y = if has_frame {
-    (doc_h - node.last_frame.h).max(0.0)
-  } else {
-    doc_h.max(0.0)
-  }
-  let cur = sv.content_offset()
+  let max_x = if has_frame { (dw - node.last_frame.w).max(0.0) } else { dw }
+  let max_y = if has_frame { (dh - node.last_frame.h).max(0.0) } else { dh }
   let scale = self.display_scale().max(1.0)
   let mut emit_clamped : (Double, Double)? = None
-  match (node.target_scroll_x, node.target_scroll_y) {
-    (Some(tx), Some(ty)) => {
-      let cx = tx.max(0.0).min(max_x)
-      let cy = ty.max(0.0).min(max_y)
-      if !@UiHostCore.native_scroll_landed(cur.x, cx, scale~) ||
-        !@UiHostCore.native_scroll_landed(cur.y, cy, scale~) {
-        sv.set_content_offset(@CoreFoundation.CGPoint::new(cx, cy))
+  if !user_active {
+    let cur = sv.content_offset()
+    match (node.target_scroll_x, node.target_scroll_y) {
+      (Some(tx), Some(ty)) => {
+        let cx = tx.max(0.0).min(max_x)
+        let cy = ty.max(0.0).min(max_y)
+        if !@UiHostCore.native_scroll_landed(cur.x, cx, scale~) ||
+          !@UiHostCore.native_scroll_landed(cur.y, cy, scale~) {
+          sv.set_content_offset(@CoreFoundation.CGPoint::new(cx, cy))
+        }
+        node.has_last_scroll = true
+        node.last_scroll_x = cx
+        node.last_scroll_y = cy
+        let has_controlled = node.props.contains("scroll_offset_x") ||
+          node.props.contains("scroll_offset_y")
+        if has_frame &&
+          !has_controlled &&
+          (
+            !@UiHostCore.native_scroll_landed(tx, cx, scale~) ||
+            !@UiHostCore.native_scroll_landed(ty, cy, scale~)
+          ) {
+          node.target_scroll_x = Some(cx)
+          node.target_scroll_y = Some(cy)
+          emit_clamped = Some((cx, cy))
+        }
       }
-      let has_controlled = node.props.contains("scroll_offset_x") ||
-        node.props.contains("scroll_offset_y")
-      if has_frame &&
-        !has_controlled &&
-        (
-          !@UiHostCore.native_scroll_landed(tx, cx, scale~) ||
-          !@UiHostCore.native_scroll_landed(ty, cy, scale~)
-        ) {
-        node.target_scroll_x = Some(cx)
-        node.target_scroll_y = Some(cy)
-        emit_clamped = Some((cx, cy))
-      }
+      _ => ()
     }
-    _ => ()
   }
   node.applying.val = prev_applying
   match emit_clamped {
@@ -354,19 +442,31 @@ fn UIKitSurface::set_scroll_content_size(
 }
 
 ///|
-fn UIKitSurface::set_scroll_offset(
+fn UIKitSurface::apply_scroll_offset_on_node(
   self : UIKitSurface,
-  node_id : Int32,
+  node : UIKitNode,
   x : Double,
   y : Double,
 ) -> Unit {
-  guard self.nodes.get(node_id) is Some(node) else { return }
   if node.kind != Scroll {
     return
   }
   guard node.scroll_view is Some(sv) else { return }
-  let tx = x.max(0.0)
-  let ty = y.max(0.0)
+  if uikit_scroll_user_active(sv) {
+    return
+  }
+  let content_sz = node.content_view.frame().size
+  let has_frame = node.last_frame.w > 0.0 || node.last_frame.h > 0.0
+  let tx = if content_sz.width > 0.0 && has_frame {
+    x.max(0.0).min((content_sz.width - node.last_frame.w).max(0.0))
+  } else {
+    x.max(0.0)
+  }
+  let ty = if content_sz.height > 0.0 && has_frame {
+    y.max(0.0).min((content_sz.height - node.last_frame.h).max(0.0))
+  } else {
+    y.max(0.0)
+  }
   node.target_scroll_x = Some(tx)
   node.target_scroll_y = Some(ty)
   let cur = sv.content_offset()
@@ -378,7 +478,37 @@ fn UIKitSurface::set_scroll_offset(
   let prev_applying = node.applying.val
   node.applying.val = true
   sv.set_content_offset(@CoreFoundation.CGPoint::new(tx, ty))
+  node.has_last_scroll = true
+  node.last_scroll_x = tx
+  node.last_scroll_y = ty
   node.applying.val = prev_applying
+}
+
+///|
+fn UIKitSurface::set_scroll_offset(
+  self : UIKitSurface,
+  node_id : Int32,
+  x : Double,
+  y : Double,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  self.apply_scroll_offset_on_node(node, x, y)
+  self.pending_scrolls.push((node_id, x, y))
+}
+
+///|
+fn UIKitSurface::flush_pending_scrolls(self : UIKitSurface) -> Unit {
+  if self.pending_scrolls.is_empty() {
+    return
+  }
+  let pending = self.pending_scrolls.copy()
+  self.pending_scrolls.clear()
+  for entry in pending {
+    match self.nodes.get(entry.0) {
+      Some(node) => self.apply_scroll_offset_on_node(node, entry.1, entry.2)
+      None => ()
+    }
+  }
 }
 
 ///|

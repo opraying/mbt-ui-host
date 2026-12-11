@@ -37,6 +37,9 @@ priv struct UIKitNode {
   mut pan_last_loc : (Double, Double)
   mut target_scroll_x : Double?
   mut target_scroll_y : Double?
+  mut has_last_scroll : Bool
+  mut last_scroll_x : Double
+  mut last_scroll_y : Double
   mut hover_enabled : Bool
   mut is_hovered : Bool
   mut tracked_states : UInt32
@@ -48,6 +51,7 @@ priv struct UIKitNode {
   mut is_pressed : Bool
   mut corner_radius : Double
   mut corner_curve : @TailwindTokens.CornerCurve
+  mut corner_mask : @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask]
   mut clips_to_bounds : Bool
   mut has_border : Bool
   mut insets : @UiHostCore.Insets
@@ -60,6 +64,7 @@ priv struct UIKitNode {
   mut text_role : @UiHostCore.TextRole
   mut font_size : Double
   mut font_weight : @UiHostCore.FontWeight?
+  mut text_max_lines : Int32
   mut color : @UiHostCore.ColorToken
   mut button_variant : String
   mut button_title : String
@@ -87,6 +92,13 @@ priv struct UIKitNode {
   mut pointer_events_none : Bool
   mut border_sides_spec : @TailwindTokens.BorderSides?
   mut border_layers : FixedArray[@QuartzCore.CALayer?]?
+  mut shadows_spec : Array[@TailwindTokens.BoxShadowSpec]
+  mut outline_spec : @TailwindTokens.OutlineSpec?
+  mut outline_layer : @QuartzCore.CAShapeLayer?
+  mut gradient_spec : @TailwindTokens.GradientSpec?
+  mut gradient_layer : @QuartzCore.CAGradientLayer?
+  mut backdrop_view : @UIKit.UIVisualEffectView?
+  mut has_backdrop_blur : Bool
   mut image_intrinsic_w : Double
   mut image_intrinsic_h : Double
   mut parent_id : Int32
@@ -138,6 +150,7 @@ pub struct UIKitSurface {
   priv env_listeners : Array[(Bool, Bool, Bool, @UiHostCore.Insets) -> Unit]
   priv mut style_sub_attached : Bool
   priv window_subs : Array[@Objc2Runtime.Subscription]
+  priv pending_scrolls : Array[(Int32, Double, Double)]
   priv mut closed : Bool
 }
 
@@ -178,6 +191,9 @@ fn make_base_node(
     pan_last_loc: (0.0, 0.0),
     target_scroll_x: None,
     target_scroll_y: None,
+    has_last_scroll: false,
+    last_scroll_x: 0.0,
+    last_scroll_y: 0.0,
     hover_enabled: false,
     is_hovered: false,
     tracked_states: 0U,
@@ -189,6 +205,7 @@ fn make_base_node(
     is_pressed: false,
     corner_radius: 0.0,
     corner_curve: Circular,
+    corner_mask: all_ca_corners(),
     clips_to_bounds: false,
     has_border: false,
     insets: @UiHostCore.Insets::zero(),
@@ -201,6 +218,7 @@ fn make_base_node(
     text_role: Body,
     font_size: 0.0,
     font_weight: None,
+    text_max_lines: 0,
     color: Primary,
     button_variant: "",
     button_title: "",
@@ -228,6 +246,13 @@ fn make_base_node(
     pointer_events_none: false,
     border_sides_spec: None,
     border_layers: None,
+    shadows_spec: [],
+    outline_spec: None,
+    outline_layer: None,
+    gradient_spec: None,
+    gradient_layer: None,
+    backdrop_view: None,
+    has_backdrop_blur: false,
     image_intrinsic_w: 0.0,
     image_intrinsic_h: 0.0,
     parent_id: -1,
@@ -321,6 +346,7 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     env_listeners: [],
     style_sub_attached: false,
     window_subs: [],
+    pending_scrolls: [],
     closed: false,
   }
   surface.ensure_env_observers()
@@ -341,17 +367,32 @@ pub fn UIKitSurface::set_motion_ops(
 ///|
 /// Return distinct auxiliary decoration `CALayer`s (excluding `node.view.layer`)
 /// whose `bounds.size` should animate in lockstep with `node.view`'s `Bounds`
-/// FLIP transitions (e.g. `Popover` `content_view` layer).
+/// FLIP transitions (e.g. `Popover` `content_view` layer, the `RowButton` hit
+/// `UIButton`, the linear-gradient `CAGradientLayer`, and the backdrop-blur
+/// `UIVisualEffectView`).
 pub fn UIKitSurface::bounds_mirror_layers_of(
   self : UIKitSurface,
   node_id : Int32,
 ) -> Array[@QuartzCore.CALayer] {
   guard self.nodes.get(node_id) is Some(node) else { return [] }
   let out : Array[@QuartzCore.CALayer] = []
-  let main_addr = node.view.layer().as_object().raw_ptr().addr()
-  let cv_layer = node.content_view.layer()
-  if cv_layer.as_object().raw_ptr().addr() != main_addr {
-    out.push(cv_layer)
+  let seen : Array[Int64] = [node.view.layer().as_object().raw_ptr().addr()]
+  fn push_layer(l : @QuartzCore.CALayer) -> Unit {
+    let addr = l.as_object().raw_ptr().addr()
+    if !seen.contains(addr) {
+      seen.push(addr)
+      out.push(l)
+    }
+  }
+  push_layer(node.content_view.layer())
+  if node.kind == RowButton && node.button is Some(btn) {
+    push_layer(btn.as_uiview().layer())
+  }
+  if node.gradient_layer is Some(gl) {
+    push_layer(gl.as_calayer())
+  }
+  if node.backdrop_view is Some(bv) {
+    push_layer(bv.as_uiview().layer())
   }
   out
 }
@@ -808,6 +849,7 @@ fn UIKitSurface::commit(self : UIKitSurface) -> Unit {
   if self.closed {
     return
   }
+  self.flush_pending_scrolls()
   for _, node in self.nodes {
     if node.kind == Popover && node.want_open {
       self.open_popover_overlay(node)
@@ -822,6 +864,7 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
     return
   }
   self.closed = true
+  self.pending_scrolls.clear()
   self.flush_cb = None
   match self.flush_waker {
     Some(w) => {

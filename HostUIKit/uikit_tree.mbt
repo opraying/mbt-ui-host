@@ -43,6 +43,12 @@ fn UIKitSurface::create_node(
         sv.set_content_inset_adjustment_behavior(
           @UIKit.UIScrollViewContentInsetAdjustmentBehavior::never(),
         )
+        sv.set_delays_content_touches(false)
+        sv.set_can_cancel_content_touches(true)
+        sv.set_directional_lock_enabled(true)
+        sv.set_keyboard_dismiss_mode(
+          @UIKit.UIScrollViewKeyboardDismissMode::interactive(),
+        )
       }
       sv.set_shows_vertical_scroll_indicator(true)
       sv.set_shows_horizontal_scroll_indicator(false)
@@ -56,7 +62,16 @@ fn UIKitSurface::create_node(
         n.subs.push(
           sv.on_did_scroll(fn(scroll_v) {
             if !n.applying.val {
+              self.clear_pending_scroll_for(id)
               let off = scroll_v.content_offset()
+              if n.has_last_scroll &&
+                n.last_scroll_x == off.x &&
+                n.last_scroll_y == off.y {
+                return
+              }
+              n.has_last_scroll = true
+              n.last_scroll_x = off.x
+              n.last_scroll_y = off.y
               n.target_scroll_x = Some(off.x)
               n.target_scroll_y = Some(off.y)
               self.emit_event(id, Scroll(off.x, off.y))
@@ -683,10 +698,14 @@ fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
     _ => ()
   }
   self.detach_node(node_id)
+  self.clear_pending_scroll_for(node_id)
   if node.kind == Popover {
     self.close_popover_overlay(node)
   }
   clear_uikit_border_layers(node)
+  clear_uikit_outline(node)
+  clear_uikit_gradient(node)
+  clear_uikit_backdrop_blur(node)
   match node.scroll_view {
     Some(sv) => {
       sv.set_refresh_control(None)

@@ -8,6 +8,323 @@ fn UIKitSurface::surface_target_view(node : UIKitNode) -> @UIKit.UIView {
 }
 
 ///|
+
+///|
+fn sync_uikit_shadows(node : UIKitNode) -> Unit {
+  if node.kind == Spacer || node.kind == Popover {
+    return
+  }
+  let target = UIKitSurface::surface_target_view(node)
+  let layer = target.layer()
+  if target.clips_to_bounds() || node.shadows_spec.is_empty() {
+    layer.set_shadow_opacity(0.0)
+    return
+  }
+  let mut first_outer : @TailwindTokens.BoxShadowSpec? = None
+  for s in node.shadows_spec {
+    if !s.inset {
+      first_outer = Some(s)
+      break
+    }
+  }
+  match first_outer {
+    Some(s) => {
+      let c = @TailwindTokens.RgbaColor::from_u32(s.color)
+      let alpha = c.a().to_double() / 255.0
+      if alpha <= 0.0 {
+        layer.set_shadow_opacity(0.0)
+        return
+      }
+      @QuartzCore.CATransaction::without_actions(fn() {
+        layer.set_shadow_opacity(alpha)
+        layer.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, s.dy))
+        layer.set_shadow_radius((s.blur * 0.5).max(0.0))
+        if is_uikit_available() {
+          match
+            @CoreGraphics.cg_color_srgb(
+              c.r().to_double() / 255.0,
+              c.g().to_double() / 255.0,
+              c.b().to_double() / 255.0,
+              1.0,
+            ) {
+            Some(cg_col) =>
+              cg_col.with_raw(fn(raw) { layer.set_shadow_color(Some(raw)) })
+            None => ()
+          }
+          let (fw, fh) = uikit_node_layout_size(node)
+          if fw > 0.0 && fh > 0.0 {
+            let spread = s.spread
+            let sx = -spread
+            let sy = -spread
+            let sw = (fw + spread * 2.0).max(0.0)
+            let sh = (fh + spread * 2.0).max(0.0)
+            let rad = clamp_uikit_corner_radius(
+              (node.corner_radius + spread).max(0.0),
+              sw,
+              sh,
+            )
+            match
+              @CoreGraphics.cg_path_with_rounded_rect(
+                @CoreFoundation.CGRect::new(sx, sy, sw, sh),
+                rad,
+                rad,
+              ) {
+              Some(p) =>
+                p.with_raw(fn(raw_p) { layer.set_shadow_path(Some(raw_p)) })
+              None => layer.set_shadow_path(None)
+            }
+          }
+        }
+      })
+    }
+    None => layer.set_shadow_opacity(0.0)
+  }
+}
+
+///|
+fn clear_uikit_outline(node : UIKitNode) -> Unit {
+  match node.outline_layer {
+    Some(l) => {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.as_calayer().remove_from_superlayer()
+      })
+      node.outline_layer = None
+    }
+    None => ()
+  }
+}
+
+///|
+fn sync_uikit_outline(node : UIKitNode) -> Unit {
+  if !is_uikit_available() || node.kind == Spacer {
+    clear_uikit_outline(node)
+    return
+  }
+  guard node.outline_spec is Some(o) else {
+    clear_uikit_outline(node)
+    return
+  }
+  let target = UIKitSurface::surface_target_view(node)
+  let (fw, fh) = uikit_node_layout_size(node)
+  if !o.is_visible() || fw <= 0.0 || fh <= 0.0 {
+    clear_uikit_outline(node)
+    return
+  }
+  let parent_layer = target.layer()
+  let scale = target.backing_scale_factor().max(1.0)
+  @QuartzCore.CATransaction::without_actions(fn() {
+    let sl = match node.outline_layer {
+      Some(existing) => {
+        if existing.as_calayer().superlayer() != Some(parent_layer) {
+          parent_layer.add_sublayer(existing.as_calayer())
+        }
+        existing.as_calayer().set_contents_scale(scale)
+        existing
+      }
+      None => {
+        let l = @QuartzCore.CAShapeLayer::layer()
+        let cal = l.as_calayer()
+        cal.disable_implicit_actions()
+        cal.set_contents_scale(scale)
+        cal.set_z_position(2.0)
+        parent_layer.add_sublayer(cal)
+        node.outline_layer = Some(l)
+        l
+      }
+    }
+    sl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
+    sl.set_fill_color(None)
+    sl.set_line_width(o.width)
+    let c = @TailwindTokens.RgbaColor::from_u32(o.color)
+    match
+      @CoreGraphics.cg_color_srgb(
+        c.r().to_double() / 255.0,
+        c.g().to_double() / 255.0,
+        c.b().to_double() / 255.0,
+        c.a().to_double() / 255.0,
+      ) {
+      Some(cg_col) =>
+        cg_col.with_raw(fn(raw) { sl.set_stroke_color(Some(raw)) })
+      None => ()
+    }
+    let eff_rad = clamp_uikit_corner_radius(node.corner_radius, fw, fh)
+    let outset = o.offset + o.width * 0.5
+    let rw = (fw + outset * 2.0).max(0.0)
+    let rh = (fh + outset * 2.0).max(0.0)
+    let pr = if eff_rad > 0.0 {
+      clamp_uikit_corner_radius((eff_rad + outset).max(0.0), rw, rh)
+    } else {
+      0.0
+    }
+    let rect = @CoreFoundation.CGRect::new(-outset, -outset, rw, rh)
+    match @CoreGraphics.cg_path_with_rounded_rect(rect, pr, pr) {
+      Some(p) => p.with_raw(fn(raw_p) { sl.set_path(Some(raw_p)) })
+      None => sl.set_path(None)
+    }
+  })
+}
+
+///|
+fn clear_uikit_gradient(node : UIKitNode) -> Unit {
+  match node.gradient_layer {
+    Some(l) => {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        l.as_calayer().remove_from_superlayer()
+      })
+      node.gradient_layer = None
+    }
+    None => ()
+  }
+}
+
+///|
+fn sync_uikit_gradient(node : UIKitNode) -> Unit {
+  if !is_uikit_available() || node.kind == Spacer {
+    clear_uikit_gradient(node)
+    return
+  }
+  guard node.gradient_spec is Some(g) else {
+    clear_uikit_gradient(node)
+    return
+  }
+  let target = UIKitSurface::surface_target_view(node)
+  let (fw, fh) = uikit_node_layout_size(node)
+  if fw <= 0.0 || fh <= 0.0 {
+    clear_uikit_gradient(node)
+    return
+  }
+  match g.to_linear() {
+    Some(lin) if lin.stops.length() >= 2 => {
+      let parent_layer = target.layer()
+      let eff_rad = clamp_uikit_corner_radius(node.corner_radius, fw, fh)
+      let scale = target.backing_scale_factor().max(1.0)
+      @QuartzCore.CATransaction::without_actions(fn() {
+        let gl = match node.gradient_layer {
+          Some(existing) => {
+            if existing.as_calayer().superlayer() != Some(parent_layer) {
+              parent_layer.add_sublayer(existing.as_calayer())
+            }
+            existing.as_calayer().set_contents_scale(scale)
+            existing
+          }
+          None => {
+            let l = @QuartzCore.CAGradientLayer::layer()
+            let cal = l.as_calayer()
+            cal.disable_implicit_actions()
+            cal.set_contents_scale(scale)
+            cal.set_z_position(-0.5)
+            parent_layer.add_sublayer(cal)
+            node.gradient_layer = Some(l)
+            l
+          }
+        }
+        let gl_layer = gl.as_calayer()
+        gl_layer.set_frame_rect(0.0, 0.0, fw, fh)
+        gl_layer.set_corner_radius(eff_rad)
+        gl_layer.set_masked_corners(node.corner_mask)
+        gl_layer.set_masks_to_bounds(eff_rad > 0.0)
+        apply_uikit_corner_curve(gl_layer, node.corner_curve)
+        let colors : Array[(Double, Double, Double, Double)] = []
+        let locs : Array[Double] = []
+        for st in lin.stops {
+          let c = @TailwindTokens.RgbaColor::from_u32(st.color)
+          colors.push(
+            (
+              c.r().to_double() / 255.0,
+              c.g().to_double() / 255.0,
+              c.b().to_double() / 255.0,
+              c.a().to_double() / 255.0,
+            ),
+          )
+          locs.push(st.position)
+        }
+        gl.set_colors_rgba(colors[:])
+        gl.set_location_stops(locs[:])
+        let angle_rad = lin.angle_deg * 3.141592653589793 / 180.0
+        let dx = @math.sin(angle_rad)
+        let dy = -@math.cos(angle_rad)
+        gl.set_start_point(
+          @CoreFoundation.CGPoint::new(0.5 - dx * 0.5, 0.5 - dy * 0.5),
+        )
+        gl.set_end_point(
+          @CoreFoundation.CGPoint::new(0.5 + dx * 0.5, 0.5 + dy * 0.5),
+        )
+      })
+    }
+    _ => clear_uikit_gradient(node)
+  }
+}
+
+///|
+fn uikit_backdrop_blur_px(spec : @TailwindTokens.FilterSpec?) -> Double? {
+  guard spec is Some(f) else { return None }
+  match f.blur_px {
+    Some(b) if b > 0.0 => Some(b)
+    _ => None
+  }
+}
+
+///|
+fn clear_uikit_backdrop_blur(node : UIKitNode) -> Unit {
+  match node.backdrop_view {
+    Some(bv) => {
+      bv.as_uiview().remove_from_superview()
+      node.backdrop_view = None
+    }
+    None => ()
+  }
+  node.has_backdrop_blur = false
+}
+
+///|
+fn sync_uikit_backdrop_blur(
+  node : UIKitNode,
+  spec : @TailwindTokens.FilterSpec?,
+) -> Unit {
+  guard is_uikit_available() && node.kind != Spacer && node.kind != Popover else {
+    clear_uikit_backdrop_blur(node)
+    return
+  }
+  guard uikit_backdrop_blur_px(spec) is Some(blur) else {
+    clear_uikit_backdrop_blur(node)
+    return
+  }
+  let target = UIKitSurface::surface_target_view(node)
+  let (fw, fh) = uikit_node_layout_size(node)
+  let style = if blur <= 10.0 {
+    @UIKit.UIBlurEffectStyle::system_thin_material()
+  } else {
+    @UIKit.UIBlurEffectStyle::system_material()
+  }
+  let eff_rad = clamp_uikit_corner_radius(node.corner_radius, fw, fh)
+  let bv = match node.backdrop_view {
+    Some(existing) => {
+      existing.set_effect(
+        Some(@UIKit.UIBlurEffect::effect_with_style(style).as_uivisualeffect()),
+      )
+      existing
+    }
+    None => {
+      let eff = @UIKit.UIBlurEffect::effect_with_style(style).as_uivisualeffect()
+      let v = @UIKit.UIVisualEffectView::new_with_effect(Some(eff))
+      let uiv = v.as_uiview()
+      uiv.set_user_interaction_enabled(false)
+      target.insert_subview_at_index(uiv, 0L)
+      node.backdrop_view = Some(v)
+      v
+    }
+  }
+  let uiv = bv.as_uiview()
+  uiv.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, fw, fh))
+  uiv.set_clips_to_bounds(true)
+  let bvl = uiv.layer()
+  bvl.set_corner_radius(eff_rad)
+  bvl.set_masked_corners(node.corner_mask)
+  apply_uikit_corner_curve(bvl, node.corner_curve)
+  node.has_backdrop_blur = true
+}
+
+///|
 fn UIKitSurface::apply_node_chrome(
   self : UIKitSurface,
   node : UIKitNode,
@@ -546,6 +863,17 @@ fn UIKitSurface::apply_visuals(
       sync_node_alpha(node)
     }
   }
+  if full || !(patch.shadows is Keep) {
+    if node.shadows_spec != visuals.view.shadows {
+      node.shadows_spec = visuals.view.shadows.copy()
+    }
+  }
+  if full || !(patch.outline is Keep) {
+    node.outline_spec = visuals.view.outline
+  }
+  if full || !(patch.gradient is Keep) {
+    node.gradient_spec = visuals.view.gradient
+  }
   if full || !(patch.pointer_events is Keep) {
     let pe_none = visuals.view.pointer_events ==
       Some(@FabricStyle.PointerEventsMode::None_)
@@ -607,13 +935,15 @@ fn UIKitSurface::apply_visuals(
           visuals.view.corner_radii is None &&
           !visuals.view.clips &&
           node.corner_radius == 0.0 &&
-          !node.clips_to_bounds
+          !node.clips_to_bounds &&
+          !node.has_backdrop_blur
         if !fast_unclipped {
           let layer = target.layer()
           let (rad, mask, curve) = resolve_uikit_corner_radii_and_mask(
             visuals.view.corner_radii,
           )
           node.corner_radius = rad
+          node.corner_mask = mask
           node.corner_curve = curve
           node.clips_to_bounds = visuals.view.clips
           let (fw, fh) = uikit_node_layout_size(node)
@@ -626,8 +956,26 @@ fn UIKitSurface::apply_visuals(
           )
         }
       }
+      if full ||
+        !(patch.backdrop_filter is Keep) ||
+        !(patch.corner_radii is Keep) {
+        sync_uikit_backdrop_blur(node, visuals.view.backdrop_filter)
+      }
       if full || !(patch.border_sides is Keep) {
         apply_uikit_border_sides(node, visuals.view.border_sides)
+      }
+      if full ||
+        !(patch.shadows is Keep) ||
+        !(patch.corner_radii is Keep) ||
+        !(patch.clips is Keep) ||
+        !(patch.background is Keep) {
+        sync_uikit_shadows(node)
+      }
+      if full || !(patch.outline is Keep) || !(patch.corner_radii is Keep) {
+        sync_uikit_outline(node)
+      }
+      if full || !(patch.gradient is Keep) || !(patch.corner_radii is Keep) {
+        sync_uikit_gradient(node)
       }
       let has_text_ctl = uikit_node_has_text_control(node)
       let font_dirty = full ||
@@ -736,6 +1084,36 @@ fn UIKitSurface::apply_visuals(
           }
         }
       }
+      if (full || !(patch.max_lines is Keep)) &&
+        (node.kind == Label || node.kind == Paragraph) {
+        let ml = visuals.text.max_lines
+        if full || node.text_max_lines != ml {
+          node.text_max_lines = ml
+          node.label_measures.clear()
+          match node.label {
+            Some(lbl) => {
+              let lines = if ml > 0 {
+                ml.to_int64()
+              } else if node.kind == Paragraph {
+                0L
+              } else {
+                1L
+              }
+              lbl.set_number_of_lines(lines)
+              if ml == 1 || (ml <= 0 && node.kind == Label) {
+                lbl.set_line_break_mode(
+                  @UIKit.NSLineBreakMode::by_truncating_tail(),
+                )
+              } else {
+                lbl.set_line_break_mode(
+                  @UIKit.NSLineBreakMode::by_word_wrapping(),
+                )
+              }
+            }
+            None => ()
+          }
+        }
+      }
     }
     System(_) => {
       if full {
@@ -744,8 +1122,16 @@ fn UIKitSurface::apply_visuals(
         target.set_background_color(Some(@UIKit.UIColor::clear_color()))
         node.bg_rgba = 0U
         node.corner_radius = 0.0
+        node.corner_mask = all_ca_corners()
         node.has_border = false
+        node.shadows_spec = []
+        node.outline_spec = None
+        node.gradient_spec = None
         clear_uikit_border_layers(node)
+        clear_uikit_outline(node)
+        clear_uikit_gradient(node)
+        clear_uikit_backdrop_blur(node)
+        layer.set_shadow_opacity(0.0)
         layer.set_corner_radius(0.0)
         layer.set_masked_corners(all_ca_corners())
         target.set_clips_to_bounds(node.kind == Image || node.kind == Scroll)

@@ -26,6 +26,7 @@ pub fn UIKitSurface::host_ops(
     measure_leaf=fn(id, avail_w, avail_h) {
       self.measure_leaf(id, avail_w, avail_h)
     },
+    leaf_baseline=fn(id) { self.label_first_baseline(id) },
     set_frame=fn(id, x, y, w, h) { self.set_frame(id, x, y, w, h) },
     set_scroll_content_size=fn(id, doc_w, doc_h) {
       self.set_scroll_content_size(id, doc_w, doc_h)
@@ -38,6 +39,7 @@ pub fn UIKitSurface::host_ops(
       self.set_popover_frame(id, pop_w, pop_h)
     },
     apply_visuals=fn(id, vis, patch) { self.apply_visuals(id, vis, patch) },
+    apply_layout=fn(id, layout) { self.apply_layout(id, layout) },
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,

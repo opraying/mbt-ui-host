@@ -245,3 +245,43 @@ test "HostUIKit interactive descendant classification, pan local coords, and Pan
     surf.close()
   }
 }
+
+///|
+test "HostUIKit apply_layout insets, backdrop blur px, and pending_scrolls flush" {
+  assert_eq(uikit_backdrop_blur_px(None), None)
+  let fs = @TailwindTokens.FilterSpec::{
+    ..@TailwindTokens.FilterSpec::default(),
+    blur_px: Some(12.0),
+  }
+  assert_eq(uikit_backdrop_blur_px(Some(fs)), Some(12.0))
+  let style = {
+    ..@Taffy.LayoutStyle::default(),
+    padding: @Taffy.Edges::all(6.0),
+    border: @Taffy.Edges::all(1.0),
+  }
+  assert_eq(style.padding.top + style.border.top, 7.0)
+  assert_eq(style.padding.left + style.border.left, 7.0)
+  if is_uikit_available() {
+    let win = make_uikit_window(width=320.0, height=240.0)
+    let surf = UIKitSurface::new(win)
+    let lbl_id = surf.create_node(Label)
+    surf.insert_before(0, lbl_id, None)
+    surf.apply_layout(lbl_id, Some(style))
+    match surf.nodes.get(lbl_id) {
+      Some(n) => {
+        assert_eq(n.insets.top, 7.0)
+        assert_eq(n.insets.left, 7.0)
+      }
+      None => fail("missing label node")
+    }
+    let sc_id = surf.create_node(Scroll)
+    surf.insert_before(0, sc_id, None)
+    surf.set_scroll_offset(sc_id, 0.0, 40.0)
+    assert_eq(surf.pending_scrolls.length(), 1)
+    surf.commit()
+    assert_eq(surf.pending_scrolls.length(), 0)
+    surf.set_scroll_offset(sc_id, 0.0, 10.0)
+    surf.close()
+    assert_eq(surf.pending_scrolls.length(), 0)
+  }
+}
