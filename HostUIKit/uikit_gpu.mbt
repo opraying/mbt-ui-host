@@ -59,12 +59,7 @@ fn uikit_gpu_scale(surface : UIKitSurface, st : UIKitGpuState) -> Double {
   if st.scale_override > 0.0 {
     st.scale_override
   } else {
-    let raw = surface.window().as_uiview().backing_scale_factor()
-    if raw > 0.0 {
-      raw
-    } else {
-      2.0
-    }
+    surface.display_scale()
   }
 }
 

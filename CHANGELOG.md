@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.52
+
+- Fix (`HostUIKit`): the surface scale (`viewport_size` and so the device hub's `dimensions.scale`, canvas and GPU backing stores, scroll landing) is the window's display scale (`traitCollection.displayScale`, else `screen.scale`) via the new `UIKitSurface::display_scale`. It read `UIWindow.contentScaleFactor`, which stays 1 for a window that does not draw itself, so guests saw `scale=1` on 3x iPhones and canvases rendered at 1x.
+
 ## 0.1.51
 
 - Fix (`HostMotionDom`): draw `Rect`, `Ellipse`, `Text`, and `clip` regions in `[0, w] x [0, h]` relative to `n.world` (which already applies `Matrix::translate(-anchor.0 * size.0, -anchor.1 * size.1)` in `MotionCore/frame.mbt`), removing the double-anchor shift so pills, switches, timers, and text align 1-to-1 with `HostMotionAppKit`.

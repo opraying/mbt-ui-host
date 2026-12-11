@@ -4,9 +4,30 @@ fn UIKitSurface::viewport_size(self : UIKitSurface) -> (Double, Double, Double) 
   let b = self.window.as_uiview().bounds()
   let w = if b.size.width > 0.0 { b.size.width } else { 393.0 }
   let h = if b.size.height > 0.0 { b.size.height } else { 852.0 }
-  let raw_scale = self.window.as_uiview().backing_scale_factor()
-  let scale = if raw_scale > 0.0 { raw_scale } else { 2.0 }
-  (w, h, scale)
+  (w, h, self.display_scale())
+}
+
+///|
+/// The window's display scale (3 on current iPhones): its trait collection's
+/// `displayScale`, else its screen's scale, else 2. Not
+/// `UIWindow.contentScaleFactor`, which stays 1 for a window that does not
+/// draw its own content, so guests, canvases and GPU surfaces ran at 1x.
+fn UIKitSurface::display_scale(self : UIKitSurface) -> Double {
+  guard @UIKit.is_uikit_available() else { return 2.0 }
+  let traits = self.window
+    .as_uiview()
+    .as_uitraitenvironment()
+    .trait_collection()
+  let ds = traits.display_scale()
+  if ds > 0.0 {
+    return ds
+  }
+  let s = self.window.screen().scale()
+  if s > 0.0 {
+    s
+  } else {
+    2.0
+  }
 }
 
 ///|
@@ -300,7 +321,7 @@ fn UIKitSurface::set_scroll_content_size(
     doc_h.max(0.0)
   }
   let cur = sv.content_offset()
-  let scale = self.window.as_uiview().backing_scale_factor().max(1.0)
+  let scale = self.display_scale().max(1.0)
   let mut emit_clamped : (Double, Double)? = None
   match (node.target_scroll_x, node.target_scroll_y) {
     (Some(tx), Some(ty)) => {
@@ -349,7 +370,7 @@ fn UIKitSurface::set_scroll_offset(
   node.target_scroll_x = Some(tx)
   node.target_scroll_y = Some(ty)
   let cur = sv.content_offset()
-  let scale = self.window.as_uiview().backing_scale_factor().max(1.0)
+  let scale = self.display_scale().max(1.0)
   if @UiHostCore.native_scroll_landed(cur.x, tx, scale~) &&
     @UiHostCore.native_scroll_landed(cur.y, ty, scale~) {
     return
