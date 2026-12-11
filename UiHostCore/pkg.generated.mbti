@@ -72,6 +72,8 @@ pub fn frame_pace_wake_delay_ms(Double, top_hz? : Int32, req_hz? : Int32) -> Dou
 
 pub fn has_active_animations() -> Bool
 
+pub let held_key_max_slots : Int32
+
 pub fn hex_color_channels(String) -> (Int32, Int32, Int32)?
 
 pub fn hex_color_from_channels(Int32, Int32, Int32) -> String
@@ -115,6 +117,12 @@ pub fn system_view_names() -> Array[String]
 pub fn take_pending_animation() -> AnimTransition?
 
 pub fn text_run(String, class? : String) -> TextRun
+
+pub fn win32_is_modifier_vk(Int32) -> Bool
+
+pub fn win32_phys_key(Int32, Int32, Bool) -> Int32
+
+pub let win32_vk_processkey : Int32
 
 pub fn[R] with_anim_registry(AnimRegistry, () -> R) -> R
 
@@ -334,6 +342,18 @@ pub(all) enum HapticStyle {
 }
 pub fn HapticStyle::to_token(Self) -> String
 pub impl Show for HapticStyle
+
+pub struct HeldKeySet {
+  // private fields
+}
+pub fn HeldKeySet::clear(Self) -> Unit
+pub fn HeldKeySet::contains(Self, Int32) -> Bool
+pub fn HeldKeySet::count(Self) -> Int32
+pub fn HeldKeySet::down(Self, Int32) -> Bool
+pub fn HeldKeySet::keys_snapshot(Self) -> Array[Int32]
+pub fn HeldKeySet::new() -> Self
+pub fn HeldKeySet::seq(Self) -> UInt64
+pub fn HeldKeySet::up(Self, Int32) -> Bool
 
 pub struct HostCustomViewSpec[Node] {
   create : () -> Node

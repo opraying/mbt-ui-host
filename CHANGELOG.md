@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.35
+
+- Feat: add frame-to-frame layout stability audit gate in `HostTesting/sizes_steady.mbt`:
+  - `SizesSteadyAudit` (`new`, `exempt`, `step`, `faults`, `reset`), `SizesAxis` (`Width`, `Height`, `Left`, `Top`), `SizesFaultKind` (`Jump`, `VelocitySpike`, `Reversal`), and `SizesFault` detecting unexpected jumps, velocity spikes, and sawtooth reversals across settled frames while honoring `exempt` node IDs and `input_active` / `input_grace_ms` grace windows.
+- Feat: add `HeldKeySet` and Win32 IME key pairing helpers in `UiHostCore/non_mod_keys.mbt`:
+  - Fixed 32-slot sentinel-free physical key set (`down`, `up`, `clear`, `contains`, `count`, `seq`, `keys_snapshot`) supporting `0` (`kVK_ANSI_A`), OS auto-repeat dedup, monotonic `seq`, and blur/hide `clear`.
+  - `win32_is_modifier_vk` and `win32_phys_key` (9-bit hardware scancode pairing for `VK_PROCESSKEY = 0xE5` IME keydown/keyup events).
+
 ## 0.1.34
 
 - Feat: add next-gen UX craft audit gates in `HostTesting/craft_audit.mbt`:

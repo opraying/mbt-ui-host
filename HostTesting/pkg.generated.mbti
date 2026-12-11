@@ -266,6 +266,51 @@ pub(all) struct RgbaDiffSummary {
 pub fn RgbaDiffSummary::to_json(Self) -> @json.Json
 pub impl Show for RgbaDiffSummary
 
+#derive(Eq, @debug.Debug)
+pub(all) enum SizesAxis {
+  Width
+  Height
+  Left
+  Top
+}
+pub impl Show for SizesAxis
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SizesFault {
+  kind : SizesFaultKind
+  axis : SizesAxis
+  node_id : Int32
+  testid : String
+  prev_val : Double
+  curr_val : Double
+  dt_ms : Double
+  detail : String
+}
+pub impl Show for SizesFault
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SizesFaultKind {
+  Jump
+  VelocitySpike
+  Reversal
+}
+pub impl Show for SizesFaultKind
+
+pub struct SizesSteadyAudit {
+  jump_tol_px : Double
+  max_vel_px_per_s : Double
+  min_reversal_px : Double
+  reversal_window_ms : Double
+  input_grace_ms : Double
+  exempt_ids : Map[Int32, Bool]
+  // private fields
+}
+pub fn SizesSteadyAudit::exempt(Self, Int32) -> Unit
+pub fn SizesSteadyAudit::faults(Self) -> Array[SizesFault]
+pub fn SizesSteadyAudit::new(jump_tol_px? : Double, max_vel_px_per_s? : Double, min_reversal_px? : Double, reversal_window_ms? : Double, input_grace_ms? : Double) -> Self
+pub fn SizesSteadyAudit::reset(Self, clear_exempt? : Bool) -> Unit
+pub fn[Node] SizesSteadyAudit::step(Self, @UiHost.UiHostSession[Node], Double, input_active? : Bool) -> Array[SizesFault]
+
 pub struct TestDevice {
   // private fields
 }
