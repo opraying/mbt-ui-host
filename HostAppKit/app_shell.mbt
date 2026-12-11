@@ -542,7 +542,8 @@ pub fn setup_standard_menus(
 ///|
 /// Attach macOS `AppKitSurface` window lifecycle observers (appearance,
 /// reduce-motion, auto-focus clear on first key, resize, window active/resign,
-/// fullscreen enter/exit, and occlusion state pause/cache-trim).
+/// application active/resign/hide/unhide, fullscreen enter/exit, and occlusion
+/// state pause/cache-trim).
 pub fn bind_window_lifecycle(
   surface : AppKitSurface,
   on_relayout~ : () -> Unit,
@@ -709,6 +710,31 @@ pub fn bind_window_lifecycle(
         ),
       )
     None => ()
+  }
+  for
+    name in [
+      @AppKit.ns_application_did_become_active_notification().unwrap_or(
+        "NSApplicationDidBecomeActiveNotification",
+      ),
+      @AppKit.ns_application_did_resign_active_notification().unwrap_or(
+        "NSApplicationDidResignActiveNotification",
+      ),
+      @AppKit.ns_application_did_hide_notification().unwrap_or(
+        "NSApplicationDidHideNotification",
+      ),
+      @AppKit.ns_application_did_unhide_notification().unwrap_or(
+        "NSApplicationDidUnhideNotification",
+      ),
+    ] {
+    surface.add_window_sub(
+      @Foundation.NSNotificationCenter::default_center().on_notification(name, fn(
+        _,
+      ) {
+        if !surface.closed {
+          surface.sync_device_hub_app_state()
+        }
+      }),
+    )
   }
   surface.add_window_sub(
     window.on_did_change_backing_properties(fn(_win) {

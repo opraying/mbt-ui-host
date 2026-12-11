@@ -78,7 +78,7 @@ priv struct AttrKeyCache {
 }
 
 ///|
-let attr_key_cache : Ref[AttrKeyCache?] = { val: None }
+let attr_key_cache : Ref[AttrKeyCache?] = { val: None, }
 
 ///|
 fn ns_attr_key(name : String?, fallback : String) -> @Foundation.NSObject {
@@ -462,15 +462,11 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
         }
         if node.text_decoration == 1 || node.text_decoration == 4 {
           keys.push(ak.underline)
-          vals.push(
-            @Foundation.NSNumber::number_with_integer(1L).as_nsobject(),
-          )
+          vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
         }
         if node.text_decoration == 2 || node.text_decoration == 4 {
           keys.push(ak.strikethrough)
-          vals.push(
-            @Foundation.NSNumber::number_with_integer(1L).as_nsobject(),
-          )
+          vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
         }
         if node.text_shadows.length() > 0 {
           let s = node.text_shadows[0]

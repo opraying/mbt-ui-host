@@ -348,9 +348,9 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
 
 ///|
 test "UiHost HostNode caches leaf_measure and leaf_baseline across repeated Taffy probes and invalidates on content change" {
-  let next_id : Ref[Int32] = { val: 1 }
-  let measure_calls : Ref[Int32] = { val: 0 }
-  let baseline_calls : Ref[Int32] = { val: 0 }
+  let next_id : Ref[Int32] = { val: 1, }
+  let measure_calls : Ref[Int32] = { val: 0, }
+  let baseline_calls : Ref[Int32] = { val: 0, }
   let host = @UiHostCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {

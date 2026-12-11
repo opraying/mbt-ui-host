@@ -1204,7 +1204,7 @@ fn apply_appkit_border_sides(
         sync_appkit_border_layers(node)
       }
     }
-    _ => {
+    _ =>
       if node.has_border ||
         node.border_layers is Some(_) ||
         node.border_dash_layer is Some(_) ||
@@ -1213,7 +1213,6 @@ fn apply_appkit_border_sides(
         node.has_border = false
         target.set_border_rgba(0.0, 0.0, 0.0, 0.0, width=0.0)
       }
-    }
   }
 }
 
@@ -1522,7 +1521,9 @@ fn AppKitSurface::apply_visuals_on_node(
         let bg_u32 = bg.to_u32()
         if !was_applied && bg.a() == 0 && node.scroll_view is None {
           ()
-        } else if was_applied && bg_u32 == node.bg_rgba && node.scroll_view is None {
+        } else if was_applied &&
+          bg_u32 == node.bg_rgba &&
+          node.scroll_view is None {
           ()
         } else {
           let br = bg.r().to_double() / 255.0

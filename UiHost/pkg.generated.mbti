@@ -136,6 +136,7 @@ pub fn[Node] UiHostSession::define_view(Self[Node], String, @UiHostCore.HostCust
 pub fn[Node] UiHostSession::destroy_host_node(Self[Node], HostNode[Node]) -> Unit
 pub fn[Node] UiHostSession::destroy_node(Self[Node], Int32) -> Unit
 pub fn[Node] UiHostSession::detach_node(Self[Node], Int32) -> Unit
+pub fn[Node] UiHostSession::device_hub(Self[Node]) -> @UiHostCore.HostDeviceHub?
 pub fn[Node] UiHostSession::display_mode(Self[Node]) -> DisplayMode
 pub fn[Node] UiHostSession::dispose(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::drain_recycle_pool(Self[Node]) -> Unit
@@ -180,6 +181,7 @@ pub fn[Node] UiHostSession::run_op(Self[Node], String, target_id? : Int32, arg? 
 pub fn[Node] UiHostSession::set_class(Self[Node], Int32, String) -> Unit
 pub fn[Node] UiHostSession::set_dark_mode(Self[Node], Bool) -> Unit
 pub fn[Node] UiHostSession::set_design_system(Self[Node], @TailwindTokens.DesignSystemSpec) -> Unit
+pub fn[Node] UiHostSession::set_diagnostic_handler(Self[Node], ((String) -> Unit)?) -> Unit
 pub fn[Node] UiHostSession::set_display_mode(Self[Node], DisplayMode) -> Unit
 pub fn[Node] UiHostSession::set_event_listener(Self[Node], Int32, has_events? : Bool, ((@UiHostCore.HostEvent) -> Unit)?) -> Unit
 pub fn[Node] UiHostSession::set_global_event_sink(Self[Node], ((Int32, @UiHostCore.HostEvent) -> Unit)?) -> Unit
