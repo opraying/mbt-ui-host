@@ -32,6 +32,7 @@ pub fn register_motion_controller(ctl : @MotionWidget.Controller) -> Unit {
 priv struct DomLive {
   el : @Dom.Element
   canvas : @Canvas.HTMLCanvasElement?
+  mut mask_canvas : @Canvas.HTMLCanvasElement?
   props : Map[String, @UiHostCore.HostPropValue]
   subs : Array[@JsRuntime.Subscription]
   mut dirty : Bool
@@ -43,6 +44,8 @@ priv struct DomLive {
   mut last_events : Int32
   mut last_pw : Int32
   mut last_ph : Int32
+  mut last_mask_pw : Int32
+  mut last_mask_ph : Int32
   mut pointer_down : Bool
   bound_bools : Map[String, Bool]
   bound_numbers : Map[String, Double]
@@ -255,6 +258,7 @@ fn MotionHost::create(self : MotionHost) -> Int32 {
   let live : DomLive = {
     el,
     canvas: @Canvas.HTMLCanvasElement::cast(el),
+    mask_canvas: None,
     props: Map([]),
     subs: [],
     dirty: false,
@@ -266,6 +270,8 @@ fn MotionHost::create(self : MotionHost) -> Int32 {
     last_events: -1,
     last_pw: -1,
     last_ph: -1,
+    last_mask_pw: -1,
+    last_mask_ph: -1,
     pointer_down: false,
     bound_bools: Map([]),
     bound_numbers: Map([]),
@@ -759,8 +765,182 @@ fn dom_is_descendant(
 }
 
 ///|
+fn dom_draw_node(
+  ctx : @Canvas.CanvasRenderingContext2D,
+  n : @MotionCore.NodeFrame,
+) -> Unit {
+  let w = n.size.0
+  let h = n.size.1
+  let bx = -n.anchor.0 * w
+  let by = -n.anchor.1 * h
+  let m = n.world
+  ignore(ctx.save() catch { _ => () })
+  ignore(ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f) catch { _ => () })
+  ctx.set_global_alpha(@MotionCore.clamp(n.world_opacity, 0.0, 1.0))
+  if n.shadow.opacity > 0.0 && n.shadow.color.a > 0.0 {
+    let sc = n.shadow.color.alpha(n.shadow.color.a * n.shadow.opacity)
+    ctx.set_shadow_color(dom_css_rgba(sc, n.tint))
+    ctx.set_shadow_blur(n.shadow.radius * 2.0)
+    ctx.set_shadow_offset_x(n.shadow.offset.0)
+    ctx.set_shadow_offset_y(n.shadow.offset.1)
+  }
+  match n.kind {
+    Rect => {
+      ignore(ctx.begin_path() catch { _ => () })
+      let r = @MotionCore.clamp_radius(w, h, n.radius)
+      if r > 0.0 {
+        ignore(
+          ctx.round_rect(bx, by, w, h, radii=@JsRuntime.any(r)) catch {
+            _ => ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+          },
+        )
+      } else {
+        ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+      }
+      if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+        ctx.set_fill_style(fs)
+        ignore(ctx.fill() catch { _ => () })
+      }
+      if dom_apply_stroke_style(ctx, n) {
+        ignore(ctx.stroke() catch { _ => () })
+      }
+    }
+    Ellipse => {
+      let cx = bx + w * 0.5
+      let cy = by + h * 0.5
+      let rx = w * 0.5
+      let ry = h * 0.5
+      if rx > 0.0 && ry > 0.0 {
+        if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+          ignore(ctx.begin_path() catch { _ => () })
+          ignore(
+            ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, @math.PI * 2.0) catch {
+              _ => ()
+            },
+          )
+          ctx.set_fill_style(fs)
+          ignore(ctx.fill() catch { _ => () })
+        }
+        if dom_apply_stroke_style(ctx, n) {
+          if n.trim == (0.0, 1.0) {
+            ignore(ctx.begin_path() catch { _ => () })
+            ignore(
+              ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, @math.PI * 2.0) catch {
+                _ => ()
+              },
+            )
+            ignore(ctx.stroke() catch { _ => () })
+          } else {
+            let full = @math.PI * 2.0
+            let a0 = -@math.PI * 0.5 + n.trim.0 * full
+            let a1 = -@math.PI * 0.5 + n.trim.1 * full
+            if (a1 - a0).abs() > 1.0e-6 {
+              ignore(ctx.begin_path() catch { _ => () })
+              ignore(
+                ctx.ellipse(
+                  cx,
+                  cy,
+                  rx,
+                  ry,
+                  0.0,
+                  a0,
+                  a1,
+                  counterclockwise=a1 < a0,
+                ) catch {
+                  _ => ()
+                },
+              )
+              ignore(ctx.stroke() catch { _ => () })
+            }
+          }
+        }
+      }
+    }
+    Path => {
+      let (px, py, pw, ph) = dom_path_bbox(n.path)
+      if dom_make_fill_style(ctx, n.fill, n.tint, px, py, pw, ph) is Some(fs) {
+        dom_emit_full_path(ctx, n.path)
+        ctx.set_fill_style(fs)
+        ignore(ctx.fill() catch { _ => () })
+      }
+      if dom_apply_stroke_style(ctx, n) {
+        if n.trim == (0.0, 1.0) {
+          dom_emit_full_path(ctx, n.path)
+          ignore(ctx.stroke() catch { _ => () })
+        } else if dom_emit_trimmed_path(ctx, n.path, n.trim.0, n.trim.1) {
+          ignore(ctx.stroke() catch { _ => () })
+        }
+      }
+    }
+    Text(style) =>
+      if !n.content.is_empty() &&
+        dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+        ctx.set_fill_style(fs)
+        let wt = style.weight.round().to_int().clamp(min=100, max=900)
+        ctx.set_font(
+          "\{wt} \{style.size}px -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif",
+        )
+        let (align_enum, ax_ratio) : (@Canvas.CanvasTextAlign, Double) = match
+          style.align {
+          Left => (Left, 0.0)
+          Center => (Center, 0.5)
+          Right => (Right, 1.0)
+        }
+        ctx.set_text_align(align_enum)
+        ctx.set_text_baseline(Middle)
+        ignore(
+          ctx.fill_text(
+            n.content,
+            (ax_ratio - n.anchor.0) * w,
+            (0.5 - n.anchor.1) * h,
+          ) catch {
+            _ => ()
+          },
+        )
+      }
+    Group | Replicator(_) | Image(_) | Shader(_) => ()
+  }
+  ignore(ctx.restore() catch { _ => () })
+}
+
+///|
+fn MotionHost::ensure_mask_canvas(
+  self : MotionHost,
+  live : DomLive,
+  pw : Int32,
+  ph : Int32,
+) -> (@Canvas.HTMLCanvasElement, @Canvas.CanvasRenderingContext2D)? {
+  let mc = match live.mask_canvas {
+    Some(existing) => existing
+    None => {
+      let el = self.surface.document().create_element("canvas") catch {
+          _ => return None
+        }
+      guard @Canvas.HTMLCanvasElement::cast(el) is Some(c) else { return None }
+      live.mask_canvas = Some(c)
+      c
+    }
+  }
+  if live.last_mask_pw != pw {
+    mc.set_width(pw)
+    live.last_mask_pw = pw
+  }
+  if live.last_mask_ph != ph {
+    mc.set_height(ph)
+    live.last_mask_ph = ph
+  }
+  guard (mc.get_context("2d") catch { _ => None }) is Some(ctx_any) else {
+    return None
+  }
+  guard @Canvas.CanvasRenderingContext2D::cast(ctx_any) is Some(mctx) else {
+    return None
+  }
+  Some((mc, mctx))
+}
+
+///|
 fn MotionHost::render_live(
-  _self : MotionHost,
+  self : MotionHost,
   live : DomLive,
   ctl : @MotionWidget.Controller,
 ) -> Unit {
@@ -827,6 +1007,15 @@ fn MotionHost::render_live(
     },
   )
   let frame = ctl.frame()
+  let mask_for : Map[Int32, Array[Int32]] = Map([])
+  for i in 0..<frame.nodes.length() {
+    if frame.nodes[i].mask_of is Some(target) {
+      match mask_for.get(target) {
+        Some(arr) => arr.push(i)
+        None => mask_for[target] = [i]
+      }
+    }
+  }
   let clip_stack : Array[Int32] = []
   for idx in 0..<frame.nodes.length() {
     while !clip_stack.is_empty() &&
@@ -870,133 +1059,45 @@ fn MotionHost::render_live(
       )
       clip_stack.push(idx)
     }
-    ignore(ctx.save() catch { _ => () })
-    ignore(ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f) catch { _ => () })
-    ctx.set_global_alpha(@MotionCore.clamp(n.world_opacity, 0.0, 1.0))
-    if n.shadow.opacity > 0.0 && n.shadow.color.a > 0.0 {
-      let sc = n.shadow.color.alpha(n.shadow.color.a * n.shadow.opacity)
-      ctx.set_shadow_color(dom_css_rgba(sc, n.tint))
-      ctx.set_shadow_blur(n.shadow.radius * 2.0)
-      ctx.set_shadow_offset_x(n.shadow.offset.0)
-      ctx.set_shadow_offset_y(n.shadow.offset.1)
-    }
-    match n.kind {
-      Rect => {
-        ignore(ctx.begin_path() catch { _ => () })
-        let r = @MotionCore.clamp_radius(w, h, n.radius)
-        if r > 0.0 {
+    match mask_for.get(idx) {
+      None => dom_draw_node(ctx, n)
+      Some(mask_indices) =>
+        if self.ensure_mask_canvas(live, pw, ph) is Some((mc, mctx)) {
+          mctx.set_global_composite_operation("source-over")
           ignore(
-            ctx.round_rect(bx, by, w, h, radii=@JsRuntime.any(r)) catch {
-              _ => ignore(ctx.rect(bx, by, w, h) catch { _ => () })
-            },
-          )
-        } else {
-          ignore(ctx.rect(bx, by, w, h) catch { _ => () })
-        }
-        if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
-          ctx.set_fill_style(fs)
-          ignore(ctx.fill() catch { _ => () })
-        }
-        if dom_apply_stroke_style(ctx, n) {
-          ignore(ctx.stroke() catch { _ => () })
-        }
-      }
-      Ellipse => {
-        let cx = bx + w * 0.5
-        let cy = by + h * 0.5
-        let rx = w * 0.5
-        let ry = h * 0.5
-        if rx > 0.0 && ry > 0.0 {
-          if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
-            ignore(ctx.begin_path() catch { _ => () })
-            ignore(
-              ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, @math.PI * 2.0) catch {
-                _ => ()
-              },
-            )
-            ctx.set_fill_style(fs)
-            ignore(ctx.fill() catch { _ => () })
-          }
-          if dom_apply_stroke_style(ctx, n) {
-            if n.trim == (0.0, 1.0) {
-              ignore(ctx.begin_path() catch { _ => () })
-              ignore(
-                ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, @math.PI * 2.0) catch {
-                  _ => ()
-                },
-              )
-              ignore(ctx.stroke() catch { _ => () })
-            } else {
-              let full = @math.PI * 2.0
-              let a0 = -@math.PI * 0.5 + n.trim.0 * full
-              let a1 = -@math.PI * 0.5 + n.trim.1 * full
-              if (a1 - a0).abs() > 1.0e-6 {
-                ignore(ctx.begin_path() catch { _ => () })
-                ignore(
-                  ctx.ellipse(
-                    cx,
-                    cy,
-                    rx,
-                    ry,
-                    0.0,
-                    a0,
-                    a1,
-                    counterclockwise=a1 < a0,
-                  ) catch {
-                    _ => ()
-                  },
-                )
-                ignore(ctx.stroke() catch { _ => () })
-              }
-            }
-          }
-        }
-      }
-      Path => {
-        let (px, py, pw, ph) = dom_path_bbox(n.path)
-        if dom_make_fill_style(ctx, n.fill, n.tint, px, py, pw, ph) is Some(fs) {
-          dom_emit_full_path(ctx, n.path)
-          ctx.set_fill_style(fs)
-          ignore(ctx.fill() catch { _ => () })
-        }
-        if dom_apply_stroke_style(ctx, n) {
-          if n.trim == (0.0, 1.0) {
-            dom_emit_full_path(ctx, n.path)
-            ignore(ctx.stroke() catch { _ => () })
-          } else if dom_emit_trimmed_path(ctx, n.path, n.trim.0, n.trim.1) {
-            ignore(ctx.stroke() catch { _ => () })
-          }
-        }
-      }
-      Text(style) =>
-        if !n.content.is_empty() &&
-          dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
-          ctx.set_fill_style(fs)
-          let wt = style.weight.round().to_int().clamp(min=100, max=900)
-          ctx.set_font(
-            "\{wt} \{style.size}px -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif",
-          )
-          let (align_enum, ax_ratio) : (@Canvas.CanvasTextAlign, Double) = match
-            style.align {
-            Left => (Left, 0.0)
-            Center => (Center, 0.5)
-            Right => (Right, 1.0)
-          }
-          ctx.set_text_align(align_enum)
-          ctx.set_text_baseline(Middle)
-          ignore(
-            ctx.fill_text(
-              n.content,
-              (ax_ratio - n.anchor.0) * w,
-              (0.5 - n.anchor.1) * h,
-            ) catch {
+            mctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0) catch {
               _ => ()
             },
           )
+          ignore(
+            mctx.clear_rect(0.0, 0.0, pw.to_double(), ph.to_double()) catch {
+              _ => ()
+            },
+          )
+          ignore(
+            mctx.set_transform(base_a, 0.0, 0.0, base_d, base_e, base_f) catch {
+              _ => ()
+            },
+          )
+          for mi in mask_indices {
+            let mn = frame.nodes[mi]
+            if mn.shown && mn.visible && mn.world_opacity > 0.0 {
+              dom_draw_node(mctx, mn)
+            }
+          }
+          mctx.set_global_composite_operation("source-in")
+          dom_draw_node(mctx, n)
+          mctx.set_global_composite_operation("source-over")
+          ignore(ctx.save() catch { _ => () })
+          ignore(
+            ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0) catch {
+              _ => ()
+            },
+          )
+          ignore(ctx.draw_image(@JsRuntime.any(mc), 0.0, 0.0) catch { _ => () })
+          ignore(ctx.restore() catch { _ => () })
         }
-      Group | Replicator(_) | Image(_) | Shader(_) => ()
     }
-    ignore(ctx.restore() catch { _ => () })
   }
   while !clip_stack.is_empty() {
     ignore(clip_stack.pop())

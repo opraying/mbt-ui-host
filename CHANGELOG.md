@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.50
+
+- Fix (`HostMotionDom`): composite `mask_of` nodes via scratch offscreen `<canvas>` (`source-over` mask alpha followed by `source-in` target draw), so masked vector scenes such as gradient progress rings render identically to CoreAnimation.
+
 ## 0.1.49
 
 - Fix (`UiHost`): the root of the style cascade no longer inherits black text. Text without an own or inherited colour keeps `color_explicit = false` and a transparent colour, so backends fall back to the platform's scheme-aware default (`labelColor` on UIKit / AppKit, the GTK theme, …). Plain labels on iOS stayed black after switching to dark mode. Inherited colours (`text-*` on an ancestor) are unchanged. `resolved_visual_colors` uses the scheme's default text colour for such nodes.
