@@ -318,6 +318,7 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     closed: false,
   }
   surface.ensure_env_observers()
+  surface.register_system_views()
   surface
 }
 

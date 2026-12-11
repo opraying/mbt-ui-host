@@ -277,6 +277,7 @@ pub struct UiHostSession[Node] {
   priv disposed : Ref[Bool]
   priv device_hub : @UiHostCore.HostDeviceHub?
   priv warned_custom_views : Map[String, Bool]
+  priv fallback_views : Map[String, @UiHostCore.HostCustomViewSpec[Node]]
   priv mut diagnostic_handler : ((String) -> Unit)?
 }
 
@@ -480,6 +481,7 @@ pub fn[Node] UiHostSession::new(
     disposed: Ref(false),
     device_hub: device,
     warned_custom_views: Map([]),
+    fallback_views: Map([]),
     diagnostic_handler: None,
   }
   session.anim_wakeup_unsub = session.anim_registry.on_wakeup(fn() {
@@ -1991,7 +1993,9 @@ pub fn[Node] UiHostSession::create_host_node(
   self : UiHostSession[Node],
   kind : @UiHostCore.NativeKind,
 ) -> HostNode[Node] {
-  if kind is Custom(name) && !self.host.custom_views.contains(name) {
+  if kind is Custom(name) &&
+    !self.host.custom_views.contains(name) &&
+    !self.install_system_view_fallback(name) {
     self.warn_unknown_custom_view(name)
   }
   self.batch_nodes_created.val += 1
@@ -3606,6 +3610,51 @@ fn[Node] UiHostSession::warn_unknown_custom_view(
     Some(handler) => handler(msg)
     None => eprintln(msg)
   }
+}
+
+///|
+/// Install the portable `system_view_fallback_spec` for an unregistered
+/// system view `name`; returns `false` for names that are not system views.
+fn[Node] UiHostSession::install_system_view_fallback(
+  self : UiHostSession[Node],
+  name : String,
+) -> Bool {
+  match system_view_fallback_spec(self.host, name) {
+    Some(spec) => {
+      self.host.custom_views[name] = spec
+      self.fallback_views[name] = spec
+      true
+    }
+    None => false
+  }
+}
+
+///|
+/// Return whether `"ui:custom:<name>"` is backed by a backend-native
+/// `define_view` (not the portable system view fallback).
+pub fn[Node] UiHostSession::has_native_view(
+  self : UiHostSession[Node],
+  name : String,
+) -> Bool {
+  match self.host.custom_views.get(name) {
+    Some(spec) =>
+      !(self.fallback_views.get(name) is Some(fb) && physical_equal(fb, spec))
+    None => false
+  }
+}
+
+///|
+/// Return whether `"ui:custom:<name>"` renders through the portable system
+/// view fallback on this session (installed on first use when the backend has
+/// no native `define_view`); see `docs/system-views.md`.
+pub fn[Node] UiHostSession::is_fallback_view(
+  self : UiHostSession[Node],
+  name : String,
+) -> Bool {
+  if self.has_native_view(name) {
+    return false
+  }
+  @UiHostCore.is_system_view(name)
 }
 
 ///|

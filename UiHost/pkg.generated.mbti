@@ -13,6 +13,8 @@ import {
 // Values
 pub fn is_controlled_prop_key(@UiHostCore.NativeKind, String) -> Bool
 
+pub fn[Node] system_view_fallback_spec(@UiHostCore.HostOps[Node], String) -> @UiHostCore.HostCustomViewSpec[Node]?
+
 // Errors
 
 // Types and methods
@@ -153,11 +155,13 @@ pub fn[Node] UiHostSession::frame_of_id(Self[Node], Int32) -> @Taffy.Rect?
 pub fn[Node] UiHostSession::frame_profiler(Self[Node]) -> @Fabric.FrameProfiler
 pub fn[Node] UiHostSession::get_node(Self[Node], Int32) -> HostNode[Node]?
 pub fn[Node] UiHostSession::has_active_animations(Self[Node]) -> Bool
+pub fn[Node] UiHostSession::has_native_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::has_op(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::has_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::host_node_of(Self[Node], Int32) -> Node?
 pub fn[Node] UiHostSession::insert_before(Self[Node], Int32, Int32, before_id? : Int32) -> Unit
 pub fn[Node] UiHostSession::insert_before_nodes(Self[Node], HostNode[Node], HostNode[Node], HostNode[Node]?) -> Unit
+pub fn[Node] UiHostSession::is_fallback_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::layout_pass_count(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::mark_flush_start(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::measure(Self[Node], Double, Double) -> (Double, Double)

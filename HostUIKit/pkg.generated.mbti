@@ -94,6 +94,7 @@ pub fn UIKitSurface::last_shared(Self) -> String
 pub fn UIKitSurface::new(@UIKit.UIWindow) -> Self
 pub fn UIKitSurface::node_by_testid(Self, String) -> Int32?
 pub fn UIKitSurface::press_key_testid(Self, String, String) -> Bool
+pub fn UIKitSurface::register_system_views(Self) -> Unit
 pub fn UIKitSurface::register_view(Self, @UIKit.UIView) -> Int32
 pub fn UIKitSurface::scroll_testid(Self, String, Double, Double) -> Bool
 pub fn UIKitSurface::select_testid(Self, String, String) -> Bool

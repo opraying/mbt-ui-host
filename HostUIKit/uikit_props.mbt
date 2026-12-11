@@ -601,8 +601,15 @@ fn UIKitSurface::set_prop(
     | Selectable(_)
     | AnchorWidth(_)
     | HoverSurface(_)
-    | Chrome(_)
-    | CustomProp(_, _) => ()
+    | Chrome(_) => ()
+    CustomProp(ck, val) =>
+      // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
+      if ck == "__secure" && val is Bool(secure) {
+        match node.field {
+          Some(tf) => tf.set_secure_text_entry(secure)
+          None => ()
+        }
+      }
     ClassName(cls) =>
       if cls.is_empty() && node.props.get("chrome") is None {
         node.visuals_active = false

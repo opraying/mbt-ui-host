@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.32
+
+- Feat: system extended views (`ui:custom:text_area`, `radio`, `stepper`, `date_picker`, `color_well`, `glass_view`) no longer render as an empty view on backends that do not register them. `UiHostSession` installs the portable `UiHost.system_view_fallback_spec` on first use. The fallback is a plain container whose spec-owned parts use only standard host kinds (`Checkbox` with radio semantics, `Button`/`Label`/`Button` stepper, ISO-validated `TextField` date, swatch + hex `TextField` color well, `SubtleCard` `VStack` glass), and it emits AppKit's event shape (`Edit`, `Press`, `ChangeNum`, `ChangeNum(epoch_ms)`, `ChangeStr("#rrggbb")`). New `UiHostSession::has_native_view` / `is_fallback_view`. Unknown names keep the one-time dev diagnostic.
+- Feat: `UiHostCore` system view vocabulary and wire helpers: `system_view_names`, `is_system_view`, `format_date_wire`, `parse_date_wire` (UTC, rejects impossible dates), `normalize_hex_color`, `date_mode_from_code`.
+- Feat: `HostDom` registers native mappings for all six (`<textarea>`, `<input type=radio>` kept controlled, `<input type=number>`, `<input type=date|time|datetime-local>`, `<input type=color>`, `div.uin-glass` with `backdrop-filter`) and maps `secure_field`'s `__secure` to `type=password`.
+- Feat: `HostUIKit` registers `UITextView`, `UIStepper`, compact `UIDatePicker`, `UIColorWell` and `UIVisualEffectView` (`UIGlassEffect` on iOS 26, else `UIBlurEffect`) mappings. `radio` uses the fallback. `__secure` now sets `secureTextEntry`.
+- Docs: `docs/system-views.md` per-backend support matrix and fallback contract.
+
 ## 0.1.31
 
 - Feat: add `HostTesting` multi-frame recorder & RGBA diff telemetry (`RgbaDiffSummary`, `diff_rgba_frames`, `diff_rgba_frames_resized`, `count_non_uniform_rgba`, `FilmFrameReport`, `FilmReport`, `FilmRecorder`) running deterministic `advance_frame_ms`, `light_audit`, and `layout_cache_parity_diffs` across `native+js`.

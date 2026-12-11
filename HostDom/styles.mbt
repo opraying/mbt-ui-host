@@ -307,6 +307,14 @@ const DOM_THEME_CSS_BODY : String =
   #|.uin-input { font: inherit; color: var(--uin-fg-primary); background: var(--uin-control-bg); border: 1px solid var(--uin-border); border-radius: 7px; padding: 5px 10px; min-width: 0; outline: none; }
   #|.uin-input:focus { border-color: var(--uin-accent); box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.22); }
   #|.uin-slider { accent-color: var(--uin-accent); cursor: pointer; }
+  #|.uin-text-area { width: 240px; height: 96px; min-height: 60px; resize: vertical; line-height: 1.4; }
+  #|.uin-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  #|.uin-radio input { accent-color: var(--uin-accent); margin: 0; }
+  #|.uin-stepper { width: 72px; }
+  #|.uin-date-picker { min-width: 110px; }
+  #|.uin-color-well { width: 44px; height: 24px; padding: 0 2px; border: 1px solid var(--uin-border); border-radius: 6px; background: var(--uin-control-bg); cursor: pointer; }
+  #|.uin-glass { padding: 16px; gap: 12px; border-radius: 16px; border: 1px solid var(--uin-border); background: color-mix(in srgb, var(--uin-bg-card) 55%, transparent); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
+  #|.uin-glass.uin-glass-clear { background: color-mix(in srgb, var(--uin-bg-card) 18%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   #|.uin-progress { accent-color: var(--uin-accent); height: 8px; border-radius: 4px; }
   #|
 

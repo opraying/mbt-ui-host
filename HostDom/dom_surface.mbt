@@ -478,7 +478,7 @@ pub fn DomNativeSurface::new(
   )
   let nodes : Map[Int32, DomNode] = Map([])
   nodes[0] = root_node
-  {
+  let surface : DomNativeSurface = {
     doc,
     container,
     next_id: 1,
@@ -490,6 +490,8 @@ pub fn DomNativeSurface::new(
     env_unsubs: [],
     closed: false,
   }
+  surface.register_system_views()
+  surface
 }
 
 ///|

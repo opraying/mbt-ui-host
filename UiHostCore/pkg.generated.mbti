@@ -24,6 +24,8 @@ pub fn anim_spring(stiffness? : Double, damping? : Double, mass? : Double, veloc
 
 pub fn anim_timing(duration_ms? : Double, easing? : Easing, delay_ms? : Double) -> AnimTransition
 
+pub fn date_mode_from_code(Double) -> String
+
 pub fn decode_chrome_mode(String) -> @FabricStyle.ChromeMode?
 
 pub fn decode_grid_tracks(String) -> Array[GridTrack]
@@ -52,6 +54,8 @@ pub fn encode_resolved_rich_runs(ArrayView[ResolvedRichRun]) -> String
 
 pub fn encode_rich_runs(ArrayView[TextRun]) -> String
 
+pub fn format_date_wire(Double, String) -> String
+
 pub fn frame_pace_every(Int32, Int32) -> Int32
 
 pub fn frame_pace_period_ms(Int32, Int32) -> Double
@@ -64,11 +68,17 @@ pub fn has_active_animations() -> Bool
 
 pub fn interpolate(Double, ArrayView[Double], ArrayView[Double], extrapolate? : Extrapolate) -> Double
 
+pub fn is_system_view(String) -> Bool
+
 pub fn lookup_image_bytes(String) -> Bytes?
 
 pub fn native_scroll_landed(Double, Double, scale? : Double) -> Bool
 
+pub fn normalize_hex_color(String) -> String?
+
 pub fn on_animation_wakeup(() -> Unit) -> () -> Unit
+
+pub fn parse_date_wire(String, String, base_ms? : Double) -> Double?
 
 pub fn parse_double_wire(StringView) -> Double?
 
@@ -83,6 +93,8 @@ pub fn remove_active_anim_registry(AnimRegistry) -> Unit
 pub fn resolve_platform_color(PlatformColor, ColorScheme) -> ColorToken
 
 pub fn spring_settle_ms(stiffness~ : Double, damping~ : Double, mass? : Double) -> Double
+
+pub fn system_view_names() -> Array[String]
 
 pub fn take_pending_animation() -> AnimTransition?
 

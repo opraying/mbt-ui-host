@@ -539,6 +539,23 @@ fn DomNativeSurface::set_prop(
       self.sync_tracked_listeners(node)
     }
     PanThreshold(th) => node.pan_threshold = th
+    CustomProp("__secure", Bool(secure)) =>
+      // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
+      match node.widget {
+        DInput(inp) =>
+          set_attr_safe(
+            inp,
+            "type",
+            if secure {
+              "password"
+            } else if node.kind == SearchField {
+              "search"
+            } else {
+              "text"
+            },
+          )
+        _ => ()
+      }
     PanAxis(_)
     | PanCapture(_)
     | PanCancelable(_)

@@ -174,13 +174,13 @@ test "UiHostSession emits one diagnostic per unknown custom view name and expose
     }),
   )
   let root = session.create_node(VStack)
-  for name in ["date_picker", "known", "date_picker", "color_well"] {
+  for name in ["mystery_a", "known", "mystery_a", "date_picker", "mystery_b"] {
     session.insert_before(root, session.create_node(Custom(name)))
   }
   session.flush()
   assert_eq(diags, [
-    "[ui-host] unknown custom view \"ui:custom:date_picker\": no define_view registered on this session; rendering an empty host view",
-    "[ui-host] unknown custom view \"ui:custom:color_well\": no define_view registered on this session; rendering an empty host view",
+    "[ui-host] unknown custom view \"ui:custom:mystery_a\": no define_view registered on this session; rendering an empty host view",
+    "[ui-host] unknown custom view \"ui:custom:mystery_b\": no define_view registered on this session; rendering an empty host view",
   ])
   session.dispose()
 }

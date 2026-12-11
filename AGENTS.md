@@ -13,6 +13,7 @@
 | `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/` | Compositor bridges over `opraying/motion` |
 | `HostTesting/` | Headless host (`native+js`) |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |
+| `docs/system-views.md` | System extended views (`ui:custom:radio`, …) per-backend support matrix and fallback contract |
 | `README.md`, `CHANGELOG.md` | Introduction and release notes. Design notes are in `mbt-platforms/mbt-ui-host/DESIGN.md` |
 
 ## Invariants
