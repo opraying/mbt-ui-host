@@ -135,6 +135,7 @@ pub struct AndroidSurface {
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut relayout_cb : (() -> Unit)?
   priv mut back_callback : @AndroidWindow.OnBackInvokedCallback?
+  priv mut window_focus_listener : @AndroidView.ViewTreeObserver_OnWindowFocusChangeListener?
   priv mut closed : Bool
 }
 
@@ -357,6 +358,7 @@ pub fn AndroidSurface::new(
       motion_ops: None,
       relayout_cb: None,
       back_callback: None,
+      window_focus_listener: None,
       closed: false,
     }
     match device_hub {
@@ -367,6 +369,7 @@ pub fn AndroidSurface::new(
         hub.set_safe_area(surface.safe_insets)
         hub.set_accessibility(read_accessibility_state(activity))
         hub.set_app_state(Active)
+        hub.apply(window_focus_device_change(activity.has_window_focus()))
       }
       None => ()
     }
@@ -377,8 +380,8 @@ pub fn AndroidSurface::new(
 
 ///|
 /// Attach a `@UiHostCore.HostDeviceHub` to this Android surface so viewport metrics,
-/// `WindowInsets` safe-area insets, dark mode, RTL direction, and accessibility
-/// stay synchronized.
+/// `WindowInsets` safe-area insets, dark mode, RTL direction, accessibility,
+/// and window focus (`WindowActive`) stay synchronized.
 pub fn AndroidSurface::attach_device_hub(
   self : AndroidSurface,
   hub : @UiHostCore.HostDeviceHub,
@@ -389,6 +392,17 @@ pub fn AndroidSurface::attach_device_hub(
   hub.set_layout_direction(if self.is_rtl { Rtl } else { Ltr })
   hub.set_dimensions({ width: vw, height: vh, scale, })
   hub.set_safe_area(self.safe_insets)
+  with_jni_frame(fn() {
+    hub.apply(window_focus_device_change(self.activity.has_window_focus()))
+  })
+}
+
+///|
+/// Map Android window focus (`onWindowFocusChanged`) onto the hub's
+/// window-active flag: the activity window loses focus to dialogs, the
+/// notification shade, or another app in multi-window mode.
+fn window_focus_device_change(has_focus : Bool) -> @UiHostCore.DeviceChange {
+  WindowActive(has_focus)
 }
 
 ///|
@@ -520,7 +534,32 @@ fn AndroidSurface::attach_system_listeners(self : AndroidSurface) -> Unit {
     _ => ()
   }
 
-  // 3. Predictive Back / BackHandler (Android 13+ OnBackInvokedDispatcher -> DeviceHub)
+  // 3. Window focus (ViewTreeObserver.OnWindowFocusChangeListener -> DeviceHub WindowActive)
+  try {
+    let focus_listener = @AndroidView.ViewTreeObserver_OnWindowFocusChangeListener::implement(fn(
+        has_focus,
+      ) {
+        if self.closed {
+          return
+        }
+        match self.device_hub {
+          Some(hub) => hub.apply(window_focus_device_change(has_focus))
+          None => ()
+        }
+      },
+    )
+    match self.root_frame.as_view().view_tree_observer() {
+      Some(vto) => {
+        vto.add_on_window_focus_change_listener(focus_listener)
+        self.window_focus_listener = Some(focus_listener)
+      }
+      None => ()
+    }
+  } catch {
+    _ => ()
+  }
+
+  // 4. Predictive Back / BackHandler (Android 13+ OnBackInvokedDispatcher -> DeviceHub)
   if @AndroidApp.Activity::on_back_invoked_dispatcher_available() &&
     @AndroidWindow.OnBackInvokedDispatcher::register_on_back_invoked_callback_available() {
     try {
@@ -718,6 +757,17 @@ pub fn AndroidSurface::close(self : AndroidSurface) -> Unit {
           }
         }
         self.back_callback = None
+      }
+      None => ()
+    }
+    match self.window_focus_listener {
+      Some(listener) => {
+        match self.root_frame.as_view().view_tree_observer() {
+          Some(vto) if vto.is_alive() =>
+            vto.remove_on_window_focus_change_listener(listener)
+          _ => ()
+        }
+        self.window_focus_listener = None
       }
       None => ()
     }

@@ -8,6 +8,7 @@ import {
   "opraying/win32/Shellapi",
   "opraying/win32/Win32Runtime",
   "opraying/win32/Wingdi",
+  "opraying/win32/Winnls",
   "opraying/win32/Winuser",
 }
 

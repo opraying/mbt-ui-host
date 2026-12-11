@@ -575,6 +575,157 @@ extern "js" fn subscribe_window_env_js(cb : () -> Unit) -> () -> Unit =
   #|}
 
 ///|
+/// Read the browser environment the hub mirrors:
+/// `[dark, reduce_motion, high_contrast, rtl, hidden, focused]`. `dark` honors a
+/// `data-uin-theme` override on `container` (see `set_theme`); `rtl` is the
+/// container's computed `direction` (falling back to `<html dir>`).
+extern "js" fn probe_browser_env_js(
+  doc : @JsRuntime.Any,
+  container : @JsRuntime.Any,
+) -> @JsRuntime.Any =
+  #|(doc, container) => {
+  #|  const mq = (q) => {
+  #|    try {
+  #|      return typeof globalThis.matchMedia === "function" && !!globalThis.matchMedia(q).matches;
+  #|    } catch (_e) {
+  #|      return false;
+  #|    }
+  #|  };
+  #|  let theme = null;
+  #|  try {
+  #|    theme = container && typeof container.getAttribute === "function" ? container.getAttribute("data-uin-theme") : null;
+  #|  } catch (_e) {}
+  #|  const dark = theme === "dark" || (theme !== "light" && mq("(prefers-color-scheme: dark)"));
+  #|  const reduce = mq("(prefers-reduced-motion: reduce)");
+  #|  const contrast = mq("(prefers-contrast: more)") || mq("(forced-colors: active)");
+  #|  let dir = "";
+  #|  try {
+  #|    if (container && typeof globalThis.getComputedStyle === "function") {
+  #|      const cs = globalThis.getComputedStyle(container);
+  #|      if (cs && typeof cs.direction === "string") dir = cs.direction;
+  #|    }
+  #|  } catch (_e) {}
+  #|  if (!dir && doc) {
+  #|    const root = doc.documentElement;
+  #|    dir = (doc.dir || (root && root.dir) || "").toString();
+  #|  }
+  #|  const hidden = !!doc && (doc.hidden === true || doc.visibilityState === "hidden");
+  #|  let focused = true;
+  #|  try {
+  #|    if (doc && typeof doc.hasFocus === "function") focused = !!doc.hasFocus();
+  #|  } catch (_e) {}
+  #|  return [dark, reduce, contrast, dir.toLowerCase() === "rtl", hidden, focused];
+  #|}
+
+///|
+/// Subscribe `cb` to every browser signal `probe_browser_env_js` reads:
+/// `matchMedia` changes (color scheme, reduced motion, contrast, forced colors),
+/// `visibilitychange`, `pagehide` / `pageshow`, window `focus` / `blur`, and
+/// `dir` / `lang` mutations on `<html>`. Returns the unsubscribe closure.
+extern "js" fn subscribe_browser_env_js(
+  doc : @JsRuntime.Any,
+  cb : () -> Unit,
+) -> () -> Unit =
+  #|(doc, cb) => {
+  #|  const offs = [];
+  #|  const handler = () => cb();
+  #|  if (typeof globalThis.matchMedia === "function") {
+  #|    for (const q of ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(forced-colors: active)"]) {
+  #|      try {
+  #|        const mql = globalThis.matchMedia(q);
+  #|        if (mql && typeof mql.addEventListener === "function") {
+  #|          mql.addEventListener("change", handler);
+  #|          offs.push(() => mql.removeEventListener("change", handler));
+  #|        } else if (mql && typeof mql.addListener === "function") {
+  #|          mql.addListener(handler);
+  #|          offs.push(() => mql.removeListener(handler));
+  #|        }
+  #|      } catch (_e) {}
+  #|    }
+  #|  }
+  #|  if (doc && typeof doc.addEventListener === "function") {
+  #|    doc.addEventListener("visibilitychange", handler);
+  #|    offs.push(() => doc.removeEventListener("visibilitychange", handler));
+  #|  }
+  #|  if (typeof globalThis.addEventListener === "function") {
+  #|    for (const t of ["pagehide", "pageshow", "focus", "blur"]) {
+  #|      globalThis.addEventListener(t, handler);
+  #|      offs.push(() => globalThis.removeEventListener(t, handler));
+  #|    }
+  #|  }
+  #|  const root = doc ? doc.documentElement : null;
+  #|  if (root && typeof globalThis.MutationObserver === "function") {
+  #|    try {
+  #|      const mo = new globalThis.MutationObserver(handler);
+  #|      mo.observe(root, { attributes: true, attributeFilter: ["dir", "lang"] });
+  #|      offs.push(() => mo.disconnect());
+  #|    } catch (_e) {}
+  #|  }
+  #|  return () => {
+  #|    for (const off of offs.splice(0)) {
+  #|      try {
+  #|        off();
+  #|      } catch (_e) {}
+  #|    }
+  #|  };
+  #|}
+
+///|
+/// Browser environment snapshot read by `probe_browser_env_js`.
+priv struct DomEnvSnapshot {
+  dark : Bool
+  reduce_motion : Bool
+  high_contrast : Bool
+  rtl : Bool
+  hidden : Bool
+  focused : Bool
+}
+
+///|
+/// Map a browser environment snapshot onto hub changes. A hidden page
+/// (`visibilitychange` / `pagehide`) is `Background`; a visible page is
+/// `Active` while its document has focus and `Inactive` otherwise.
+fn dom_env_device_changes(
+  env : DomEnvSnapshot,
+  accessibility : @UiHostCore.AccessibilityState,
+) -> Array[@UiHostCore.DeviceChange] {
+  let app_state : @UiHostCore.AppLifecycleState = if env.hidden {
+    Background
+  } else if env.focused {
+    Active
+  } else {
+    Inactive
+  }
+  [
+    ColorScheme(if env.dark { Dark } else { Light }),
+    Accessibility({
+      ..accessibility,
+      reduce_motion: env.reduce_motion,
+      high_contrast: env.high_contrast,
+    }),
+    LayoutDirection(if env.rtl { Rtl } else { Ltr }),
+    AppState(app_state),
+    WindowActive(env.focused && !env.hidden),
+  ]
+}
+
+///|
+fn DomNativeSurface::read_env(self : DomNativeSurface) -> DomEnvSnapshot {
+  let raw = probe_browser_env_js(self.doc.as_any(), self.container.as_any())
+  let flag = fn(i : Int32) -> Bool {
+    @JsRuntime.from_any(raw.get_prop(i.to_string()))
+  }
+  {
+    dark: flag(0),
+    reduce_motion: flag(1),
+    high_contrast: flag(2),
+    rtl: flag(3),
+    hidden: flag(4),
+    focused: flag(5),
+  }
+}
+
+///|
 extern "js" fn dom_pointer_event_coords_raw_js(
   ev : @JsRuntime.Any,
 ) -> @JsRuntime.Any =
@@ -595,8 +746,10 @@ fn dom_pointer_event_coords_js(ev : @JsRuntime.Any) -> (Double, Double, Double) 
 }
 
 ///|
-/// Attach a `@UiHostCore.HostDeviceHub` to this DOM surface so viewport dimensions
-/// and browser CSS `env(safe-area-inset-*)` values stay synchronized.
+/// Attach a `@UiHostCore.HostDeviceHub` to this DOM surface so viewport dimensions,
+/// browser CSS `env(safe-area-inset-*)` values, `prefers-color-scheme`,
+/// `prefers-reduced-motion` / `prefers-contrast`, document direction, page
+/// visibility (`AppState`), and window focus (`WindowActive`) stay synchronized.
 pub fn DomNativeSurface::attach_device_hub(
   self : DomNativeSurface,
   hub : @UiHostCore.HostDeviceHub,
@@ -611,7 +764,22 @@ pub fn DomNativeSurface::attach_device_hub(
         }
       }),
     )
+    self.env_unsubs.push(
+      subscribe_browser_env_js(self.doc.as_any(), fn() {
+        if !self.closed {
+          self.sync_device_hub_env()
+        }
+      }),
+    )
   }
+}
+
+///|
+fn DomNativeSurface::sync_device_hub_env(self : DomNativeSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  hub.apply_all(
+    dom_env_device_changes(self.read_env(), hub.state().accessibility),
+  )
 }
 
 ///|
@@ -627,6 +795,7 @@ fn DomNativeSurface::sync_device_hub(self : DomNativeSurface) -> Unit {
     let left : Double = @JsRuntime.from_any(probed.get_prop("3"))
     hub.set_safe_area(@UiHostCore.Insets::make(top~, right~, bottom~, left~))
   }
+  self.sync_device_hub_env()
 }
 
 ///|
@@ -665,6 +834,7 @@ pub fn DomNativeSurface::set_theme(
   } else {
     remove_attr_safe(self.container, "data-uin-theme")
   }
+  self.sync_device_hub_env()
 }
 
 ///|

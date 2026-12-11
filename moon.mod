@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.30"
+version = "0.1.31"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 

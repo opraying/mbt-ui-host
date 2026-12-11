@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.31
+
+- Feat: every platform backend keeps `HostDeviceHub` in sync with its OS (each mapping is a small pure function with a unit test; observers are torn down by `close`):
+  - `HostUIKit`: `AppState` from `UIApplicationDidBecomeActive` / `WillResignActive` / `DidEnterBackground` / `WillEnterForeground` (seeded from `applicationState`), `WindowActive` from `UIWindowDidBecomeKey` / `DidResignKey` (seeded from `isKeyWindow`).
+  - `HostAndroid`: `WindowActive` from `ViewTreeObserver.OnWindowFocusChangeListener` (seeded from `Activity.hasWindowFocus`).
+  - `HostWin32`: `WindowActive` from `WM_ACTIVATE` (seeded from `GetForegroundWindow`), `LayoutDirection` from the UI language (`GetUserDefaultUILanguage`; Arabic- / Hebrew-script languages are `Rtl`).
+  - `HostGtk`: `ColorScheme` (`gtk-application-prefer-dark-theme` or a `*-dark` theme), `Accessibility` (`gtk-enable-animations`, `HighContrast` themes), `LayoutDirection` (`direction-changed`), and for window-backed surfaces `WindowActive` / `AppState` (`is-active` / `suspended` / `visible`).
+  - `HostWinUI3`: new `WinUI3Surface::attach_device_hub` (called by `mount_session`) syncs `Dimensions` (`Window.SizeChanged`, which also resizes the viewport and relayouts), `SafeArea`, `ColorScheme` (surface theme / `set_dark_theme`), `Accessibility` (reduce motion, re-polled on activation), `LayoutDirection` (root `FlowDirection`), `WindowActive` (`Window.Activated`) and `AppState` (`Window.VisibilityChanged`). The universal WinRT delegate in `winui3_brush.c` can now latch an Int32 / `Size` event-args getter before dispatch (`uin_winui3_subscribe_event_args`).
+  - `HostDom`: `ColorScheme` (`prefers-color-scheme`, honoring a `data-uin-theme` override), `Accessibility` (`prefers-reduced-motion`, `prefers-contrast` / `forced-colors`), `LayoutDirection` (computed `direction`, `<html dir/lang>` mutations), `AppState` (`visibilitychange` / `pagehide` / `pageshow`), `WindowActive` (`focus` / `blur`).
+
 ## 0.1.30
 
 - Fix: `UiHostSession::compute_fresh_layout_rects` now reads `live.resolved_layout` / `fabric_base_layout(live)` and `my_align` in its `Scroll` subpass (matching `layout_scroll_subpass`), instead of calling `readonly_layout_style_for` (which intentionally zeroes outer `Scroll` viewport padding). Eliminates spurious layout-cache parity diffs on padded `Scroll` trees (such as `mbt-design-studio` `StudioApp`).

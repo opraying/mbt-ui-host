@@ -97,6 +97,7 @@ pub struct GtkSurface {
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv resize_subs : Array[@LinuxRuntime.Subscription]
+  priv device_subs : Array[@LinuxRuntime.Subscription]
   priv mut closed : Bool
 }
 
@@ -585,19 +586,24 @@ pub fn GtkSurface::new(
     motion_ops: None,
     device_hub: None,
     resize_subs: [],
+    device_subs: [],
     closed: false,
   }
 }
 
 ///|
-/// Attach a `@UiHostCore.HostDeviceHub` to this GTK4 surface so viewport dimensions
-/// and desktop safe-area insets (`Insets::zero()`) stay synchronized.
+/// Attach a `@UiHostCore.HostDeviceHub` to this GTK4 surface so viewport dimensions,
+/// desktop safe-area insets (`Insets::zero()`), color scheme
+/// (`gtk-application-prefer-dark-theme` / `*-dark` theme), accessibility
+/// (`gtk-enable-animations`, `HighContrast` theme), layout direction, and
+/// (window-backed surfaces) window active / app lifecycle state stay synchronized.
 pub fn GtkSurface::attach_device_hub(
   self : GtkSurface,
   hub : @UiHostCore.HostDeviceHub,
 ) -> Unit {
   self.device_hub = Some(hub)
   self.sync_device_hub()
+  self.bind_device_observers()
 }
 
 ///|
@@ -606,6 +612,147 @@ fn GtkSurface::sync_device_hub(self : GtkSurface) -> Unit {
   let (w, h, scale) = self.viewport_size()
   hub.set_dimensions({ width: w, height: h, scale, })
   hub.set_safe_area(@UiHostCore.Insets::zero())
+  self.sync_device_hub_env()
+}
+
+///|
+/// Push the GTK settings-derived environment (color scheme, accessibility,
+/// direction) and the window lifecycle state into the attached hub.
+fn GtkSurface::sync_device_hub_env(self : GtkSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  let settings = @Gtk.Settings::get_for_display(self.root_box.display())
+  let theme_name = @LinuxRuntime.get_property_string(settings, "gtk-theme-name").unwrap_or(
+    "",
+  )
+  hub.set_color_scheme(
+    gtk_color_scheme_for(prefer_dark=settings.is_dark_mode(), theme_name~),
+  )
+  hub.set_accessibility({
+    ..hub.state().accessibility,
+    reduce_motion: settings.is_reduce_motion_enabled(),
+    high_contrast: gtk_theme_is_high_contrast(theme_name),
+  })
+  hub.set_layout_direction(gtk_layout_direction_for(self.root_box.direction()))
+  self.sync_device_hub_window_state()
+}
+
+///|
+/// Push `GtkWindow` `is-active` / `suspended` / `visible` into the attached
+/// hub. Surfaces without a window have no lifecycle and leave it untouched.
+fn GtkSurface::sync_device_hub_window_state(self : GtkSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  guard self.window is Some(win) else { return }
+  let active = win.is_active()
+  hub.set_window_active(active)
+  hub.set_app_state(
+    gtk_app_state_for(
+      visible=win.visible(),
+      suspended=win.is_suspended(),
+      active~,
+    ),
+  )
+}
+
+///|
+/// Subscribe to the GTK signals backing `sync_device_hub_env`: `GtkSettings`
+/// theme / dark / animation notifications, root `direction-changed`, and the
+/// window's `is-active` / `suspended` / `visible` notifications. Cancelled
+/// by `close`.
+fn GtkSurface::bind_device_observers(self : GtkSurface) -> Unit {
+  if !self.device_subs.is_empty() {
+    return
+  }
+  let settings = @Gtk.Settings::get_for_display(self.root_box.display())
+  for
+    detail in [
+      "gtk-application-prefer-dark-theme", "gtk-theme-name", "gtk-enable-animations",
+    ] {
+    self.device_subs.push(
+      settings
+      .connect_notify(detail~, fn(_s, _p) {
+        if !self.closed {
+          self.sync_device_hub_env()
+        }
+      })
+      .to_subscription(settings),
+    )
+  }
+  self.device_subs.push(
+    self.root_box
+    .connect_direction_changed(fn(_w, _prev) {
+      if !self.closed {
+        self.sync_device_hub_env()
+      }
+    })
+    .to_subscription(self.root_box),
+  )
+  match self.window {
+    Some(win) =>
+      for detail in ["is-active", "suspended", "visible"] {
+        self.device_subs.push(
+          win
+          .connect_notify(detail~, fn(_w, _p) {
+            if !self.closed {
+              self.sync_device_hub_window_state()
+            }
+          })
+          .to_subscription(win),
+        )
+      }
+    None => ()
+  }
+}
+
+///|
+/// GTK has no portal-level color scheme before 4.20: dark is either the
+/// `gtk-application-prefer-dark-theme` setting or a `*-dark` theme variant
+/// (`Adwaita-dark`, `Theme:dark`).
+fn gtk_color_scheme_for(
+  prefer_dark~ : Bool,
+  theme_name~ : String,
+) -> @UiHostCore.ColorScheme {
+  let lower = theme_name.to_lower()
+  if prefer_dark || lower.has_suffix("-dark") || lower.has_suffix(":dark") {
+    Dark
+  } else {
+    Light
+  }
+}
+
+///|
+/// `HighContrast` / `HighContrastInverse` are the GTK high-contrast themes.
+fn gtk_theme_is_high_contrast(theme_name : String) -> Bool {
+  theme_name.to_lower().contains("highcontrast")
+}
+
+///|
+/// Map a resolved `GtkTextDirection` (`gtk_widget_get_direction` already falls
+/// back to the default direction) onto `LayoutDirection`.
+fn gtk_layout_direction_for(
+  dir : @Gtk.TextDirection,
+) -> @UiHostCore.LayoutDirection {
+  match dir {
+    Rtl => Rtl
+    _ => Ltr
+  }
+}
+
+///|
+/// Map `GtkWindow` visibility onto `AppLifecycleState`: a hidden or
+/// suspended (minimized / fully occluded) window is `Background`, the active
+/// window is `Active`, and a visible window that lost focus is `Inactive`.
+fn gtk_app_state_for(
+  visible~ : Bool,
+  suspended~ : Bool,
+  active~ : Bool,
+) -> @UiHostCore.AppLifecycleState {
+  if !visible || suspended {
+    Background
+  } else if active {
+    Active
+  } else {
+    Inactive
+  }
 }
 
 ///|
@@ -638,6 +785,10 @@ pub fn GtkSurface::close(self : GtkSurface) -> Unit {
     sub.cancel()
   }
   self.resize_subs.clear()
+  for sub in self.device_subs {
+    sub.cancel()
+  }
+  self.device_subs.clear()
   for _, node in self.nodes {
     node.disposed = true
     node.listener = None

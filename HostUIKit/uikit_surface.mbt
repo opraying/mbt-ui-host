@@ -485,6 +485,76 @@ fn UIKitSurface::ensure_env_observers(self : UIKitSurface) -> Unit {
       }
     }),
   )
+  for
+    name in [
+      "UIApplicationDidBecomeActiveNotification", "UIApplicationWillResignActiveNotification",
+      "UIApplicationDidEnterBackgroundNotification", "UIApplicationWillEnterForegroundNotification",
+    ] {
+    self.window_subs.push(
+      center.on_notification(name, fn(_note) {
+        guard !self.closed && self.device_hub is Some(hub) else { return }
+        match uikit_app_state_for_notification(name) {
+          Some(state) => hub.set_app_state(state)
+          None => ()
+        }
+      }),
+    )
+  }
+  for
+    name in [
+      "UIWindowDidBecomeKeyNotification", "UIWindowDidResignKeyNotification",
+    ] {
+    self.window_subs.push(
+      center.on_notification(name, object=self.window.as_nsobject(), fn(_note) {
+        guard !self.closed && self.device_hub is Some(hub) else { return }
+        hub.set_window_active(name == "UIWindowDidBecomeKeyNotification")
+      }),
+    )
+  }
+}
+
+///|
+/// Map a `UIApplicationState` onto `AppLifecycleState` (unknown raw values
+/// are treated as `Active`).
+fn uikit_app_state_for(
+  state : @UIKit.UIApplicationState,
+) -> @UiHostCore.AppLifecycleState {
+  if state == @UIKit.UIApplicationState::background() {
+    Background
+  } else if state == @UIKit.UIApplicationState::inactive() {
+    Inactive
+  } else {
+    Active
+  }
+}
+
+///|
+/// Map a `UIApplication` lifecycle notification name onto the state it
+/// announces. `WillResignActive` / `WillEnterForeground` fire while the app
+/// is still in its old `applicationState`, so the name (not a state read) is
+/// the source of truth: both mean visible-but-not-active (`Inactive`).
+fn uikit_app_state_for_notification(
+  name : String,
+) -> @UiHostCore.AppLifecycleState? {
+  match name {
+    "UIApplicationDidBecomeActiveNotification" => Some(Active)
+    "UIApplicationWillResignActiveNotification" => Some(Inactive)
+    "UIApplicationWillEnterForegroundNotification" => Some(Inactive)
+    "UIApplicationDidEnterBackgroundNotification" => Some(Background)
+    _ => None
+  }
+}
+
+///|
+/// Seed the attached hub with the current `applicationState` and key-window
+/// state; the lifecycle / key-window notifications keep them current.
+fn UIKitSurface::sync_device_hub_lifecycle(self : UIKitSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  match @UIKit.UIApplication::shared_application() {
+    Some(app) => hub.set_app_state(uikit_app_state_for(app.application_state()))
+    None => ()
+  }
+  hub.set_window_active(self.window.is_key_window())
 }
 
 ///|
@@ -507,7 +577,8 @@ pub fn UIKitSurface::set_appearance(self : UIKitSurface, dark : Bool?) -> Unit {
 
 ///|
 /// Attach a `@UiHostCore.HostDeviceHub` to `self` so appearance, safe-area insets,
-/// viewport dimensions, accessibility reduce-motion, and iOS software keyboard
+/// viewport dimensions, accessibility reduce-motion, layout direction, the
+/// `UIApplication` lifecycle state, key-window state, and iOS software keyboard
 /// notifications stay synchronized automatically.
 pub fn UIKitSurface::attach_device_hub(
   self : UIKitSurface,
@@ -519,6 +590,7 @@ pub fn UIKitSurface::attach_device_hub(
     return
   }
   self.ensure_env_observers()
+  self.sync_device_hub_lifecycle()
   self.window_subs.push(
     self.root_view.on_keyboard_frame_change(fn(ev) {
       if !self.closed {

@@ -33,6 +33,50 @@ extern "C" fn c_subscribe_event(
 ) -> Int64 = "uin_winui3_subscribe_event"
 
 ///|
+extern "C" fn c_subscribe_event_args(
+  iface_raw : UInt64,
+  add_slot : Int32,
+  cb_id : Int32,
+  arg_kind : Int32,
+  arg_slot : Int32,
+) -> Int64 = "uin_winui3_subscribe_event_args"
+
+///|
+extern "C" fn c_last_event_i32() -> Int32 = "uin_winui3_last_event_i32"
+
+///|
+extern "C" fn c_last_event_width() -> Double = "uin_winui3_last_event_width"
+
+///|
+extern "C" fn c_last_event_height() -> Double = "uin_winui3_last_event_height"
+
+///|
+/// `c_subscribe_event_args` getter kinds (see `winui3_brush.c`).
+const WINUI3_ARG_I32 : Int32 = 1
+
+///|
+const WINUI3_ARG_SIZE : Int32 = 2
+
+///|
+/// `Microsoft.UI.Xaml.IWindow` event vtable slots (WinMD order; the binding
+/// skips these `add_*` methods because it cannot marshal
+/// `EventRegistrationToken`).
+const WINUI3_IWINDOW_ADD_ACTIVATED : Int32 = 18
+
+///|
+const WINUI3_IWINDOW_ADD_SIZE_CHANGED : Int32 = 22
+
+///|
+const WINUI3_IWINDOW_ADD_VISIBILITY_CHANGED : Int32 = 24
+
+///|
+/// `IWindowActivatedEventArgs::get_WindowActivationState`,
+/// `IWindowSizeChangedEventArgs::get_Size`, and
+/// `IWindowVisibilityChangedEventArgs::get_Visible` all sit at slot 8
+/// (after `get_Handled` / `put_Handled`).
+const WINUI3_WINDOW_EVENT_ARGS_SLOT : Int32 = 8
+
+///|
 let event_callbacks : Map[Int32, () -> Unit] = Map([])
 
 ///|
@@ -179,6 +223,11 @@ pub struct WinUI3Surface {
   priv mut viewport_h : Double
   priv mut dark : Bool
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  priv mut device_hub : @UiHostCore.HostDeviceHub?
+  priv mut relayout_cb : (() -> Unit)?
+  priv mut window_active : Bool
+  priv mut window_visible : Bool
+  priv window_cb_ids : Array[Int32]
   priv mut closed : Bool
 }
 
@@ -477,6 +526,11 @@ pub fn WinUI3Surface::new(
     viewport_h: height,
     dark,
     motion_ops: None,
+    device_hub: None,
+    relayout_cb: None,
+    window_active: true,
+    window_visible: true,
+    window_cb_ids: [],
     closed: false,
   }
   surf.apply_semantic_surface(root_node)
@@ -523,11 +577,176 @@ pub fn WinUI3Surface::set_viewport_size(
     }
     None => ()
   }
+  match self.device_hub {
+    Some(hub) => hub.set_dimensions({ width, height, scale: 1.0, })
+    None => ()
+  }
+}
+
+///|
+/// Attach a `@UiHostCore.HostDeviceHub` so viewport dimensions (`Window.SizeChanged`),
+/// desktop safe-area insets (`Insets::zero()`), the surface theme, reduce-motion,
+/// root `FlowDirection`, window activation (`Window.Activated`), and app
+/// lifecycle (`Window.VisibilityChanged`) stay synchronized.
+pub fn WinUI3Surface::attach_device_hub(
+  self : WinUI3Surface,
+  hub : @UiHostCore.HostDeviceHub,
+) -> Unit {
+  self.device_hub = Some(hub)
+  self.sync_device_hub()
+  self.bind_window_events()
+}
+
+///|
+/// Run `cb` after `Window.SizeChanged` has resized the viewport (e.g.
+/// `session.relayout()`); `mount_session` installs it.
+pub fn WinUI3Surface::set_relayout_callback(
+  self : WinUI3Surface,
+  cb : (() -> Unit)?,
+) -> Unit {
+  self.relayout_cb = cb
+}
+
+///|
+fn WinUI3Surface::sync_device_hub(self : WinUI3Surface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  hub.set_dimensions({
+    width: self.viewport_w,
+    height: self.viewport_h,
+    scale: 1.0,
+  })
+  hub.set_safe_area(@UiHostCore.Insets::zero())
+  hub.set_color_scheme(if self.dark { Dark } else { Light })
+  hub.set_accessibility({
+    ..hub.state().accessibility,
+    reduce_motion: @Win32Runtime.is_reduce_motion_enabled(),
+  })
+  let flow = match self.nodes.get(0) {
+    Some(root) => Some(root.outer_fe.flow_direction()) catch { _ => None }
+    None => None
+  }
+  match flow {
+    Some(f) => hub.set_layout_direction(winui3_layout_direction_for(f))
+    None => ()
+  }
+  hub.apply_all(
+    winui3_lifecycle_device_changes(
+      visible=self.window_visible,
+      active=self.window_active,
+    ),
+  )
+}
+
+///|
+/// Subscribe once to `Window.Activated` / `SizeChanged` / `VisibilityChanged`
+/// through the universal delegate (`close` drops the callbacks).
+fn WinUI3Surface::bind_window_events(self : WinUI3Surface) -> Unit {
+  if !self.window_cb_ids.is_empty() {
+    return
+  }
+  let win_raw = self.window.as_com().raw()
+  let activated = register_event_cb(fn() {
+    if !self.closed {
+      self.window_active = winui3_window_active_for(c_last_event_i32())
+      // No WM_SETTINGCHANGE hook here: activation re-polls reduce-motion too.
+      self.sync_device_hub()
+    }
+  })
+  let size_changed = register_event_cb(fn() {
+    if !self.closed {
+      let w = c_last_event_width()
+      let h = c_last_event_height()
+      if w > 0.0 && h > 0.0 {
+        self.set_viewport_size(w, h)
+        match self.relayout_cb {
+          Some(cb) => cb()
+          None => ()
+        }
+      }
+    }
+  })
+  let visibility_changed = register_event_cb(fn() {
+    if !self.closed {
+      self.window_visible = c_last_event_i32() != 0
+      self.sync_device_hub()
+    }
+  })
+  self.window_cb_ids.push(activated)
+  self.window_cb_ids.push(size_changed)
+  self.window_cb_ids.push(visibility_changed)
+  ignore(
+    c_subscribe_event_args(
+      win_raw,
+      WINUI3_IWINDOW_ADD_ACTIVATED,
+      activated,
+      WINUI3_ARG_I32,
+      WINUI3_WINDOW_EVENT_ARGS_SLOT,
+    ),
+  )
+  ignore(
+    c_subscribe_event_args(
+      win_raw,
+      WINUI3_IWINDOW_ADD_SIZE_CHANGED,
+      size_changed,
+      WINUI3_ARG_SIZE,
+      WINUI3_WINDOW_EVENT_ARGS_SLOT,
+    ),
+  )
+  ignore(
+    c_subscribe_event_args(
+      win_raw,
+      WINUI3_IWINDOW_ADD_VISIBILITY_CHANGED,
+      visibility_changed,
+      WINUI3_ARG_I32,
+      WINUI3_WINDOW_EVENT_ARGS_SLOT,
+    ),
+  )
+}
+
+///|
+/// `WindowActivationState`: `CodeActivated` (0) / `Deactivated` (1) /
+/// `PointerActivated` (2).
+fn winui3_window_active_for(activation_state : Int32) -> Bool {
+  activation_state != 1
+}
+
+///|
+/// Map WinUI window visibility + activation onto hub changes: a hidden
+/// (minimized) window is `Background`, the activated window `Active`, and a
+/// visible deactivated window `Inactive`.
+fn winui3_lifecycle_device_changes(
+  visible~ : Bool,
+  active~ : Bool,
+) -> Array[@UiHostCore.DeviceChange] {
+  let state : @UiHostCore.AppLifecycleState = if !visible {
+    Background
+  } else if active {
+    Active
+  } else {
+    Inactive
+  }
+  [WindowActive(active), AppState(state)]
+}
+
+///|
+fn winui3_layout_direction_for(
+  flow : @Microsoft_UI_Xaml.FlowDirection,
+) -> @UiHostCore.LayoutDirection {
+  match flow {
+    RightToLeft => Rtl
+    _ => Ltr
+  }
 }
 
 ///|
 pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   self.closed = true
+  for cb_id in self.window_cb_ids {
+    event_callbacks.remove(cb_id)
+  }
+  self.window_cb_ids.clear()
+  self.relayout_cb = None
+  self.device_hub = None
 }
 
 ///|
@@ -551,6 +770,10 @@ pub fn WinUI3Surface::set_dark_theme(self : WinUI3Surface, dark : Bool) -> Unit 
   for _, n in self.nodes {
     self.apply_semantic_surface(n)
     self.apply_semantic_color(n)
+  }
+  match self.device_hub {
+    Some(hub) => hub.set_color_scheme(if dark { Dark } else { Light })
+    None => ()
   }
 }
 

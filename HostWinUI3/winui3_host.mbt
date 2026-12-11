@@ -1206,6 +1206,10 @@ pub fn mount_session(
   setup? : (WinUI3Surface) -> Unit,
 ) -> (WinUI3Surface, @UiHost.UiHostSession[Int32]) raise @Win32Runtime.Win32Failure {
   let surface = WinUI3Surface::new(window, width~, height~, dark~)
+  match device_hub {
+    Some(hub) => surface.attach_device_hub(hub)
+    None => ()
+  }
   match setup {
     Some(f) => f(surface)
     None => ()
@@ -1216,6 +1220,7 @@ pub fn mount_session(
     design?,
   )
   session.set_safe_area(@UiHostCore.Insets::zero())
+  surface.set_relayout_callback(Some(fn() { session.relayout() }))
   session.relayout()
   (surface, session)
 }

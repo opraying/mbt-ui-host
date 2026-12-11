@@ -2,6 +2,7 @@
  *   - Windows.UI.Color { A, R, G, B } for ISolidColorBrush::put_Color (slot 7)
  *   - Windows.UI.Text.FontWeight { Weight } for ITextBlock::put_FontWeight (slot 11)
  *   - Universal WinRT event delegate subscription (Click/Checked/Unchecked/Toggled/TextChanged/ValueChanged)
+ *     with an optional event-args getter (Int32 / Windows.Foundation.Size) latched before dispatch
  *   - Win32 SetWindowPos helper for sizing a WinUI 3 HWND
  */
 #include <moonbit.h>
@@ -21,6 +22,16 @@ void uin_winui3_set_event_dispatch(winui3_event_dispatch_fn fn) {
 void uin_winui3_set_frame_dispatch(winui3_frame_dispatch_fn fn) {
   g_frame_dispatch = fn;
 }
+
+/* Event-args values latched by the last dispatched delegate that asked for them
+ * (read synchronously from the MoonBit callback; UI-thread only). */
+static int32_t g_last_event_i32 = 0;
+static double g_last_event_w = 0.0;
+static double g_last_event_h = 0.0;
+
+int32_t uin_winui3_last_event_i32(void) { return g_last_event_i32; }
+double uin_winui3_last_event_width(void) { return g_last_event_w; }
+double uin_winui3_last_event_height(void) { return g_last_event_h; }
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -63,7 +74,27 @@ typedef struct WinUiEventHandler {
   void **vtbl;
   volatile LONG ref;
   int32_t cb_id;
+  int32_t arg_kind; /* 0 = none, 1 = Int32/enum/Boolean getter, 2 = Windows.Foundation.Size getter */
+  int32_t arg_slot; /* args interface vtable slot of that getter */
 } WinUiEventHandler;
+
+typedef struct { float Width, Height; } WinUiSize;
+
+static void eh_read_args(WinUiEventHandler *h, void *args) {
+  if (!args || h->arg_slot < 6) return;
+  if (h->arg_kind == 1) {
+    int32_t v = 0;
+    typedef HRESULT (STDMETHODCALLTYPE *pfn_get_i32)(void *, int32_t *);
+    if (SUCCEEDED(((pfn_get_i32)(*(void ***)args)[h->arg_slot])(args, &v))) g_last_event_i32 = v;
+  } else if (h->arg_kind == 2) {
+    WinUiSize s = { 0.0f, 0.0f };
+    typedef HRESULT (STDMETHODCALLTYPE *pfn_get_size)(void *, WinUiSize *);
+    if (SUCCEEDED(((pfn_get_size)(*(void ***)args)[h->arg_slot])(args, &s))) {
+      g_last_event_w = (double)s.Width;
+      g_last_event_h = (double)s.Height;
+    }
+  }
+}
 
 static HRESULT STDMETHODCALLTYPE eh_qi(void *self, const GUID *riid, void **ppv) {
   if (!ppv) return E_POINTER;
@@ -91,8 +122,9 @@ static ULONG STDMETHODCALLTYPE eh_release(void *self) {
 }
 
 static HRESULT STDMETHODCALLTYPE eh_invoke(void *self, void *sender, void *args) {
-  (void)sender; (void)args;
+  (void)sender;
   WinUiEventHandler *h = (WinUiEventHandler *)self;
+  eh_read_args(h, args);
   if (g_event_dispatch) g_event_dispatch(h->cb_id);
   return S_OK;
 }
@@ -104,7 +136,8 @@ static void *kEhVtbl[4] = {
   (void *)eh_invoke
 };
 
-int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t cb_id) {
+int64_t uin_winui3_subscribe_event_args(uint64_t iface_raw, int32_t add_slot, int32_t cb_id,
+                                        int32_t arg_kind, int32_t arg_slot) {
   void *iface = (void *)(uintptr_t)iface_raw;
   if (!iface || add_slot < 6) return 0;
   WinUiEventHandler *h = (WinUiEventHandler *)calloc(1, sizeof(WinUiEventHandler));
@@ -112,11 +145,17 @@ int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t
   h->vtbl = kEhVtbl;
   h->ref = 1;
   h->cb_id = cb_id;
+  h->arg_kind = arg_kind;
+  h->arg_slot = arg_slot;
   int64_t token = 0;
   typedef HRESULT (STDMETHODCALLTYPE *pfn_add)(void *, void *, int64_t *);
   HRESULT hr = ((pfn_add)(*(void ***)iface)[add_slot])(iface, (void *)h, &token);
   eh_release(h);
   return SUCCEEDED(hr) ? token : 0;
+}
+
+int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t cb_id) {
+  return uin_winui3_subscribe_event_args(iface_raw, add_slot, cb_id, 0, 0);
 }
 
 static UINT_PTR g_frame_timer_id = 0;
@@ -143,6 +182,10 @@ void uin_winui3_textblock_set_font_weight(uint64_t tb_raw, uint16_t weight) {
 }
 void uin_winui3_window_resize(uint64_t hwnd_u64, int32_t w, int32_t h) {
   (void)hwnd_u64; (void)w; (void)h;
+}
+int64_t uin_winui3_subscribe_event_args(uint64_t iface_raw, int32_t add_slot, int32_t cb_id,
+                                        int32_t arg_kind, int32_t arg_slot) {
+  (void)iface_raw; (void)add_slot; (void)cb_id; (void)arg_kind; (void)arg_slot; return 0;
 }
 int64_t uin_winui3_subscribe_event(uint64_t iface_raw, int32_t add_slot, int32_t cb_id) {
   (void)iface_raw; (void)add_slot; (void)cb_id; return 0;

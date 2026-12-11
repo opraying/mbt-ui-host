@@ -112,7 +112,7 @@ pub fn Win32Surface::new(
   }
   surface.install_window_hooks()
   match device_hub {
-    Some(hub) => surface.sync_device_hub(hub)
+    Some(hub) => surface.seed_device_hub(hub)
     None => ()
   }
   surface
@@ -190,13 +190,14 @@ pub fn Win32Surface::node_clips_to_bounds(
 
 ///|
 /// Attach a `@UiHostCore.HostDeviceHub` to receive live Windows dark-mode,
-/// viewport/DPI, accessibility (`reduce_motion`), and app lifecycle updates.
+/// viewport/DPI, accessibility (`reduce_motion`), UI-language layout direction,
+/// window activation (`WindowActive`), and app lifecycle updates.
 pub fn Win32Surface::attach_device_hub(
   self : Win32Surface,
   hub : @UiHostCore.HostDeviceHub,
 ) -> Unit {
   self.device_hub = Some(hub)
-  self.sync_device_hub(hub)
+  self.seed_device_hub(hub)
 }
 
 ///|
@@ -328,6 +329,48 @@ fn Win32Surface::sync_device_hub(
     ..@UiHostCore.AccessibilityState::default(),
     reduce_motion: @Winuser.is_reduce_motion_enabled(),
   })
+  hub.set_layout_direction(
+    win32_layout_direction_for_langid(@Winnls.user_default_ui_language()),
+  )
+}
+
+///|
+/// Full first sync for a newly attached hub: everything `sync_device_hub`
+/// covers plus the initial window activation (afterwards `WM_ACTIVATE` owns it).
+fn Win32Surface::seed_device_hub(
+  self : Win32Surface,
+  hub : @UiHostCore.HostDeviceHub,
+) -> Unit {
+  self.sync_device_hub(hub)
+  let hwnd = self.window.hwnd()
+  hub.set_window_active(hwnd != 0UL && @Winuser.foreground_window() == hwnd)
+}
+
+///|
+/// Map a Windows UI-language `LANGID` (`GetUserDefaultUILanguage`) onto the
+/// reading direction: Arabic-script and Hebrew-script UI languages are `Rtl`.
+fn win32_layout_direction_for_langid(
+  langid : UInt16,
+) -> @UiHostCore.LayoutDirection {
+  let primary = langid.to_int() & 0x3FF
+  let sub = langid.to_int() >> 10
+  match primary {
+    // ARABIC, HEBREW, URDU, PERSIAN, SYRIAC, PASHTO, DIVEHI, UIGHUR, CENTRAL_KURDISH
+    0x01 | 0x0D | 0x20 | 0x29 | 0x5A | 0x63 | 0x65 | 0x80 | 0x92 => Rtl
+    // PUNJABI / SINDHI: only the Pakistan (Arabic-script) sublanguage is RTL.
+    0x46 | 0x59 if sub == 0x02 => Rtl
+    _ => Ltr
+  }
+}
+
+///|
+/// Map a `WM_ACTIVATE` `wParam` onto hub changes: the low word is
+/// `WA_INACTIVE` (0) / `WA_ACTIVE` (1) / `WA_CLICKACTIVE` (2).
+fn win32_activate_device_changes(
+  wparam : UInt64,
+) -> Array[@UiHostCore.DeviceChange] {
+  let active = (wparam & 0xFFFFUL) != 0UL
+  [AppState(if active { Active } else { Inactive }), WindowActive(active)]
 }
 
 ///|
@@ -604,7 +647,7 @@ fn Win32Surface::install_window_hooks(self : Win32Surface) -> Unit {
       self.notify_env_change()
     }),
   )
-  // 7. WM_ACTIVATE -> AppLifecycleState sync & cancel active pointer on deactivate
+  // 7. WM_ACTIVATE -> AppLifecycleState + WindowActive sync & cancel active pointer on deactivate
   self.subs.push(
     self.window.on_message(@Winuser.WM_ACTIVATE, fn(wp, _lp) {
       let active = (wp & 0xFFFFUL) != 0UL
@@ -612,7 +655,7 @@ fn Win32Surface::install_window_hooks(self : Win32Surface) -> Unit {
         self.cancel_active_pointer()
       }
       match self.device_hub {
-        Some(hub) => hub.set_app_state(if active { Active } else { Inactive })
+        Some(hub) => hub.apply_all(win32_activate_device_changes(wp))
         None => ()
       }
       None

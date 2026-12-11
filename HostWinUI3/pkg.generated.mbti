@@ -18,12 +18,14 @@ pub fn mount_session(@Microsoft_UI_Xaml.IWindow, width? : Double, height? : Doub
 pub struct WinUI3Surface {
   // private fields
 }
+pub fn WinUI3Surface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn WinUI3Surface::close(Self) -> Unit
 pub fn WinUI3Surface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn WinUI3Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn WinUI3Surface::new(@Microsoft_UI_Xaml.IWindow, width? : Double, height? : Double, dark? : Bool) -> Self raise @Win32Runtime.Win32Failure
 pub fn WinUI3Surface::set_dark_theme(Self, Bool) -> Unit
 pub fn WinUI3Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn WinUI3Surface::set_relayout_callback(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
 
 // Type aliases
