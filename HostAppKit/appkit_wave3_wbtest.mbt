@@ -1048,3 +1048,345 @@ test "Wave 3.1b audit regressions: tab_index Some(-1)/Some(0) cleanup and Button
   session.dispose()
   surface.close()
 }
+
+///|
+test "Phase 11 drag fix 1: moving split divider preserves monotonic PanGesture.dx without feedback cancellation" {
+  let win = make_vibrant_window(
+    title="Phase 11 Moving Split Divider",
+    width=600.0,
+    height=300.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+
+  session.begin_batch()
+  let row = session.create_node(HStack)
+  session.set_class(row, "flex flex-row w-full h-full items-stretch bg-white")
+
+  let left_pane = session.create_node(VStack)
+  session.set_prop(left_pane, TestId("split-left"))
+  session.set_class(left_pane, "w-[200px] h-full shrink-0 bg-slate-100")
+
+  let splitter = session.create_node(VStack)
+  session.set_prop(splitter, TestId("split-divider"))
+  session.set_prop(splitter, PanEnabled(true))
+  session.set_prop(splitter, PanThreshold(2.0))
+  session.set_prop(splitter, PanAxis(Horizontal))
+  session.set_class(splitter, "w-[8px] h-full shrink-0 bg-slate-400")
+
+  let right_pane = session.create_node(VStack)
+  session.set_prop(right_pane, TestId("split-right"))
+  session.set_class(right_pane, "flex-1 h-full bg-slate-50")
+
+  session.insert_before(session.root_node().id, row)
+  session.insert_before(row, left_pane)
+  session.insert_before(row, splitter)
+  session.insert_before(row, right_pane)
+  session.end_batch()
+
+  let start_w = Ref(200.0)
+  let seen_dxs : Array[Double] = []
+  let mut saw_end = false
+  session.set_event_listener(
+    splitter,
+    Some(fn(ev) {
+      match ev {
+        Pan(Start, g) => {
+          start_w.val = 200.0
+          seen_dxs.push(g.dx)
+          let next_w = (start_w.val + g.dx).to_int()
+          session.begin_batch()
+          session.set_class(
+            left_pane,
+            "w-[\{next_w}px] h-full shrink-0 bg-slate-100",
+          )
+          session.end_batch()
+        }
+        Pan(Move, g) => {
+          seen_dxs.push(g.dx)
+          let next_w = (start_w.val + g.dx).to_int()
+          session.begin_batch()
+          session.set_class(
+            left_pane,
+            "w-[\{next_w}px] h-full shrink-0 bg-slate-100",
+          )
+          session.end_batch()
+        }
+        Pan(End, g) => {
+          seen_dxs.push(g.dx)
+          saw_end = true
+        }
+        _ => ()
+      }
+    }),
+  )
+
+  let split_v = surface
+    .view_of(surface.node_by_testid("split-divider").unwrap())
+    .unwrap()
+  let start_frame_x = split_v.frame().origin.x
+  assert_true((start_frame_x - 200.0).abs() < 0.5)
+
+  // Drag using fixed window X steps (+10, +25, +45) while splitter frame itself moves right each step!
+  let w0 = view_point_in_window(split_v, 4.0, 100.0)
+  let w1 = @CoreFoundation.CGPoint::new(w0.x + 10.0, w0.y)
+  let w2 = @CoreFoundation.CGPoint::new(w0.x + 25.0, w0.y)
+  let w3 = @CoreFoundation.CGPoint::new(w0.x + 45.0, w0.y)
+
+  split_v
+  .as_nsresponder()
+  .mouse_down(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_down(), w0, 1.0, win),
+  )
+  split_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      w1,
+      1.016,
+      win,
+    ),
+  )
+  split_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      w2,
+      1.032,
+      win,
+    ),
+  )
+  split_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      w3,
+      1.048,
+      win,
+    ),
+  )
+  split_v
+  .as_nsresponder()
+  .mouse_up(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_up(), w3, 1.064, win),
+  )
+
+  assert_true(saw_end)
+  assert_true(seen_dxs.length() >= 4)
+  // Expect monotonic dx progression (~10 -> ~25 -> ~45), zero cancellation!
+  assert_true((seen_dxs[0] - 10.0).abs() < 0.5)
+  assert_true((seen_dxs[1] - 25.0).abs() < 0.5)
+  assert_true((seen_dxs[2] - 45.0).abs() < 0.5)
+  assert_true((split_v.frame().origin.x - 245.0).abs() < 0.5)
+
+  session.dispose()
+  surface.close()
+}
+
+///|
+test "Phase 11 drag fix 2: PointerEvents::None_ on Custom canvas passes hitTest to container and Image pans cleanly" {
+  let win = make_vibrant_window(
+    title="Phase 11 PointerEvents None + Image/Custom Pan",
+    width=480.0,
+    height=320.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  let stage_pans : Array[Double] = []
+  let custom_pans : Array[Double] = []
+  let img_pans : Array[Double] = []
+
+  session.begin_batch()
+  let root = session.create_node(VStack)
+  session.set_class(root, "flex flex-col w-full h-full gap-2 p-2 bg-white")
+
+  // 1) Container with a PointerEvents::None_ Custom("canvas") overlay
+  let stage = session.create_node(VStack)
+  session.set_prop(stage, TestId("pan-stage"))
+  session.set_prop(stage, PanEnabled(true))
+  session.set_prop(stage, PanThreshold(2.0))
+  session.set_class(stage, "relative w-[200px] h-[100px] shrink-0 bg-slate-100")
+  session.set_event_listener(
+    stage,
+    Some(fn(ev) { if ev is Pan(Move, g) { stage_pans.push(g.dx) } }),
+  )
+
+  let overlay_canvas = session.create_node(Custom("canvas"))
+  session.set_prop(overlay_canvas, TestId("pe-none-canvas"))
+  session.set_class(
+    overlay_canvas, "w-[200px] h-[100px] shrink-0 pointer-events-none",
+  )
+
+  // 2) Directly pannable Custom("canvas") and Image leaves
+  let pan_canvas = session.create_node(Custom("canvas"))
+  session.set_prop(pan_canvas, TestId("pan-custom-canvas"))
+  session.set_prop(pan_canvas, PanEnabled(true))
+  session.set_prop(pan_canvas, PanThreshold(2.0))
+  session.set_class(pan_canvas, "w-[160px] h-[60px] shrink-0 bg-slate-200")
+  session.set_event_listener(
+    pan_canvas,
+    Some(fn(ev) { if ev is Pan(Move, g) { custom_pans.push(g.dx) } }),
+  )
+
+  let pan_img = session.create_node(Image)
+  session.set_prop(pan_img, TestId("pan-image"))
+  session.set_prop(pan_img, PanEnabled(true))
+  session.set_prop(pan_img, PanThreshold(2.0))
+  session.set_class(pan_img, "w-[160px] h-[60px] shrink-0")
+  session.set_event_listener(
+    pan_img,
+    Some(fn(ev) { if ev is Pan(Move, g) { img_pans.push(g.dx) } }),
+  )
+
+  session.insert_before(session.root_node().id, root)
+  session.insert_before(root, stage)
+  session.insert_before(stage, overlay_canvas)
+  session.insert_before(root, pan_canvas)
+  session.insert_before(root, pan_img)
+  session.end_batch()
+
+  let cv = win.content_view().unwrap()
+  let stage_v = surface
+    .view_of(surface.node_by_testid("pan-stage").unwrap())
+    .unwrap()
+  let canvas_pe_v = surface
+    .view_of(surface.node_by_testid("pe-none-canvas").unwrap())
+    .unwrap()
+  let pan_canvas_v = surface
+    .view_of(surface.node_by_testid("pan-custom-canvas").unwrap())
+    .unwrap()
+  let pan_img_v = surface
+    .view_of(surface.node_by_testid("pan-image").unwrap())
+    .unwrap()
+
+  // HitTest inside stage over the PointerEvents::None_ Custom canvas must return stage_v!
+  let st_win = view_point_in_window(stage_v, 50.0, 50.0)
+  let hit = cv.hit_test(cv.convert_point_from_view(st_win))
+  assert_true(hit == Some(stage_v))
+  assert_false(hit == Some(canvas_pe_v))
+
+  // Drag hit view (stage_v) -> stage crosses threshold on w_mid then emits Pan(Move) on st_win1
+  let st_mid = @CoreFoundation.CGPoint::new(st_win.x + 6.0, st_win.y)
+  let st_win1 = @CoreFoundation.CGPoint::new(st_win.x + 18.0, st_win.y)
+  stage_v
+  .as_nsresponder()
+  .mouse_down(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_down(),
+      st_win,
+      2.0,
+      win,
+    ),
+  )
+  stage_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      st_mid,
+      2.008,
+      win,
+    ),
+  )
+  stage_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      st_win1,
+      2.016,
+      win,
+    ),
+  )
+  stage_v
+  .as_nsresponder()
+  .mouse_up(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_up(),
+      st_win1,
+      2.032,
+      win,
+    ),
+  )
+  assert_true(stage_pans.length() >= 1 && (stage_pans[0] - 18.0).abs() < 0.5)
+
+  // Drag Custom("canvas") with PanEnabled(true) directly
+  let c0 = view_point_in_window(pan_canvas_v, 20.0, 20.0)
+  let c_mid = @CoreFoundation.CGPoint::new(c0.x + 6.0, c0.y)
+  let c1 = @CoreFoundation.CGPoint::new(c0.x + 22.0, c0.y)
+  pan_canvas_v
+  .as_nsresponder()
+  .mouse_down(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_down(), c0, 3.0, win),
+  )
+  pan_canvas_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      c_mid,
+      3.008,
+      win,
+    ),
+  )
+  pan_canvas_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      c1,
+      3.016,
+      win,
+    ),
+  )
+  pan_canvas_v
+  .as_nsresponder()
+  .mouse_up(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_up(), c1, 3.032, win),
+  )
+  assert_true(custom_pans.length() >= 1 && (custom_pans[0] - 22.0).abs() < 0.5)
+
+  // HitTest on Image with PanEnabled(true) hits pan_img_v (not internal NSImageView) and pans
+  let i0 = view_point_in_window(pan_img_v, 20.0, 20.0)
+  let img_hit = cv.hit_test(cv.convert_point_from_view(i0))
+  assert_true(img_hit == Some(pan_img_v))
+  let i_mid = @CoreFoundation.CGPoint::new(i0.x + 6.0, i0.y)
+  let i1 = @CoreFoundation.CGPoint::new(i0.x + 16.0, i0.y)
+  pan_img_v
+  .as_nsresponder()
+  .mouse_down(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_down(), i0, 4.0, win),
+  )
+  pan_img_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      i_mid,
+      4.008,
+      win,
+    ),
+  )
+  pan_img_v
+  .as_nsresponder()
+  .mouse_dragged(
+    make_test_mouse_event(
+      @AppKit.NSEventType::left_mouse_dragged(),
+      i1,
+      4.016,
+      win,
+    ),
+  )
+  pan_img_v
+  .as_nsresponder()
+  .mouse_up(
+    make_test_mouse_event(@AppKit.NSEventType::left_mouse_up(), i1, 4.032, win),
+  )
+  assert_true(img_pans.length() >= 1 && (img_pans[0] - 16.0).abs() < 0.5)
+
+  session.dispose()
+  surface.close()
+}

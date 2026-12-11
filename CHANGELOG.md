@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.41
+
+- Fix (`HostAppKit/controls.mbt`): capture `origin_win_x/y` + `origin_local_x/y` + `y_sign` on `mouseDown` (`phase == 0`) inside `dispatch_container_pan_mouse` and `dispatch_interactive_mouse` so moving/resizing dragged split dividers emits monotonic `PointerMove` deltas instead of feedback-cancelling against shifting `view` bounds.
+- Fix (`HostAppKit/controls.mbt`, `appkit_props.mbt`, `appkit_tree.mbt`): make `container_overflow_hit_test` enforce all 4 `@AppKit.PointerEvents` modes (`None_`, `BoxNone`, `BoxOnly`, `Auto`), set internal `NSImageView` to `PointerEvents::None_`, extend `PanEnabled(en)` to `Image | Custom(_)`, and guard disabled `Custom(_)` pointer events.
+
 ## 0.1.40
 
 - Fix (`UiHost/session.mbt`): clear host `TestId` immediately when retiring a subtree in `will_retire_host_node` so retiring views disappear from `by_testid` lookups immediately, and track active retirements per parent (`retiring_by_parent`) to idempotently finalize them when an ancestor container is destroyed before retirement finishes (preventing retired subviews from leaking into recycled containers).

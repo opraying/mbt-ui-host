@@ -847,7 +847,7 @@ fn AppKitSurface::set_prop_on_node(
             Some(tf) => ignore(tf.as_nsview().set_first_mouse_behavior(fm))
             None => ()
           }
-        Root | VStack | HStack | ZStack | Grid | Spacer =>
+        Root | VStack | HStack | ZStack | Grid | Spacer | Image =>
           if node.pan_enabled {
             ignore(node.view.set_first_mouse_behavior(fm))
           }
@@ -958,7 +958,7 @@ fn AppKitSurface::set_prop_on_node(
     PanEnabled(en) => {
       node.pan_enabled = en
       match node.kind {
-        Root | VStack | HStack | ZStack | Grid | Spacer =>
+        Root | VStack | HStack | ZStack | Grid | Spacer | Image =>
           if en {
             ignore(
               node.view.set_first_mouse_behavior(
@@ -990,6 +990,37 @@ fn AppKitSurface::set_prop_on_node(
                 @AppKit.FirstMouseBehavior::PropagateToSuperview,
               ),
             )
+          }
+        Custom(_) =>
+          if en {
+            ignore(
+              node.view.set_first_mouse_behavior(
+                if node.disabled {
+                  @AppKit.FirstMouseBehavior::Reject
+                } else {
+                  @AppKit.FirstMouseBehavior::Accept
+                },
+              ),
+            )
+            let vkey = node.view.as_object().raw_ptr().addr()
+            if !interactive_view_handlers.contains(vkey) {
+              set_view_pan_handler(
+                node.view,
+                Some(fn(ev) {
+                  match self.nodes.get(node_id) {
+                    Some(n) =>
+                      match ev {
+                        PointerUp(_, _, _) | PointerCancel =>
+                          self.emit_event(node_id, ev)
+                        _ => if !n.disabled { self.emit_event(node_id, ev) }
+                      }
+                    None => ()
+                  }
+                }),
+              )
+            }
+          } else {
+            set_view_pan_handler(node.view, None)
           }
         _ => ()
       }

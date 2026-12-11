@@ -738,6 +738,7 @@ fn AppKitSurface::create_node(
           @AppKit.FirstMouseBehavior::PropagateToSuperview,
         ),
       )
+      ignore(iv.as_nsview().set_pointer_events(@AppKit.PointerEvents::None_))
       host.add_subview(iv.as_nsview())
       let base = make_base_node(id, kind, host, backing_scale~)
       base.image_view = Some(iv)
@@ -772,6 +773,11 @@ fn AppKitSurface::create_node(
                   self.emit_event(id, Hover(false))
                 }
               None => ()
+            }
+          PointerDown(_, _, _) | PointerMove(_, _, _) | Press | PressIn =>
+            match self.nodes.get(id) {
+              Some(n) if !n.disabled => self.emit_event(id, ev)
+              _ => ()
             }
           _ => self.emit_event(id, ev)
         }

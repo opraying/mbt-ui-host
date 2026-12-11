@@ -20,6 +20,12 @@ priv struct InteractiveMouseState {
   mut inside_press_rect : Bool
   mut cancelled : Bool
   mut cleared_hover : Bool
+  mut has_drag_origin : Bool
+  mut origin_win_x : Double
+  mut origin_win_y : Double
+  mut origin_local_x : Double
+  mut origin_local_y : Double
+  mut y_sign : Double
 }
 
 ///|
@@ -32,6 +38,11 @@ let active_interactive_press_count : Ref[Int32] = { val: 0, }
 priv struct PanContainerMouseState {
   handler : (@UiHostCore.HostEvent) -> Unit
   mut active : Bool
+  mut origin_win_x : Double
+  mut origin_win_y : Double
+  mut origin_local_x : Double
+  mut origin_local_y : Double
+  mut y_sign : Double
 }
 
 ///|
@@ -57,7 +68,16 @@ fn set_view_pan_handler(
     _ => ()
   }
   match handler {
-    Some(cb) => pan_container_handlers[key] = { handler: cb, active: false, }
+    Some(cb) =>
+      pan_container_handlers[key] = {
+        handler: cb,
+        active: false,
+        origin_win_x: 0.0,
+        origin_win_y: 0.0,
+        origin_local_x: 0.0,
+        origin_local_y: 0.0,
+        y_sign: -1.0,
+      }
     None => pan_container_handlers.remove(key)
   }
 }
@@ -78,6 +98,7 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
       let was_in = st.inside_press_rect
       st.inside_press_rect = false
       st.cleared_hover = false
+      st.has_drag_origin = false
       if was_in {
         (st.handler)(PressOut)
       }
@@ -111,6 +132,7 @@ fn cancel_all_interactive_presses() -> Unit {
         let was_in = st.inside_press_rect
         st.inside_press_rect = false
         st.cleared_hover = false
+        st.has_drag_origin = false
         if was_in {
           (st.handler)(PressOut)
         }
@@ -165,10 +187,11 @@ fn dispatch_interactive_mouse(
 ) -> Bool {
   let key = view.as_object().raw_ptr().addr()
   guard interactive_view_handlers.get(key) is Some(st) else { return false }
-  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  let win_pt = ev.location_in_window()
   let t = ev.timestamp() * 1000.0
   match phase {
     0 => {
+      let pt = view.convert_layer_point_from_view(win_pt)
       if !st.active {
         st.active = true
         active_interactive_press_count.val += 1
@@ -176,10 +199,24 @@ fn dispatch_interactive_mouse(
       st.inside_press_rect = true
       st.cancelled = false
       st.cleared_hover = false
+      st.has_drag_origin = true
+      st.origin_win_x = win_pt.x
+      st.origin_win_y = win_pt.y
+      st.origin_local_x = pt.x
+      st.origin_local_y = pt.y
+      st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
       (st.handler)(PressIn)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
+      let pt = if st.has_drag_origin {
+        @CoreFoundation.CGPoint::new(
+          st.origin_local_x + (win_pt.x - st.origin_win_x),
+          st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
+        )
+      } else {
+        view.convert_layer_point_from_view(win_pt)
+      }
       if st.active && !st.cancelled {
         let now_in = point_in_press_rect(view, pt)
         if st.inside_press_rect && !now_in {
@@ -201,6 +238,14 @@ fn dispatch_interactive_mouse(
       (st.handler)(PointerMove(pt.x, pt.y, t))
     }
     _ => {
+      let pt = if st.has_drag_origin {
+        @CoreFoundation.CGPoint::new(
+          st.origin_local_x + (win_pt.x - st.origin_win_x),
+          st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
+        )
+      } else {
+        view.convert_layer_point_from_view(win_pt)
+      }
       let was_active = st.active
       let was_in = st.inside_press_rect
       let was_cancelled = st.cancelled
@@ -213,6 +258,7 @@ fn dispatch_interactive_mouse(
       st.inside_press_rect = false
       st.cancelled = false
       st.cleared_hover = false
+      st.has_drag_origin = false
       (st.handler)(PointerUp(pt.x, pt.y, t))
       let in_bounds = point_in_view_bounds(view, pt)
       if was_active && !was_cancelled {
@@ -242,26 +288,40 @@ fn dispatch_container_pan_mouse(
 ) -> Bool {
   let key = view.as_object().raw_ptr().addr()
   guard pan_container_handlers.get(key) is Some(st) else { return false }
-  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  let win_pt = ev.location_in_window()
   let t = ev.timestamp() * 1000.0
   match phase {
     0 => {
+      let pt = view.convert_layer_point_from_view(win_pt)
       if !st.active {
         st.active = true
         active_pan_container_count.val += 1
       }
+      st.origin_win_x = win_pt.x
+      st.origin_win_y = win_pt.y
+      st.origin_local_x = pt.x
+      st.origin_local_y = pt.y
+      st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
       if !st.active {
         return false
       }
+      let pt = @CoreFoundation.CGPoint::new(
+        st.origin_local_x + (win_pt.x - st.origin_win_x),
+        st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
+      )
       (st.handler)(PointerMove(pt.x, pt.y, t))
     }
     _ => {
       if !st.active {
         return false
       }
+      let pt = @CoreFoundation.CGPoint::new(
+        st.origin_local_x + (win_pt.x - st.origin_win_x),
+        st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
+      )
       st.active = false
       if active_pan_container_count.val > 0 {
         active_pan_container_count.val -= 1
@@ -308,6 +368,10 @@ fn container_overflow_hit_test(
   if view.is_hidden() {
     return None
   }
+  let pe = view.pointer_events()
+  if pe == @AppKit.PointerEvents::None_ {
+    return None
+  }
   let local_pt = view.convert_point_from_view(point, view?=view.superview())
   let b = view.bounds()
   let in_bounds = local_pt.x >= b.origin.x &&
@@ -315,7 +379,7 @@ fn container_overflow_hit_test(
     local_pt.y >= b.origin.y &&
     local_pt.y <= b.origin.y + b.size.height
   if !in_bounds {
-    if overflow_hit_views.is_empty() {
+    if pe == @AppKit.PointerEvents::BoxOnly || overflow_hit_views.is_empty() {
       return None
     }
     let key = view.as_object().raw_ptr().addr()
@@ -331,21 +395,23 @@ fn container_overflow_hit_test(
       return None
     }
   }
-  overflow_hit_subview_scans.val += 1
-  let subs = view.subviews()
-  let count = subs.len()
-  for i = count - 1; i >= 0; i = i - 1 {
-    let opt_sub : @AppKit.NSView? = subs.get_as(i)
-    match opt_sub {
-      Some(sub) =>
-        match sub.hit_test(local_pt) {
-          Some(hit) => return Some(hit)
-          None => ()
-        }
-      None => ()
+  if pe != @AppKit.PointerEvents::BoxOnly {
+    overflow_hit_subview_scans.val += 1
+    let subs = view.subviews()
+    let count = subs.len()
+    for i = count - 1; i >= 0; i = i - 1 {
+      let opt_sub : @AppKit.NSView? = subs.get_as(i)
+      match opt_sub {
+        Some(sub) =>
+          match sub.hit_test(local_pt) {
+            Some(hit) => return Some(hit)
+            None => ()
+          }
+        None => ()
+      }
     }
   }
-  if in_bounds {
+  if in_bounds && pe != @AppKit.PointerEvents::BoxNone {
     Some(view)
   } else {
     None
@@ -490,6 +556,12 @@ fn make_interactive_flipped_view(
     inside_press_rect: false,
     cancelled: false,
     cleared_hover: false,
+    has_drag_origin: false,
+    origin_win_x: 0.0,
+    origin_win_y: 0.0,
+    origin_local_x: 0.0,
+    origin_local_y: 0.0,
+    y_sign: -1.0,
   }
   if role_button {
     let ax = @AppKit.NSAccessibility::from_object(view.as_object())
