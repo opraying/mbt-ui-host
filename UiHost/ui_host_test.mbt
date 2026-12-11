@@ -306,3 +306,45 @@ test "class=\"hidden\" (DisplayNone) propagates visuals.view.hidden on transitio
   assert_eq(mock.visuals_of(box).unwrap().view.hidden, false)
   session.dispose()
 }
+
+///|
+test "text without an own or inherited colour keeps the platform default in both schemes" {
+  let mock = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  session.begin_batch()
+  let col = session.create_node(VStack)
+  let plain = session.create_node(Label)
+  // A class without a colour utility (the label still gets visuals).
+  session.set_class(plain, "text-sm")
+  session.set_prop(plain, Text("plain"))
+  session.set_prop(plain, TestId("plain"))
+  let tinted = session.create_node(VStack)
+  session.set_class(tinted, "text-red-500")
+  let inherited = session.create_node(Label)
+  session.set_class(inherited, "text-sm")
+  session.set_prop(inherited, Text("inherited"))
+  session.set_prop(inherited, TestId("inherited"))
+  session.insert_before(session.root_node().id, col)
+  session.insert_before(col, plain)
+  session.insert_before(col, tinted)
+  session.insert_before(tinted, inherited)
+  session.end_batch()
+  let plain_nid = mock.node_by_testid("plain").unwrap()
+  let inh_nid = mock.node_by_testid("inherited").unwrap()
+  // No root colour: backends fall back to labelColor / the GTK theme, which
+  // follow the scheme on their own.
+  let pv = mock.visuals_of(plain_nid).unwrap().text
+  assert_false(pv.color_explicit)
+  assert_eq(pv.color.a(), 0)
+  // An ancestor's colour is still inherited.
+  let iv = mock.visuals_of(inh_nid).unwrap().text
+  assert_true(iv.color.a() > 0 && iv.color.r() > iv.color.g())
+  // Contrast resolution uses the scheme's default text colour.
+  let (fg_light, _, _) = session.resolved_visual_colors(plain).unwrap()
+  assert_eq(fg_light.r(), 17)
+  session.set_dark_mode(true)
+  assert_eq(mock.visuals_of(plain_nid).unwrap().text.color.a(), 0)
+  let (fg_dark, _, _) = session.resolved_visual_colors(plain).unwrap()
+  assert_eq(fg_dark.r(), 245)
+  session.dispose()
+}

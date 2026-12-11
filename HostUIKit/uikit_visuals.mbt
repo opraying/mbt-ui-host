@@ -54,8 +54,16 @@ fn UIKitSurface::apply_node_chrome(
   } else if node.kind != TextField && node.kind != SearchField {
     match resolve_surface_uicolor(effective_surface) {
       Some(bg) => target.set_background_color(Some(bg))
-      None => target.set_background_color(Some(@UIKit.UIColor::clear_color()))
+      // Custom views (system views such as `text_area`, view plugins) own
+      // their background; a trait change must not clear it.
+      None =>
+        if !(node.kind is Custom(_)) {
+          target.set_background_color(Some(@UIKit.UIColor::clear_color()))
+        }
     }
+  }
+  if node.kind is Custom(_) && node.corner_radius <= 0.0 && !node.has_border {
+    return
   }
 
   let layer = target.layer()

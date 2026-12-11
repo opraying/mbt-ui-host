@@ -17,6 +17,20 @@ test "gtk_color_scheme_for reads prefer-dark and dark theme variants" {
 }
 
 ///|
+test "GTK_THEME overrides gtk-theme-name for the colour scheme" {
+  let dark = gtk_effective_theme_name("Adwaita", Some("Adwaita:dark"))
+  assert_eq(dark, "Adwaita:dark")
+  assert_eq(gtk_color_scheme_for(prefer_dark=false, theme_name=dark), Dark)
+  assert_eq(gtk_effective_theme_name("Adwaita", Some("")), "Adwaita")
+  assert_eq(gtk_effective_theme_name("Adwaita-dark", None), "Adwaita-dark")
+  assert_true(
+    gtk_theme_is_high_contrast(
+      gtk_effective_theme_name("Adwaita", Some("HighContrast")),
+    ),
+  )
+}
+
+///|
 test "gtk_theme_is_high_contrast detects HighContrast themes" {
   assert_true(gtk_theme_is_high_contrast("HighContrast"))
   assert_true(gtk_theme_is_high_contrast("HighContrastInverse"))

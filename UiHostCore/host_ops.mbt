@@ -424,6 +424,8 @@ pub fn decode_host_prop(name : String, val : HostPropValue) -> HostProp? {
         Some(insets) => Some(Padding(insets))
         None => None
       }
+    // A bare number (`padding: 12` from a guest) is the same inset on every side.
+    ("padding", Num(n)) => Some(Padding(Insets::all(n)))
     ("spacing", Num(n)) => Some(Spacing(n))
     ("grow", Bool(b)) => Some(Grow(b))
     ("flex_grow", Num(n)) => Some(FlexGrow(n))

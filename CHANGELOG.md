@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.49
+
+- Fix (`UiHost`): the root of the style cascade no longer inherits black text. Text without an own or inherited colour keeps `color_explicit = false` and a transparent colour, so backends fall back to the platform's scheme-aware default (`labelColor` on UIKit / AppKit, the GTK theme, …). Plain labels on iOS stayed black after switching to dark mode. Inherited colours (`text-*` on an ancestor) are unchanged. `resolved_visual_colors` uses the scheme's default text colour for such nodes.
+- Fix (`HostUIKit`): a trait change (dark / light) no longer clears the background and corner radius of custom views (system views such as `text_area`'s `UITextView`, view plugins) that have no surface; the text area lost its background after a dark → light round trip.
+- Fix (`HostGtk`): the colour scheme and high-contrast flag read `GTK_THEME` (`Adwaita:dark`, `Adwaita-dark`, `HighContrast`) when it is set, as GTK does, before `gtk-theme-name`.
+- Fix (`UiHostCore`): `decode_host_prop("padding", Num(n))` is `Padding(Insets::all(n))`. A numeric `padding` (`padding: 12` from a guest) was dropped, so containers and `glass_view` ignored it on every backend.
+
 ## 0.1.48
 
 - Fix (`HostMotionAppKit`): avoid resetting interactive scene `bool:*` / `number:*` / `choice:*` inputs back to stale unchanged props after a pointer click inside `MotionView` (`Live::bound_*` diff-guard + stop marking `live.dirty = true` on pointer events).

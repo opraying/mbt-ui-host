@@ -1911,6 +1911,9 @@ fn[Node] run_style_pass(
   root_live.children_pos_dirty = false
   let base_inherited : @FabricStyle.InheritedContext = {
     ..@FabricStyle.InheritedContext::default(),
+    // No root text colour: text without an own or inherited colour keeps the
+    // platform's scheme-aware default (labelColor, GTK theme, …).
+    text_color: @TailwindTokens.RgbaColor::transparent(),
     dark: style_state.dark,
     window_active: style_state.window_active,
     reduce_motion: style_state.reduce_motion,

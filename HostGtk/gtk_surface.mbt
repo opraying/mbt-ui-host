@@ -627,8 +627,9 @@ fn GtkSurface::sync_device_hub(self : GtkSurface) -> Unit {
 fn GtkSurface::sync_device_hub_env(self : GtkSurface) -> Unit {
   guard self.device_hub is Some(hub) else { return }
   let settings = @Gtk.Settings::get_for_display(self.root_box.display())
-  let theme_name = @LinuxRuntime.get_property_string(settings, "gtk-theme-name").unwrap_or(
-    "",
+  let theme_name = gtk_effective_theme_name(
+    @LinuxRuntime.get_property_string(settings, "gtk-theme-name").unwrap_or(""),
+    @GLib.getenv("GTK_THEME"),
   )
   hub.set_color_scheme(
     gtk_color_scheme_for(prefer_dark=settings.is_dark_mode(), theme_name~),
@@ -722,6 +723,16 @@ fn gtk_color_scheme_for(
     Dark
   } else {
     Light
+  }
+}
+
+///|
+/// The theme GTK styles with: `GTK_THEME` (`Adwaita:dark`, `Adwaita-dark`)
+/// overrides the `gtk-theme-name` setting when set.
+fn gtk_effective_theme_name(setting : String, env : String?) -> String {
+  match env {
+    Some(t) if !t.is_empty() => t
+    _ => setting
   }
 }
 

@@ -2356,6 +2356,7 @@ fn[Node] readonly_layout_style_for(
     (!live.class_name.is_empty() || live.chrome_override is Some(_)) {
     let base_inh : @FabricStyle.InheritedContext = {
       ..@FabricStyle.InheritedContext::default(),
+      text_color: @TailwindTokens.RgbaColor::transparent(),
       dark: style_state.dark,
       window_active: style_state.window_active,
       reduce_motion: style_state.reduce_motion,

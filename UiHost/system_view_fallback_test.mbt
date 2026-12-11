@@ -203,6 +203,27 @@ test "glass_view fallback: container keeps session children and a surface" {
 }
 
 ///|
+test "glass_view: a numeric padding prop insets its children" {
+  let mock = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  session.begin_batch()
+  let glass = session.create_node(Custom("glass_view"))
+  session.set_raw_prop(glass, "padding", Num(20.0))
+  let label = session.create_node(Label)
+  session.set_prop(label, Text("inside"))
+  session.insert_before(glass, label)
+  session.insert_before(session.root_node().id, glass)
+  session.end_batch()
+  session.flush()
+  let outer = mock.frame_of(session.host_node_of(glass).unwrap()).unwrap()
+  let inner = mock.frame_of(session.host_node_of(label).unwrap()).unwrap()
+  assert_eq(inner.x, 20.0)
+  assert_eq(inner.y, 20.0)
+  assert_eq(outer.h, inner.h + 40.0)
+  session.dispose()
+}
+
+///|
 test "system view fallback destroy releases spec-owned parts" {
   let (mock, session, id, _outer, _events) = mount_system_view("stepper", [])
   let before = mock.live_node_count()

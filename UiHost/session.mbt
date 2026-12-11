@@ -4438,18 +4438,17 @@ pub fn[Node] UiHostSession::resolved_visual_colors(
     }
     i -= 1
   }
+  let default_fg = if self.style_state.dark {
+    @TailwindTokens.RgbaColor::rgba(245, 245, 245, a=255)
+  } else {
+    @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
+  }
   let (raw_fg, opacity, chrome_mode) = match target.committed_visuals {
+    // No own or inherited colour: the platform default text colour.
+    Some(vis) if !vis.text.color_explicit && vis.text.color.a() == 0 =>
+      (default_fg, vis.view.opacity, vis.chrome_mode)
     Some(vis) => (vis.text.color, vis.view.opacity, vis.chrome_mode)
-    None =>
-      (
-        if self.style_state.dark {
-          @TailwindTokens.RgbaColor::rgba(245, 245, 245, a=255)
-        } else {
-          @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
-        },
-        1.0,
-        @FabricStyle.ChromeMode::Styled,
-      )
+    None => (default_fg, 1.0, @FabricStyle.ChromeMode::Styled)
   }
   let fg = composite_rgba_over(raw_fg, bg, opacity)
   Some((fg, bg, chrome_mode))
