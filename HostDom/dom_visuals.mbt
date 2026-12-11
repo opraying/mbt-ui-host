@@ -50,6 +50,16 @@ fn DomNativeSurface::apply_visuals(
       "translate(\{tr.tx}px, \{tr.ty}px) scale(\{tr.sx}, \{tr.sy}) rotate(\{tr.rotate_deg}deg)",
     )
   }
+  if self.motion_ops is None {
+    set_style_prop(
+      style,
+      "animation",
+      match visuals.animation {
+        Some(a) => a
+        None => ""
+      },
+    )
+  }
   set_style_prop(
     style,
     "pointerEvents",

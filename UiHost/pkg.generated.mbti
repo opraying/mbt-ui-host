@@ -130,6 +130,7 @@ pub fn[Node] UiHostSession::attach_anim_value(Self[Node], @UiHostCore.AnimValue)
 pub fn[Node] UiHostSession::audit_layout_tree(Self[Node], tolerance? : Double) -> LayoutAuditReport
 pub fn[Node] UiHostSession::begin_batch(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::blur_host_node(Self[Node], HostNode[Node]) -> Unit
+pub fn[Node] UiHostSession::cancel_motion_of(Self[Node], Int32) -> Unit
 pub fn[Node] UiHostSession::children_of(Self[Node], Int32) -> Array[Int32]
 pub fn[Node] UiHostSession::class_lists(Self[Node]) -> Array[String]
 pub fn[Node] UiHostSession::compute_fresh_layout_rects(Self[Node]) -> Map[Int32, @Taffy.Rect]

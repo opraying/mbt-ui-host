@@ -198,6 +198,38 @@ pub fn DomMotion::motion_ops(
       if curve.is_instant() {
         return
       }
+      if (self.resolve_element)(node_id, Opacity) is Some(el) {
+        el.remove_attribute("inert") catch {
+          _ => ()
+        }
+        el.remove_attribute("data-closed") catch {
+          _ => ()
+        }
+        el.remove_attribute("data-ending-style") catch {
+          _ => ()
+        }
+        el.set_attribute("data-open", "") catch {
+          _ => ()
+        }
+        el.set_attribute("data-starting-style", "") catch {
+          _ => ()
+        }
+        if @JsRuntime.has_animation_frame() {
+          ignore(
+            @JsRuntime.request_animation_frame(fn(_ts) {
+              el.remove_attribute("data-starting-style") catch {
+                _ => ()
+              }
+            }) catch {
+              _ => 0
+            },
+          )
+        } else {
+          el.remove_attribute("data-starting-style") catch {
+            _ => ()
+          }
+        }
+      }
       let (w, h) = self.node_size(node_id)
       let changes = @HostMotionCommon.build_presence_changes(
         w, h, effect, curve, true,
@@ -220,6 +252,23 @@ pub fn DomMotion::motion_ops(
         return false
       }
       self.retire_anims += 1
+      if (self.resolve_element)(node_id, Opacity) is Some(el) {
+        el.remove_attribute("data-open") catch {
+          _ => ()
+        }
+        el.remove_attribute("data-starting-style") catch {
+          _ => ()
+        }
+        el.set_attribute("data-closed", "") catch {
+          _ => ()
+        }
+        el.set_attribute("data-ending-style", "") catch {
+          _ => ()
+        }
+        el.set_attribute("inert", "") catch {
+          _ => ()
+        }
+      }
       self.lock_retiring_element(node_id)
       let invoked : Ref[Bool] = { val: false, }
       let accepted = self.backend.retire(node_id, changes, fn() {
@@ -243,6 +292,24 @@ pub fn DomMotion::motion_ops(
           }
       }
     },
-    cancel_node=fn(node_id) { self.backend.cancel(node_id) },
+    cancel_node=fn(node_id) {
+      if (self.resolve_element)(node_id, AffineTransform) is Some(el) {
+        el.set_style_property("animation", "")
+      }
+      self.backend.cancel(node_id)
+    },
+    sync_keyframe_animation=fn(node_id, raw_anim) {
+      guard (self.resolve_element)(node_id, AffineTransform) is Some(el) else {
+        return
+      }
+      match @HostMotionCommon.parse_tailwind_keyframe(raw_anim) {
+        Some(_) =>
+          match raw_anim {
+            Some(css) => el.set_style_property("animation", css)
+            None => el.set_style_property("animation", "")
+          }
+        None => el.set_style_property("animation", "")
+      }
+    },
   )
 }

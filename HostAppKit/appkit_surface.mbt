@@ -105,6 +105,10 @@ priv struct AppKitNode {
   mut paint_scroll_sub : @Objc2Runtime.Subscription?
   mut pointer_events : @AppKit.PointerEvents
   mut cursor_mode : @FabricStyle.CursorMode?
+  mut prop_cursor_mode : @FabricStyle.CursorMode?
+  mut visual_cursor_mode : @FabricStyle.CursorMode?
+  mut drag_cursor_mode : @FabricStyle.CursorMode?
+  mut zoom_enabled : Bool
   mut focus_ring_rad_set : Bool
   mut tab_index_override : Bool
   mut tab_index_focusable : Bool
@@ -367,6 +371,10 @@ fn make_base_node(
     paint_scroll_sub: None,
     pointer_events: @AppKit.PointerEvents::Auto,
     cursor_mode: None,
+    prop_cursor_mode: None,
+    visual_cursor_mode: None,
+    drag_cursor_mode: None,
+    zoom_enabled: false,
     focus_ring_rad_set: false,
     tab_index_override: false,
     tab_index_focusable: false,

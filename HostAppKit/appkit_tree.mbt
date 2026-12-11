@@ -1070,6 +1070,16 @@ fn AppKitSurface::destroy_node_inner(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_cursor(node.view, None)
+  set_view_drag_cursor(node.view, None)
+  set_view_zoom_handler(
+    if node.kind == Scroll {
+      node.content_view
+    } else {
+      node.view
+    },
+    None,
+  )
   set_view_has_overflow_hit(node.view, false)
   node.has_overflow_hit_descendant = false
   if node.user_scrolling && self.active_live_scrolls > 0 {
@@ -1196,6 +1206,16 @@ fn AppKitSurface::prepare_for_recycle(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_cursor(node.view, None)
+  set_view_drag_cursor(node.view, None)
+  set_view_zoom_handler(
+    if node.kind == Scroll {
+      node.content_view
+    } else {
+      node.view
+    },
+    None,
+  )
   set_view_has_overflow_hit(node.view, false)
   node.has_overflow_hit_descendant = false
   if !self.hovered_nodes.is_empty() {
@@ -1357,6 +1377,10 @@ fn AppKitSurface::prepare_for_recycle(
   node.paint_spec = None
   node.pointer_events = @AppKit.PointerEvents::Auto
   node.cursor_mode = None
+  node.prop_cursor_mode = None
+  node.visual_cursor_mode = None
+  node.drag_cursor_mode = None
+  node.zoom_enabled = false
   node.has_backdrop_blur = false
   node.backdrop_amounts = (0.0, 1.0)
   node.parent_id = -1

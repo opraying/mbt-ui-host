@@ -202,6 +202,10 @@ fn[Node] step_frame_animations(
   engine : LayoutEngine[Node],
   dt_ms : Double,
 ) -> Bool {
+  if host.motion is Some(_) {
+    engine.active_frame_anims.clear()
+    return false
+  }
   if engine.active_frame_anims.is_empty() {
     return false
   }
@@ -1350,6 +1354,33 @@ fn[Node] parent_unrounded_origin(
 }
 
 ///|
+/// Return the root-space screen origin `(ax, ay)` of `live`'s parent, accounting
+/// for both layout frames and any ancestor `Scroll` viewport offsets.
+fn[Node] parent_screen_origin(live : HostNode[Node]) -> (Double, Double) {
+  let mut ax = 0.0
+  let mut ay = 0.0
+  let mut at = live.parent
+  while at is Some(p) {
+    if p.id == 0 {
+      break
+    }
+    if p.kind == Scroll {
+      ax -= p.scroll_offset_x
+      ay -= p.scroll_offset_y
+    }
+    match p.last_frame {
+      Some(f) => {
+        ax += f.x
+        ay += f.y
+      }
+      None => ()
+    }
+    at = p.parent
+  }
+  (ax, ay)
+}
+
+///|
 fn[Node] parent_abs_origin(live : HostNode[Node]) -> (Double, Double) {
   let mut ax = 0.0
   let mut ay = 0.0
@@ -1459,10 +1490,11 @@ fn[Node] apply_rounded_frames_direct(
                 match engine.matched_exits.get(gid) {
                   Some(root_rect) => {
                     engine.matched_exits.remove(gid)
+                    let (scr_x, scr_y) = parent_screen_origin(live)
                     prev_frame = Some(
                       @Taffy.Rect::new(
-                        x=root_rect.x - parent_abs_x,
-                        y=root_rect.y - parent_abs_y,
+                        x=root_rect.x - scr_x,
+                        y=root_rect.y - scr_y,
                         w=root_rect.w,
                         h=root_rect.h,
                       ),

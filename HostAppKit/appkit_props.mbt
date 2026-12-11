@@ -1134,12 +1134,38 @@ fn AppKitSurface::set_prop_on_node(
           node.aria_selected = raw
           self.sync_node_accessibility(node)
         }
+      } else if ck == "cursor" {
+        node.prop_cursor_mode = @UiHostCore.parse_cursor_mode(raw)
+        sync_appkit_cursor(node)
+      } else if ck == "drag_cursor" {
+        node.drag_cursor_mode = @UiHostCore.parse_cursor_mode(raw)
+        sync_appkit_cursor(node)
       }
     CustomProp(ck, Bool(b)) =>
       if ck == "__window_drag" {
         set_view_window_drag(node.view, b)
       } else if ck == "__secure" {
         self.swap_text_field_secure(node, b)
+      } else if ck == "zoom_enabled" {
+        node.zoom_enabled = b
+        let zview = if node.kind == Scroll {
+          node.content_view
+        } else {
+          node.view
+        }
+        if b {
+          set_view_zoom_handler(
+            zview,
+            Some(fn(ev) {
+              match self.nodes.get(node_id) {
+                Some(n) => if !n.disabled { self.emit_event(node_id, ev) }
+                None => ()
+              }
+            }),
+          )
+        } else {
+          set_view_zoom_handler(zview, None)
+        }
       } else if ck == "aria-checked" || ck == "aria_checked" {
         let s = if b { "true" } else { "false" }
         if node.aria_checked != s {

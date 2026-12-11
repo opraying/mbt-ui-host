@@ -436,6 +436,9 @@ fn AppKitSurface::set_frame(
   if has_transform && size_changed {
     apply_node_transform(node)
   }
+  if size_changed && node.cursor_mode is Some(_) {
+    sync_appkit_cursor(node)
+  }
   if node.kind != Popover {
     if size_changed {
       sync_appkit_corner_radius(node, w, h)

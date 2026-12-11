@@ -382,6 +382,11 @@ pub fn default_reset_prop(key : String) -> HostProp? {
     "disabled" => Some(Disabled(false))
     "testid" => Some(TestId(""))
     "tooltip" => Some(Tooltip(""))
+    "cursor" | "custom:cursor" => Some(CustomProp("cursor", Str("")))
+    "drag_cursor" | "custom:drag_cursor" =>
+      Some(CustomProp("drag_cursor", Str("")))
+    "zoom_enabled" | "custom:zoom_enabled" =>
+      Some(CustomProp("zoom_enabled", Bool(false)))
     "rotate_deg" | "custom:rotate_deg" =>
       Some(CustomProp("rotate_deg", Num(0.0)))
     "custom:theme_scope" => Some(CustomProp("theme_scope", Str("")))
@@ -553,6 +558,9 @@ pub fn decode_host_prop(name : String, val : HostPropValue) -> HostProp? {
       Some(CustomProp("aria-selected", Str(s)))
     ("aria-selected" | "aria_selected", Bool(b)) =>
       Some(CustomProp("aria-selected", Str(if b { "true" } else { "false" })))
+    ("cursor", Str(s)) => Some(CustomProp("cursor", Str(s)))
+    ("drag_cursor", Str(s)) => Some(CustomProp("drag_cursor", Str(s)))
+    ("zoom_enabled", Bool(b)) => Some(CustomProp("zoom_enabled", Bool(b)))
     (k, v) if k.has_prefix("__") => Some(CustomProp(k, v))
     _ => None
   }
@@ -807,6 +815,7 @@ pub struct HostMotionOps[Node] {
   retire_node : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool
   presentation_frame : (Node) -> @Taffy.Rect?
   cancel_node : (Node) -> Unit
+  sync_keyframe_animation : (Node, String?) -> Unit
 }
 
 ///|
@@ -824,6 +833,7 @@ pub fn[Node] HostMotionOps::make(
   retire_node? : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool,
   presentation_frame? : (Node) -> @Taffy.Rect?,
   cancel_node? : (Node) -> Unit,
+  sync_keyframe_animation? : (Node, String?) -> Unit,
 ) -> HostMotionOps[Node] {
   {
     animate_frame,
@@ -834,6 +844,9 @@ pub fn[Node] HostMotionOps::make(
     retire_node: retire_node.unwrap_or(fn(_n, _fx, _tr, _done) { false }),
     presentation_frame: presentation_frame.unwrap_or(fn(_n) { None }),
     cancel_node: cancel_node.unwrap_or(fn(_n) { () }),
+    sync_keyframe_animation: sync_keyframe_animation.unwrap_or(fn(_n, _anim) {
+      ()
+    }),
   }
 }
 

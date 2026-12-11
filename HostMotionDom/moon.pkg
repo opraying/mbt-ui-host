@@ -3,6 +3,7 @@ import {
   "opraying/motion/MotionLower",
   "opraying/motion/MotionWaapi",
   "opraying/js/Dom",
+  "opraying/js/JsRuntime",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/HostDom",
   "opraying/ui-host/HostMotionCommon",

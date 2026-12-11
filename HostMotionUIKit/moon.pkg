@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/math",
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionLower",
   "opraying/motion/MotionCa",
@@ -6,6 +7,7 @@ import {
   "opraying/ui-host/HostUIKit",
   "opraying/ui-host/HostMotionCommon",
   "opraying/taffy/Taffy",
+  "opraying/objc2/Foundation",
   "opraying/objc2/QuartzCore",
 }
 

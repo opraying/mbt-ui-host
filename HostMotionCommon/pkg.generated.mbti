@@ -30,6 +30,8 @@ pub fn fit_media_rect(@Taffy.Rect, Double, Double, @UiHostCore.ImageFit) -> @Taf
 
 pub fn hero_flight(HeroThumb, @Taffy.Rect, Double, stage_corners? : CornerRadii4, stage_fit? : @UiHostCore.ImageFit, stage_clip? : @Taffy.Rect) -> HeroFlightBox
 
+pub fn parse_tailwind_keyframe(String?) -> TailwindKeyframeKind?
+
 pub fn rgba_sample(@TailwindTokens.RgbaColor) -> @MotionLower.Sample
 
 pub fn uniform_border_of(@TailwindTokens.BorderSides?) -> (Double, @MotionLower.Sample)?
@@ -107,6 +109,15 @@ pub(all) struct HeroThumb {
 pub fn HeroThumb::fly_to(Self, @Taffy.Rect, Double, stage_corners? : CornerRadii4, stage_fit? : @UiHostCore.ImageFit, stage_clip? : @Taffy.Rect) -> HeroFlightBox
 pub fn HeroThumb::make(rect~ : @Taffy.Rect, media_w~ : Double, media_h~ : Double, corners? : CornerRadii4, fit? : @UiHostCore.ImageFit, clip? : @Taffy.Rect) -> Self
 pub impl Show for HeroThumb
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TailwindKeyframeKind {
+  Spin
+  Pulse
+  Bounce
+  Ping
+}
+pub impl Show for TailwindKeyframeKind
 
 // Type aliases
 

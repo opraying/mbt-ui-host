@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.43
+
+- Feat (`UiHostCore`, `HostAppKit`, `HostDom`): add native `NSCursor` prop + `resetCursorRects` + `openHand`/`closedHand` drag cursor support (`cursor` / `drag_cursor` supporting both CSS tokens and AppKit names like `colResize` / `openHand` / `closedHand`), trackpad pinch (`magnifyWithEvent:`) & `Cmd+wheel` typed `ZoomGesture` forwarding (`zoom_enabled` + `HostEvent::zoom`, plus Web `wheel` parity in `HostDom`), and cross-process `IOSurface` ID publishing & zero-copy `CALayer` / `CAMetalLayer` / `MTLTexture` import helpers (`AppKitIOSurfacePublisher`, `AppKitSurface::publish_window_iosurface`, `present_iosurface_id_on_layer`, `import_iosurface_as_mtl_texture`, and `ui:custom:gpu` `iosurface_id` / `present_iosurface`).
+
+## 0.1.42
+
+- Consolidate animation stepping onto `opraying/motion`: replace the 8ms Euler loop in `UiHostCore/animation.mbt` (`AnimValue::step`) with exact closed-form `@MotionCore.Spring::motion`, add `spring_velocity_for_delta` / `anim_spring_with_velocity`, and enforce 0 main-thread frame/style stepping when `HostMotionOps` is attached.
+- Fix scroll-aware screen coordinate conversion (`parent_screen_origin`) for `presentation_frame_of` and cross-container `matched_geometry` inside `Scroll` containers (`UiHost/layout_engine.mbt`, `UiHost/session.mbt`), and expose `UiHostSession::cancel_motion_of`.
+- Extend `HostMotionOps` with `sync_keyframe_animation` (`animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-none`) across `HostMotionAppKit`, `HostMotionUIKit`, `HostMotionDom` (+ `@keyframes` in `HostDom/styles.mbt`), and `HostMotionSampler`.
+- Align `HostUIKit` / `HostMotionUIKit` (`bounds_mirror_layers_of`, `set_clock_origin`, retiring `set_user_interaction_enabled(false)` + `z_position(-100.0)`), `HostMotionDom` (`data-open`/`data-closed`/`data-starting-style`/`data-ending-style`/`inert`), and `HostMotionSampler` (`playback_rate`, `clock`/`advance_to`, `on_retire_start`).
+
 ## 0.1.41
 
 - Fix (`HostAppKit/controls.mbt`): capture `origin_win_x/y` + `origin_local_x/y` + `y_sign` on `mouseDown` (`phase == 0`) inside `dispatch_container_pan_mouse` and `dispatch_interactive_mouse` so moving/resizing dragged split dividers emits monotonic `PointerMove` deltas instead of feedback-cancelling against shifting `view` bounds.

@@ -90,3 +90,43 @@ test "UiMotionCommon build_presence_changes covers Fade, Grow, Pop, Slide" {
   assert_eq(slide_out.length(), 2)
   assert_true(slide_out[1].channel is AffineTransform)
 }
+
+///|
+test "UiMotionCommon parse_tailwind_keyframe and gesture velocity handoff" {
+  assert_eq(@HostMotionCommon.parse_tailwind_keyframe(None), None)
+  assert_eq(@HostMotionCommon.parse_tailwind_keyframe(Some("none")), None)
+  assert_eq(
+    @HostMotionCommon.parse_tailwind_keyframe(Some("spin 1s linear infinite")),
+    Some(Spin),
+  )
+  assert_eq(
+    @HostMotionCommon.parse_tailwind_keyframe(
+      Some("pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite"),
+    ),
+    Some(Pulse),
+  )
+  assert_eq(
+    @HostMotionCommon.parse_tailwind_keyframe(Some("bounce 1s infinite")),
+    Some(Bounce),
+  )
+  assert_eq(
+    @HostMotionCommon.parse_tailwind_keyframe(
+      Some("ping 1s cubic-bezier(0, 0, 0.2, 1) infinite"),
+    ),
+    Some(Ping),
+  )
+
+  let tr = @UiHostCore.anim_spring_with_velocity(
+    stiffness=280.0,
+    damping=24.0,
+    velocity_pts=600.0,
+    delta_pts=100.0,
+  )
+  let c = @HostMotionCommon.curve_of_transition(tr)
+  assert_false(c.is_instant())
+  // Positive initial velocity pushes early progress faster than zero velocity.
+  let c0 = @HostMotionCommon.curve_of_transition(
+    @UiHostCore.anim_spring(stiffness=280.0, damping=24.0, velocity=0.0),
+  )
+  assert_true(c.progress(0.02) > c0.progress(0.02))
+}

@@ -29,10 +29,211 @@ pub impl Show for UIKitMotionStats with fn output(self, logger) {
 pub struct UIKitMotion {
   surface : @HostUIKit.UIKitSurface?
   backend : @MotionCa.CABackend
+  priv mut mirror_clock_origin : Double?
   priv mut frame_anims : Int32
   priv mut visual_anims : Int32
   priv mut enter_anims : Int32
   priv mut retire_anims : Int32
+}
+
+///|
+fn ca_ns(s : String) -> @Foundation.NSString {
+  @Foundation.NSString::of(s)
+}
+
+///|
+fn ca_num(v : Double) -> @Foundation.NSNumber {
+  @Foundation.NSNumber::number_with_double(v)
+}
+
+///|
+fn ca_timing_fn(
+  x1 : Double,
+  y1 : Double,
+  x2 : Double,
+  y2 : Double,
+) -> @QuartzCore.CAMediaTimingFunction {
+  @QuartzCore.CAMediaTimingFunction::function_with_control_points(
+    x1, y1, x2, y2,
+  )
+}
+
+///|
+fn ca_linear_timing() -> @QuartzCore.CAMediaTimingFunction {
+  match @QuartzCore.k_ca_media_timing_function_linear() {
+    Some(name) => @QuartzCore.CAMediaTimingFunction::function_with_name(name)
+    None => ca_timing_fn(0.0, 0.0, 1.0, 1.0)
+  }
+}
+
+///|
+fn apply_tailwind_keyframe_to_layer(
+  layer : @QuartzCore.CALayer,
+  kind : @HostMotionCommon.TailwindKeyframeKind?,
+  clock_origin : Double?,
+) -> Unit {
+  let anim_key = ca_ns("tw.animate")
+  guard kind is Some(k) else {
+    layer.remove_animation_for_key(anim_key)
+    return
+  }
+  let ca_anim : @QuartzCore.CAAnimation = match k {
+    Spin => {
+      let basic = @QuartzCore.CABasicAnimation::animation_with_key_path(
+        Some(ca_ns("transform.rotation.z")),
+      )
+      basic.set_from_value(Some(ca_num(0.0).as_nsobject()))
+      basic.set_to_value(Some(ca_num(2.0 * @math.PI).as_nsobject()))
+      let ca = basic.as_caanimation()
+      ca.set_timing_function(Some(ca_linear_timing()))
+      let t = ca.as_camediatiming()
+      t.set_duration(1.0)
+      t.set_repeat_count(1.0e20)
+      ca
+    }
+    Pulse => {
+      let kf = @QuartzCore.CAKeyframeAnimation::animation_with_key_path(
+        Some(ca_ns("opacity")),
+      )
+      kf.set_values(
+        Some(
+          @Foundation.NSArray::from_objects([
+            ca_num(1.0).as_nsobject(),
+            ca_num(0.5).as_nsobject(),
+            ca_num(1.0).as_nsobject(),
+          ]),
+        ),
+      )
+      kf.set_key_times(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            ca_num(0.0),
+            ca_num(0.5),
+            ca_num(1.0),
+          ]),
+        ),
+      )
+      let ease = ca_timing_fn(0.4, 0.0, 0.6, 1.0)
+      kf.set_timing_functions(
+        Some(@Foundation.NSArrayOf::from_array([ease, ease])),
+      )
+      let ca = kf.as_caanimation()
+      let t = ca.as_camediatiming()
+      t.set_duration(2.0)
+      t.set_repeat_count(1.0e20)
+      ca
+    }
+    Bounce => {
+      let h = layer.bounds().size.height
+      let amp = if h > 0.0 { -0.25 * h } else { -6.0 }
+      let kf = @QuartzCore.CAKeyframeAnimation::animation_with_key_path(
+        Some(ca_ns("transform.translation.y")),
+      )
+      kf.set_values(
+        Some(
+          @Foundation.NSArray::from_objects([
+            ca_num(amp).as_nsobject(),
+            ca_num(0.0).as_nsobject(),
+            ca_num(amp).as_nsobject(),
+          ]),
+        ),
+      )
+      kf.set_key_times(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            ca_num(0.0),
+            ca_num(0.5),
+            ca_num(1.0),
+          ]),
+        ),
+      )
+      kf.set_timing_functions(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            ca_timing_fn(0.8, 0.0, 1.0, 1.0),
+            ca_timing_fn(0.0, 0.0, 0.2, 1.0),
+          ]),
+        ),
+      )
+      let ca = kf.as_caanimation()
+      let t = ca.as_camediatiming()
+      t.set_duration(1.0)
+      t.set_repeat_count(1.0e20)
+      ca
+    }
+    Ping => {
+      let ease = ca_timing_fn(0.0, 0.0, 0.2, 1.0)
+      let scale = @QuartzCore.CAKeyframeAnimation::animation_with_key_path(
+        Some(ca_ns("transform.scale")),
+      )
+      scale.set_values(
+        Some(
+          @Foundation.NSArray::from_objects([
+            ca_num(1.0).as_nsobject(),
+            ca_num(2.0).as_nsobject(),
+            ca_num(2.0).as_nsobject(),
+          ]),
+        ),
+      )
+      scale.set_key_times(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            ca_num(0.0),
+            ca_num(0.75),
+            ca_num(1.0),
+          ]),
+        ),
+      )
+      scale.set_timing_functions(
+        Some(@Foundation.NSArrayOf::from_array([ease, ca_linear_timing()])),
+      )
+      let op = @QuartzCore.CAKeyframeAnimation::animation_with_key_path(
+        Some(ca_ns("opacity")),
+      )
+      op.set_values(
+        Some(
+          @Foundation.NSArray::from_objects([
+            ca_num(1.0).as_nsobject(),
+            ca_num(0.0).as_nsobject(),
+            ca_num(0.0).as_nsobject(),
+          ]),
+        ),
+      )
+      op.set_key_times(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            ca_num(0.0),
+            ca_num(0.75),
+            ca_num(1.0),
+          ]),
+        ),
+      )
+      op.set_timing_functions(
+        Some(@Foundation.NSArrayOf::from_array([ease, ca_linear_timing()])),
+      )
+      let grp = @QuartzCore.CAAnimationGroup::animation()
+      grp.set_animations(
+        Some(
+          @Foundation.NSArrayOf::from_array([
+            scale.as_caanimation(),
+            op.as_caanimation(),
+          ]),
+        ),
+      )
+      let ca = grp.as_caanimation()
+      let t = ca.as_camediatiming()
+      t.set_duration(1.0)
+      t.set_repeat_count(1.0e20)
+      ca
+    }
+  }
+  ca_anim.set_removed_on_completion(false)
+  if clock_origin is Some(orig) {
+    ca_anim.as_camediatiming().set_begin_time(orig)
+  }
+  @QuartzCore.CATransaction::without_actions(fn() {
+    layer.add_animation(ca_anim, for_key=anim_key)
+  })
 }
 
 ///|
@@ -75,6 +276,7 @@ pub fn UIKitMotion::new(
   {
     surface: None,
     backend,
+    mirror_clock_origin: clock_origin,
     frame_anims: 0,
     visual_anims: 0,
     enter_anims: 0,
@@ -97,6 +299,7 @@ pub fn UIKitMotion::attach(
   let host : UIKitMotion = {
     surface: Some(surface),
     backend,
+    mirror_clock_origin: clock_origin,
     frame_anims: 0,
     visual_anims: 0,
     enter_anims: 0,
@@ -104,6 +307,17 @@ pub fn UIKitMotion::attach(
   }
   surface.set_motion_ops(Some(host.motion_ops()))
   host
+}
+
+///|
+/// Override or clear the frozen test clock origin for both the main backend
+/// and auxiliary `Bounds` mirror decoration layers (`None` = live window clock).
+pub fn UIKitMotion::set_clock_origin(
+  self : UIKitMotion,
+  clock_origin : Double?,
+) -> Unit {
+  self.mirror_clock_origin = clock_origin
+  self.backend.set_clock_origin(clock_origin)
 }
 
 ///|
@@ -151,6 +365,29 @@ pub fn UIKitMotion::motion_ops(
       if !changes.is_empty() {
         self.frame_anims += 1
         self.backend.apply(node_id, changes)
+        if self.surface is Some(surface) {
+          let bounds_changes = changes.filter(fn(ch) { ch.channel is Bounds })
+          if !bounds_changes.is_empty() {
+            let mirrors = surface.bounds_mirror_layers_of(node_id)
+            if !mirrors.is_empty() {
+              let mirror_backend = @MotionCa.CABackend::new(
+                fn(i, _ch) {
+                  let idx = i.to_int()
+                  if idx >= 0 && idx < mirrors.length() {
+                    Some(mirrors[idx])
+                  } else {
+                    None
+                  }
+                },
+                clock_origin?=self.mirror_clock_origin,
+                centered_anchor=true,
+              )
+              for idx in 0..<mirrors.length() {
+                mirror_backend.apply(idx, bounds_changes)
+              }
+            }
+          }
+        }
       }
     },
     animate_visuals=fn(node_id, prev_vis, next_vis, patch, tr) {
@@ -195,6 +432,12 @@ pub fn UIKitMotion::motion_ops(
       if changes.is_empty() {
         return false
       }
+      if self.surface is Some(surface) && surface.view_of(node_id) is Some(view) {
+        view.set_user_interaction_enabled(false)
+        @QuartzCore.CATransaction::without_actions(fn() {
+          view.layer().set_z_position(-100.0)
+        })
+      }
       let accepted = self.backend.retire(node_id, changes, finalize)
       if accepted {
         self.retire_anims += 1
@@ -207,6 +450,24 @@ pub fn UIKitMotion::motion_ops(
         None => None
       }
     },
-    cancel_node=fn(node_id) { self.backend.cancel(node_id) },
+    cancel_node=fn(node_id) {
+      if self.surface is Some(surface) &&
+        resolve_surface_layer(surface, node_id, AffineTransform) is Some(layer) {
+        layer.remove_animation_for_key(ca_ns("tw.animate"))
+      }
+      self.backend.cancel(node_id)
+    },
+    sync_keyframe_animation=fn(node_id, raw_anim) {
+      guard self.surface is Some(surface) else { return }
+      guard resolve_surface_layer(surface, node_id, AffineTransform)
+        is Some(layer) else {
+        return
+      }
+      apply_tailwind_keyframe_to_layer(
+        layer,
+        @HostMotionCommon.parse_tailwind_keyframe(raw_anim),
+        self.mirror_clock_origin,
+      )
+    },
   )
 }

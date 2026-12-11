@@ -7,6 +7,8 @@ import {
   "opraying/objc2/AVFoundation",
   "opraying/objc2/AppKit",
   "opraying/objc2/CoreGraphics",
+  "opraying/objc2/IOSurface",
+  "opraying/objc2/Metal",
   "opraying/objc2/Objc2Runtime",
   "opraying/objc2/QuartzCore",
   "opraying/objc2/WebKit",
@@ -24,9 +26,17 @@ pub fn bind_window_lifecycle(AppKitSurface, on_relayout~ : () -> Unit, on_dark_m
 
 pub fn configure_window_chrome(@AppKit.NSWindow, WindowChromeOptions) -> Unit
 
+pub fn import_iosurface_as_mtl_texture(@Metal.MTLDevice, UInt32, pixel_format? : @Metal.MTLPixelFormat) -> @Metal.MTLTexture?
+
+pub fn lookup_iosurface(UInt32) -> @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+
 pub fn make_vibrant_window(title~ : String, width? : Double, height? : Double, min_width? : Double, min_height? : Double, chromeless? : Bool, fit_screen? : Bool, material? : @AppKit.NSVisualEffectMaterial, chrome? : WindowChromeOptions) -> @AppKit.NSWindow
 
 pub fn mount_session(@AppKit.NSWindow, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (AppKitSurface) -> Unit) -> (AppKitSurface, @UiHost.UiHostSession[Int32])
+
+pub fn present_iosurface_id_on_layer(@QuartzCore.CALayer, UInt32, contents_gravity? : String) -> Bool
+
+pub fn publish_metal_texture_iosurface(@Metal.MTLTexture) -> UInt32?
 
 pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
@@ -70,8 +80,10 @@ pub struct AppKitGpuRegistry {
 }
 pub fn AppKitGpuRegistry::drawable_size_of(Self, Int32) -> (Double, Double)?
 pub fn AppKitGpuRegistry::has_device(Self) -> Bool
+pub fn AppKitGpuRegistry::iosurface_id_of(Self, Int32) -> UInt32
 pub fn AppKitGpuRegistry::metal_layer_of(Self, Int32) -> @QuartzCore.CAMetalLayer?
 pub fn AppKitGpuRegistry::node_count(Self) -> Int32
+pub fn AppKitGpuRegistry::present_iosurface_id(Self, Int32, UInt32, contents_gravity? : String) -> Bool
 pub fn AppKitGpuRegistry::set_surface_callbacks(Self, on_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 
 pub(all) struct AppKitGpuSurfaceEvent {
@@ -85,6 +97,30 @@ pub(all) struct AppKitGpuSurfaceEvent {
   scale : Double
   format : @UiGpu.GpuPixelFormat
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AppKitIOSurfaceFrame {
+  surface_id : UInt32
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  seed : UInt32
+}
+pub impl Show for AppKitIOSurfaceFrame
+
+pub struct AppKitIOSurfacePublisher {
+  // private fields
+}
+pub fn AppKitIOSurfacePublisher::dimensions(Self) -> (Int32, Int32)
+pub fn AppKitIOSurfacePublisher::dispose(Self) -> Unit
+pub fn AppKitIOSurfacePublisher::ensure_size(Self, Int32, Int32) -> UInt32?
+pub fn AppKitIOSurfacePublisher::iosurface(Self) -> @IOSurface.IOSurface?
+pub fn AppKitIOSurfacePublisher::new() -> Self
+pub fn AppKitIOSurfacePublisher::publish_bgra8(Self, Int32, Int32, Bytes) -> UInt32?
+pub fn AppKitIOSurfacePublisher::publish_rgba8(Self, Int32, Int32, Bytes) -> UInt32?
+pub fn AppKitIOSurfacePublisher::publish_window(Self, AppKitSurface) -> AppKitIOSurfaceFrame?
+pub fn AppKitIOSurfacePublisher::seed(Self) -> UInt32
+pub fn AppKitIOSurfacePublisher::surface_id(Self) -> UInt32
 
 pub struct AppKitSurface {
   // private fields
@@ -114,6 +150,7 @@ pub fn AppKitSurface::new(@AppKit.NSWindow) -> Self
 pub fn AppKitSurface::new_headless(width? : Double, height? : Double) -> Self
 pub fn AppKitSurface::node_by_testid(Self, String) -> Int32?
 pub fn AppKitSurface::press_key_testid(Self, String, String) -> Bool
+pub fn AppKitSurface::publish_window_iosurface(Self, AppKitIOSurfacePublisher) -> AppKitIOSurfaceFrame?
 pub fn AppKitSurface::register_view(Self, @AppKit.NSView) -> Int32
 pub fn AppKitSurface::root_nsview(Self) -> @AppKit.NSView
 pub fn AppKitSurface::scroll_testid(Self, String, Double, Double) -> Bool
@@ -133,6 +170,8 @@ pub fn AppKitSurface::vibrate_count(Self) -> Int32
 pub fn AppKitSurface::view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::window(Self) -> @AppKit.NSWindow
 pub fn AppKitSurface::window_key(Self) -> @UiHostCore.WindowKey
+pub fn AppKitSurface::zoom_node(Self, Int32, @UiHostCore.ZoomGesture) -> Bool
+pub fn AppKitSurface::zoom_testid(Self, String, @UiHostCore.ZoomGesture) -> Bool
 
 pub struct AppKitVideoRegistry {
   // private fields

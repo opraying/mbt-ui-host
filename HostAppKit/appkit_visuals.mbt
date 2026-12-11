@@ -1247,41 +1247,63 @@ fn map_pointer_events_mode(
 }
 
 ///|
+fn cursor_mode_to_nscursor(
+  cursor : @FabricStyle.CursorMode?,
+) -> @AppKit.NSCursor? {
+  match cursor {
+    None | Some(Auto) | Some(Default) => None
+    Some(Pointer) => Some(@AppKit.NSCursor::pointing_hand())
+    Some(Text) => Some(@AppKit.NSCursor::ibeam())
+    Some(NotAllowed) => Some(@AppKit.NSCursor::operation_not_allowed())
+    Some(Grab) | Some(Move) => Some(@AppKit.NSCursor::open_hand())
+    Some(Grabbing) => Some(@AppKit.NSCursor::closed_hand())
+    Some(EwResize) | Some(ColResize) =>
+      Some(@AppKit.NSCursor::resize_left_right())
+    Some(NsResize) | Some(RowResize) => Some(@AppKit.NSCursor::resize_up_down())
+    Some(NwseResize) => Some(@AppKit.NSCursor::frame_resize_nwse())
+    Some(NeswResize) => Some(@AppKit.NSCursor::frame_resize_nesw())
+    Some(Crosshair) => Some(@AppKit.NSCursor::crosshair())
+    Some(ZoomIn) => Some(@AppKit.NSCursor::zoom_in())
+    Some(ZoomOut) => Some(@AppKit.NSCursor::zoom_out())
+    Some(None_) => Some(@AppKit.NSCursor::invisible())
+    Some(Wait) | Some(Progress) | Some(Help) => Some(@AppKit.NSCursor::arrow())
+  }
+}
+
+///|
+fn sync_appkit_cursor(node : AppKitNode) -> Unit {
+  let effective = match node.prop_cursor_mode {
+    Some(c) => Some(c)
+    None => node.visual_cursor_mode
+  }
+  let effective_drag = match node.drag_cursor_mode {
+    Some(c) => Some(c)
+    None =>
+      match effective {
+        Some(Grab) => Some(Grabbing)
+        _ => None
+      }
+  }
+  node.cursor_mode = effective
+  set_view_cursor(node.view, cursor_mode_to_nscursor(effective))
+  set_view_drag_cursor(node.view, cursor_mode_to_nscursor(effective_drag))
+}
+
+///|
 fn apply_appkit_cursor_mode(
   node : AppKitNode,
   cursor : @FabricStyle.CursorMode?,
 ) -> Unit {
-  if node.cursor_mode == cursor {
+  if node.visual_cursor_mode == cursor &&
+    node.cursor_mode ==
+    (match node.prop_cursor_mode {
+      Some(c) => Some(c)
+      None => cursor
+    }) {
     return
   }
-  node.cursor_mode = cursor
-  match cursor {
-    None | Some(Auto) | Some(Default) => node.view.clear_cursor()
-    Some(Pointer) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::PointingHand)
-    Some(Text) => node.view.set_cursor_style(@AppKit.CursorStyle::IBeam)
-    Some(NotAllowed) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::OperationNotAllowed)
-    Some(Grab) | Some(Move) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::OpenHand)
-    Some(Grabbing) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::ClosedHand)
-    Some(EwResize) | Some(ColResize) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::ResizeLeftRight)
-    Some(NsResize) | Some(RowResize) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::ResizeUpDown)
-    Some(NwseResize) =>
-      node.view.set_cursor(@AppKit.NSCursor::frame_resize_nwse())
-    Some(NeswResize) =>
-      node.view.set_cursor(@AppKit.NSCursor::frame_resize_nesw())
-    Some(Crosshair) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::Crosshair)
-    Some(ZoomIn) => node.view.set_cursor_style(@AppKit.CursorStyle::ZoomIn)
-    Some(ZoomOut) => node.view.set_cursor_style(@AppKit.CursorStyle::ZoomOut)
-    Some(None_) => node.view.set_cursor_style(@AppKit.CursorStyle::Invisible)
-    Some(Wait) | Some(Progress) | Some(Help) =>
-      node.view.set_cursor_style(@AppKit.CursorStyle::Arrow)
-  }
+  node.visual_cursor_mode = cursor
+  sync_appkit_cursor(node)
 }
 
 ///|

@@ -333,6 +333,24 @@ pub fn UIKitSurface::set_motion_ops(
 }
 
 ///|
+/// Return distinct auxiliary decoration `CALayer`s (excluding `node.view.layer`)
+/// whose `bounds.size` should animate in lockstep with `node.view`'s `Bounds`
+/// FLIP transitions (e.g. `Popover` `content_view` layer).
+pub fn UIKitSurface::bounds_mirror_layers_of(
+  self : UIKitSurface,
+  node_id : Int32,
+) -> Array[@QuartzCore.CALayer] {
+  guard self.nodes.get(node_id) is Some(node) else { return [] }
+  let out : Array[@QuartzCore.CALayer] = []
+  let main_addr = node.view.layer().as_object().raw_ptr().addr()
+  let cv_layer = node.content_view.layer()
+  if cv_layer.as_object().raw_ptr().addr() != main_addr {
+    out.push(cv_layer)
+  }
+  out
+}
+
+///|
 /// Return the surface target `UIView` (where background, corner radius, and border
 /// visuals are applied) for `id`, if it exists.
 pub fn UIKitSurface::surface_view_of(

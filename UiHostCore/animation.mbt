@@ -252,6 +252,45 @@ pub fn anim_spring(
 }
 
 ///|
+/// Compute normalized spring velocity (`1/s`) from a gesture pointer velocity (`pts/sec`)
+/// and travel distance (`pts`) for seamless gesture-to-spring velocity handoff.
+pub fn spring_velocity_for_delta(
+  velocity_pts_per_sec : Double,
+  delta_pts : Double,
+) -> Double {
+  if delta_pts.abs() < 1.0e-3 {
+    0.0
+  } else {
+    let norm = velocity_pts_per_sec / delta_pts
+    if norm > 50.0 {
+      50.0
+    } else if norm < -50.0 {
+      -50.0
+    } else {
+      norm
+    }
+  }
+}
+
+///|
+/// Construct a damped harmonic spring transition inheriting a gesture's release velocity (`pts/sec`)
+/// normalized by the remaining travel `delta_pts`.
+pub fn anim_spring_with_velocity(
+  stiffness~ : Double = 180.0,
+  damping~ : Double = 22.0,
+  mass~ : Double = 1.0,
+  velocity_pts~ : Double = 0.0,
+  delta_pts~ : Double = 0.0,
+) -> AnimTransition {
+  anim_spring(
+    stiffness~,
+    damping~,
+    mass~,
+    velocity=spring_velocity_for_delta(velocity_pts, delta_pts),
+  )
+}
+
+///|
 priv enum ActiveAnim {
   Idle
   TimingRun(
@@ -273,6 +312,10 @@ priv enum ActiveAnim {
 ///|
 /// Per-session animation registry isolating active `AnimValue` instances,
 /// wakeups, and batched frame stepping across independent `UiHostSession`s.
+///
+/// Used solely for reactive scalar `AnimValue` bindings (`bind_opacity`, etc.).
+/// Layout, visual, presence, and matched-geometry transitions delegate through
+/// `HostMotionOps` (`opraying/motion`) with 0 main-thread stepping when attached.
 pub struct AnimRegistry {
   priv id : Int32
   priv active : Map[Int32, AnimValue]
@@ -838,22 +881,16 @@ pub fn AnimValue::step(self : AnimValue, dt_ms : Double) -> Bool {
       true
     }
     SpringRun(to~, stiffness~, damping~, mass~) => {
-      // Sub-step integration at <= 8ms slices for unconditionally stable high-stiffness springs.
-      let mut rem_s = dt_ms / 1000.0
-      let mut x = self.current
-      let mut v = self.vel
-      let max_step_s = 0.008
-      while rem_s > 0.0 {
-        let h = if rem_s > max_step_s { max_step_s } else { rem_s }
-        let force = -stiffness * (x - to) - damping * v
-        let acc = force / mass
-        v = v + acc * h
-        x = x + v * h
-        rem_s = rem_s - h
-      }
-      let disp_err = (x - to).abs()
-      let vel_err = v.abs()
-      if disp_err < 0.001 && vel_err < 0.001 {
+      // Exact closed-form harmonic oscillator step via `@MotionCore.Spring::motion`
+      // (identical across all damping regimes and time steps).
+      let sp = @MotionCore.Spring::new(stiffness~, damping~, mass~)
+      let (next_dx, next_v) = sp.motion(
+        self.current - to,
+        self.vel,
+        dt_ms / 1000.0,
+      )
+      let x = to + next_dx
+      if next_dx.abs() < 0.001 && next_v.abs() < 0.001 {
         self.state = Idle
         self.vel = 0.0
         self.unregister_active()
@@ -866,7 +903,7 @@ pub fn AnimValue::step(self : AnimValue, dt_ms : Double) -> Bool {
         }
         return false
       }
-      self.vel = v
+      self.vel = next_v
       self.write_value(x)
       true
     }

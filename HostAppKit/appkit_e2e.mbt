@@ -695,6 +695,45 @@ pub fn AppKitSurface::capture_window_png(
 }
 
 ///|
+/// Snapshot the live window content view into `publisher`'s global BGRA8
+/// `IOSurface` for zero-copy cross-process mirroring.
+pub fn AppKitSurface::publish_window_iosurface(
+  self : AppKitSurface,
+  publisher : AppKitIOSurfacePublisher,
+) -> AppKitIOSurfaceFrame? {
+  publisher.publish_window(self)
+}
+
+///|
+/// Programmatically dispatch a typed `ZoomGesture` to `node_id` when `zoom_enabled`
+/// is active and the node is enabled.
+pub fn AppKitSurface::zoom_node(
+  self : AppKitSurface,
+  node_id : Int32,
+  gesture : @UiHostCore.ZoomGesture,
+) -> Bool {
+  guard self.nodes.get(node_id) is Some(node) else { return false }
+  if node.disabled || !node.zoom_enabled {
+    return false
+  }
+  self.emit_event(node_id, @UiHostCore.HostEvent::zoom(gesture))
+  true
+}
+
+///|
+/// Programmatically dispatch a typed `ZoomGesture` to the node matching `testid`.
+pub fn AppKitSurface::zoom_testid(
+  self : AppKitSurface,
+  testid : String,
+  gesture : @UiHostCore.ZoomGesture,
+) -> Bool {
+  match self.node_by_testid(testid) {
+    Some(id) => self.zoom_node(id, gesture)
+    None => false
+  }
+}
+
+///|
 /// Capture the window exactly as WindowServer composites it (masks, per-layer
 /// shadows, backdrop blur / vibrancy, filters) into a Retina PNG at `path`.
 ///

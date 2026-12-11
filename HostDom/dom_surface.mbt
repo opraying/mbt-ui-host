@@ -30,6 +30,7 @@ priv struct DomNode {
   mut hidden : Bool
   mut layout_display : String
   mut hover_enabled : Bool
+  mut zoom_enabled : Bool
   mut pan_enabled : Bool
   mut pan_threshold : Double
   mut pointer_down_active : Bool
@@ -237,6 +238,7 @@ fn new_dom_node(
     hidden: false,
     layout_display: "",
     hover_enabled: false,
+    zoom_enabled: false,
     pan_enabled: false,
     pan_threshold: 10.0,
     pointer_down_active: false,
@@ -746,6 +748,19 @@ fn dom_pointer_event_coords_js(ev : @JsRuntime.Any) -> (Double, Double, Double) 
   let t : Double = @JsRuntime.from_any(raw.get_prop("2"))
   (x, y, t)
 }
+
+///|
+extern "js" fn dom_wheel_zoom_raw_js(ev : @JsRuntime.Any) -> @JsRuntime.Any =
+  #|(ev) => {
+  #|  if (!ev || !(ev.ctrlKey || ev.metaKey)) return null;
+  #|  if (typeof ev.preventDefault === "function") ev.preventDefault();
+  #|  const dy = typeof ev.deltaY === "number" && Number.isFinite(ev.deltaY) ? ev.deltaY : 0;
+  #|  const raw = -dy * 0.01;
+  #|  const delta = Math.max(-0.5, Math.min(0.5, raw));
+  #|  const x = typeof ev.clientX === "number" && Number.isFinite(ev.clientX) ? ev.clientX : 0;
+  #|  const y = typeof ev.clientY === "number" && Number.isFinite(ev.clientY) ? ev.clientY : 0;
+  #|  return [delta, x, y];
+  #|}
 
 ///|
 /// Attach a `@UiHostCore.HostDeviceHub` to this DOM surface so viewport dimensions,

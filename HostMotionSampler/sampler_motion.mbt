@@ -27,6 +27,10 @@ pub struct SamplerMotion {
   backend : @MotionUi.SamplerBackend
   priv resolve_size : ((Int32) -> (Double, Double))?
   priv resolve_frame : ((Int32) -> @Taffy.Rect?)?
+  priv on_retire_start : ((Int32) -> Unit)?
+  priv keyframe_anims : Map[Int32, String]
+  priv mut playback_rate_val : Double
+  priv mut clock_sec_val : Double
   priv mut frame_anims : Int32
   priv mut visual_anims : Int32
   priv mut enter_anims : Int32
@@ -36,16 +40,21 @@ pub struct SamplerMotion {
 ///|
 /// Construct a `SamplerMotion` bridge. Optionally supply `resolve_frame` (used
 /// as fallback for `presentation_frame` on nodes that have not animated yet,
-/// e.g. `matched_geometry` source views) and/or `resolve_size` for centered
-/// scale/rotation transforms.
+/// e.g. `matched_geometry` source views), `resolve_size` for centered
+/// scale/rotation transforms, and/or `on_retire_start` callback.
 pub fn SamplerMotion::new(
   resolve_size? : (Int32) -> (Double, Double),
   resolve_frame? : (Int32) -> @Taffy.Rect?,
+  on_retire_start? : (Int32) -> Unit,
 ) -> SamplerMotion {
   {
     backend: @MotionUi.SamplerBackend::new(),
     resolve_size,
     resolve_frame,
+    on_retire_start,
+    keyframe_anims: Map([]),
+    playback_rate_val: 1.0,
+    clock_sec_val: 0.0,
     frame_anims: 0,
     visual_anims: 0,
     enter_anims: 0,
@@ -84,13 +93,61 @@ fn SamplerMotion::node_size(
 }
 
 ///|
-/// Advance all active sampler tracks by `dt` seconds and return the merged
-/// zero-layout visual updates for this frame.
+/// Set the playback speed multiplier (`1.0` = normal, `0.35` = slow motion)
+/// applied to subsequent `step(dt)` calls on `self`.
+pub fn SamplerMotion::set_playback_rate(
+  self : SamplerMotion,
+  rate : Double,
+) -> Unit {
+  self.playback_rate_val = if rate > 0.0 { rate } else { 1.0 }
+}
+
+///|
+/// Return the current playback speed multiplier on `self`.
+pub fn SamplerMotion::playback_rate(self : SamplerMotion) -> Double {
+  self.playback_rate_val
+}
+
+///|
+/// Return the cumulative animation clock time in seconds on `self`.
+pub fn SamplerMotion::clock(self : SamplerMotion) -> Double {
+  self.clock_sec_val
+}
+
+///|
+/// Return the active Tailwind keyframe animation CSS string on `node_id`, if any.
+pub fn SamplerMotion::active_keyframe_animation(
+  self : SamplerMotion,
+  node_id : Int32,
+) -> String? {
+  self.keyframe_anims.get(node_id)
+}
+
+///|
+/// Advance all active sampler tracks by `dt * playback_rate` seconds and return
+/// the merged zero-layout visual updates for this frame.
 pub fn SamplerMotion::step(
   self : SamplerMotion,
   dt : Double,
 ) -> Array[@MotionUi.SampledUpdate] {
-  self.backend.step(dt)
+  let eff_dt = dt.max(0.0) * self.playback_rate_val
+  self.clock_sec_val += eff_dt
+  self.backend.step(eff_dt)
+}
+
+///|
+/// Deterministically advance `self` until `clock() == target_sec` (bypassing
+/// `playback_rate`) and return the merged updates.
+pub fn SamplerMotion::advance_to(
+  self : SamplerMotion,
+  target_sec : Double,
+) -> Array[@MotionUi.SampledUpdate] {
+  if target_sec <= self.clock_sec_val {
+    return []
+  }
+  let delta = target_sec - self.clock_sec_val
+  self.clock_sec_val = target_sec
+  self.backend.step(delta)
 }
 
 ///|
@@ -175,6 +232,9 @@ pub fn SamplerMotion::motion_ops(
       let accepted = self.backend.retire(node_id, changes, finalize)
       if accepted {
         self.retire_anims += 1
+        if self.on_retire_start is Some(cb) {
+          cb(node_id)
+        }
       }
       accepted
     },
@@ -188,6 +248,19 @@ pub fn SamplerMotion::motion_ops(
           }
       }
     },
-    cancel_node=fn(node_id) { self.backend.cancel(node_id) },
+    cancel_node=fn(node_id) {
+      self.keyframe_anims.remove(node_id)
+      self.backend.cancel(node_id)
+    },
+    sync_keyframe_animation=fn(node_id, raw_anim) {
+      match @HostMotionCommon.parse_tailwind_keyframe(raw_anim) {
+        Some(_) =>
+          match raw_anim {
+            Some(s) => self.keyframe_anims[node_id] = s
+            None => self.keyframe_anims.remove(node_id)
+          }
+        None => self.keyframe_anims.remove(node_id)
+      }
+    },
   )
 }

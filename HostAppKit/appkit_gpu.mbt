@@ -41,6 +41,8 @@ priv struct AppKitGpuState {
   size_cache : @QuartzCore.DrawableSizeCache
   has_device : Bool
   mut format : @UiGpu.GpuPixelFormat
+  mut contents_gravity : String
+  mut iosurface_id : UInt32
   mut handle : Int32
   mut prop_w : Double
   mut prop_h : Double
@@ -203,6 +205,45 @@ pub fn AppKitGpuRegistry::has_device(self : AppKitGpuRegistry) -> Bool {
 }
 
 ///|
+/// Return the currently mirrored `IOSurfaceID` for `host_node_id` (`0U` when none).
+pub fn AppKitGpuRegistry::iosurface_id_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> UInt32 {
+  match self.states.get(host_node_id) {
+    Some(st) => st.iosurface_id
+    None => 0U
+  }
+}
+
+///|
+/// Look up `surface_id` via `IOSurfaceLookup` and bind it zero-copy onto the
+/// `CAMetalLayer` registered for `host_node_id`.
+pub fn AppKitGpuRegistry::present_iosurface_id(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+  surface_id : UInt32,
+  contents_gravity? : String,
+) -> Bool {
+  guard self.states.get(host_node_id) is Some(st) else { return false }
+  match contents_gravity {
+    Some(g) => st.contents_gravity = g
+    None => ()
+  }
+  if present_iosurface_id_on_layer(
+      st.metal_layer.as_calayer(),
+      surface_id,
+      contents_gravity=st.contents_gravity,
+    ) {
+    st.iosurface_id = surface_id
+    true
+  } else {
+    st.iosurface_id = 0U
+    false
+  }
+}
+
+///|
 /// Update or install surface lifecycle callbacks on an already-registered
 /// `AppKitGpuRegistry` (intended for `caps_mount::GpuHost` wiring).
 pub fn AppKitGpuRegistry::set_surface_callbacks(
@@ -265,6 +306,8 @@ pub fn register_gpu_view(
           size_cache: @QuartzCore.DrawableSizeCache::new(),
           has_device,
           format: Bgra8Unorm,
+          contents_gravity: "resizeAspect",
+          iosurface_id: 0U,
           handle: -1,
           prop_w: 0.0,
           prop_h: 0.0,
@@ -315,6 +358,31 @@ pub fn register_gpu_view(
             st.metal_layer.set_framebuffer_only(b)
           CustomProp("presents_with_transaction", Bool(b)) =>
             st.metal_layer.set_presents_with_transaction(b)
+          CustomProp("contents_gravity", Str(g)) => {
+            let eff = if g.is_empty() { "resizeAspect" } else { g }
+            st.contents_gravity = eff
+            @QuartzCore.CATransaction::without_actions(fn() {
+              st.metal_layer.as_calayer().set_contents_gravity(eff)
+            })
+          }
+          CustomProp("iosurface_id", Num(n)) =>
+            if n > 0.0 {
+              let sid = n.to_int().reinterpret_as_uint()
+              if present_iosurface_id_on_layer(
+                  st.metal_layer.as_calayer(),
+                  sid,
+                  contents_gravity=st.contents_gravity,
+                ) {
+                st.iosurface_id = sid
+              } else {
+                st.iosurface_id = 0U
+              }
+            } else {
+              st.iosurface_id = 0U
+              @QuartzCore.CATransaction::without_actions(fn() {
+                st.metal_layer.as_calayer().set_contents(None)
+              })
+            }
           CustomProp("rgba", Bytes(bs)) => {
             let (w, h) = @UiGpu.gpu_effective_size(
               st.layout_w,
@@ -372,10 +440,13 @@ pub fn register_gpu_view(
             st.format = Bgra8Unorm
             st.metal_layer.set_pixel_format(to_mtl_pixel_format(Bgra8Unorm))
           }
-          "rgba" =>
+          "rgba" | "iosurface_id" => {
+            st.iosurface_id = 0U
             @QuartzCore.CATransaction::without_actions(fn() {
               st.metal_layer.as_calayer().set_contents(None)
             })
+          }
+          "contents_gravity" => st.contents_gravity = "resizeAspect"
           _ => ()
         }
       },
@@ -459,8 +530,29 @@ pub fn register_gpu_view(
               None => Err("failed to upload RGBA8 image to CAMetalLayer")
             }
           }
+          ("present_iosurface", Num(n)) =>
+            if n <= 0.0 {
+              st.iosurface_id = 0U
+              @QuartzCore.CATransaction::without_actions(fn() {
+                st.metal_layer.as_calayer().set_contents(None)
+              })
+              Ok(Bool(true))
+            } else {
+              let sid = n.to_int().reinterpret_as_uint()
+              if present_iosurface_id_on_layer(
+                  st.metal_layer.as_calayer(),
+                  sid,
+                  contents_gravity=st.contents_gravity,
+                ) {
+                st.iosurface_id = sid
+                Ok(Bool(true))
+              } else {
+                Err("failed to import IOSurface ID: \{sid}")
+              }
+            }
           ("clear", _) => {
             st.handle = -1
+            st.iosurface_id = 0U
             @QuartzCore.CATransaction::without_actions(fn() {
               st.metal_layer.as_calayer().set_contents(None)
             })

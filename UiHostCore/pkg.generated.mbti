@@ -22,6 +22,8 @@ pub fn anim_immediate() -> AnimTransition
 
 pub fn anim_spring(stiffness? : Double, damping? : Double, mass? : Double, velocity? : Double) -> AnimTransition
 
+pub fn anim_spring_with_velocity(stiffness? : Double, damping? : Double, mass? : Double, velocity_pts? : Double, delta_pts? : Double) -> AnimTransition
+
 pub fn anim_timing(duration_ms? : Double, easing? : Easing, delay_ms? : Double) -> AnimTransition
 
 pub fn date_from_wire_fields(Int32, Int32, Int32, Int32, Int32) -> Double?
@@ -90,6 +92,8 @@ pub fn normalize_hex_color(String) -> String?
 
 pub fn on_animation_wakeup(() -> Unit) -> () -> Unit
 
+pub fn parse_cursor_mode(String) -> @FabricStyle.CursorMode?
+
 pub fn parse_date_wire(String, String, base_ms? : Double) -> Double?
 
 pub fn parse_double_wire(StringView) -> Double?
@@ -105,6 +109,8 @@ pub fn remove_active_anim_registry(AnimRegistry) -> Unit
 pub fn resolve_platform_color(PlatformColor, ColorScheme) -> ColorToken
 
 pub fn spring_settle_ms(stiffness~ : Double, damping~ : Double, mass? : Double) -> Double
+
+pub fn spring_velocity_for_delta(Double, Double) -> Double
 
 pub fn stepper_index_of(Double, Double, Double, Double) -> Int32
 
@@ -431,6 +437,8 @@ pub(all) enum HostEvent {
   Pan(PanPhase, PanGesture)
   Custom(String, Array[HostPropValue])
 }
+pub fn HostEvent::as_zoom(Self) -> ZoomGesture?
+pub fn HostEvent::zoom(ZoomGesture) -> Self
 pub impl Show for HostEvent
 
 pub struct HostMotionOps[Node] {
@@ -440,8 +448,9 @@ pub struct HostMotionOps[Node] {
   retire_node : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool
   presentation_frame : (Node) -> @Taffy.Rect?
   cancel_node : (Node) -> Unit
+  sync_keyframe_animation : (Node, String?) -> Unit
 }
-pub fn[Node] HostMotionOps::make(animate_frame~ : (Node, @Taffy.Rect, @Taffy.Rect, AnimTransition) -> Unit, animate_visuals~ : (Node, @FabricStyle.NodeVisuals, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch, AnimTransition) -> Unit, animate_presence_enter? : (Node, PresenceEffect, AnimTransition) -> Unit, retire_node? : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool, presentation_frame? : (Node) -> @Taffy.Rect?, cancel_node? : (Node) -> Unit) -> Self[Node]
+pub fn[Node] HostMotionOps::make(animate_frame~ : (Node, @Taffy.Rect, @Taffy.Rect, AnimTransition) -> Unit, animate_visuals~ : (Node, @FabricStyle.NodeVisuals, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch, AnimTransition) -> Unit, animate_presence_enter? : (Node, PresenceEffect, AnimTransition) -> Unit, retire_node? : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool, presentation_frame? : (Node) -> @Taffy.Rect?, cancel_node? : (Node) -> Unit, sync_keyframe_animation? : (Node, String?) -> Unit) -> Self[Node]
 
 pub struct HostOps[Node] {
   root_node : () -> Node
@@ -866,6 +875,40 @@ pub(all) enum WrapMode {
 pub fn WrapMode::from_token(String) -> Self?
 pub fn WrapMode::to_token(Self) -> String
 pub impl Show for WrapMode
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ZoomGesture {
+  phase : ZoomPhase
+  source : ZoomSource
+  delta : Double
+  scale : Double
+  x : Double
+  y : Double
+}
+pub fn ZoomGesture::decode(String) -> Self?
+pub fn ZoomGesture::encode(Self) -> String
+pub fn ZoomGesture::make(phase? : ZoomPhase, source? : ZoomSource, delta~ : Double, scale? : Double, x? : Double, y? : Double) -> Self
+pub impl Show for ZoomGesture
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ZoomPhase {
+  Start
+  Move
+  End
+  Cancel
+}
+pub fn ZoomPhase::from_token(String) -> Self?
+pub fn ZoomPhase::to_token(Self) -> String
+pub impl Show for ZoomPhase
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ZoomSource {
+  Pinch
+  Wheel
+}
+pub fn ZoomSource::from_token(String) -> Self?
+pub fn ZoomSource::to_token(Self) -> String
+pub impl Show for ZoomSource
 
 // Type aliases
 

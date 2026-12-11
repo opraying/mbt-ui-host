@@ -312,6 +312,29 @@ fn DomNativeSurface::sync_tracked_listeners(
     0U
   let want_focus = (node.tracked_states & @UiHostCore.TRACKED_STATE_FOCUSED) !=
     0U
+  if node.zoom_enabled {
+    node.tracked_subs.push(
+      el.on("wheel", fn(ev) {
+        let raw = dom_wheel_zoom_raw_js(@JsRuntime.any(ev))
+        if !@JsRuntime.is_nullish(raw) {
+          let delta : Double = @JsRuntime.from_any(raw.get_prop("0"))
+          let x : Double = @JsRuntime.from_any(raw.get_prop("1"))
+          let y : Double = @JsRuntime.from_any(raw.get_prop("2"))
+          node.emit(
+            @UiHostCore.HostEvent::zoom(
+              @UiHostCore.ZoomGesture::make(
+                phase=Move,
+                source=Wheel,
+                delta~,
+                x~,
+                y~,
+              ),
+            ),
+          )
+        }
+      }),
+    )
+  }
   if want_hover {
     node.tracked_subs.push(
       el.on("pointerenter", fn(_ev) { node.emit(Hover(true)) }),

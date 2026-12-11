@@ -52,6 +52,200 @@ let pan_container_handlers : Map[Int64, PanContainerMouseState] = Map([])
 let active_pan_container_count : Ref[Int32] = { val: 0, }
 
 ///|
+let view_cursors : Map[Int64, @AppKit.NSCursor] = Map([])
+
+///|
+let view_drag_cursors : Map[Int64, @AppKit.NSCursor] = Map([])
+
+///|
+let view_zoom_handlers : Map[Int64, (@UiHostCore.HostEvent) -> Unit] = Map([])
+
+///|
+fn set_view_cursor(view : @AppKit.NSView, cursor : @AppKit.NSCursor?) -> Unit {
+  if cursor is None && view_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match cursor {
+    Some(c) => {
+      view_cursors[key] = c
+      view.set_cursor(c)
+    }
+    None => {
+      let had = view_cursors.contains(key)
+      view_cursors.remove(key)
+      if had {
+        view.clear_cursor()
+      }
+    }
+  }
+  match view.window() {
+    Some(win) => win.invalidate_cursor_rects_for_view(view)
+    None => ()
+  }
+}
+
+///|
+fn set_view_drag_cursor(
+  view : @AppKit.NSView,
+  cursor : @AppKit.NSCursor?,
+) -> Unit {
+  if cursor is None && view_drag_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match cursor {
+    Some(c) => view_drag_cursors[key] = c
+    None => view_drag_cursors.remove(key)
+  }
+}
+
+///|
+fn apply_reset_cursor_rects(view : @AppKit.NSView) -> Unit {
+  if view_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  guard view_cursors.get(key) is Some(cur) else { return }
+  if view.is_hidden() || view.pointer_events() == @AppKit.PointerEvents::None_ {
+    return
+  }
+  view.add_cursor_rect(view.bounds(), cursor=cur)
+}
+
+///|
+fn apply_active_drag_cursor(view : @AppKit.NSView) -> Unit {
+  if view_drag_cursors.is_empty() && view_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match view_drag_cursors.get(key) {
+    Some(c) => c.set()
+    None =>
+      match view_cursors.get(key) {
+        Some(c) => c.set()
+        None => ()
+      }
+  }
+}
+
+///|
+fn restore_cursor_after_drag(
+  view : @AppKit.NSView,
+  inside_bounds : Bool,
+) -> Unit {
+  if view_drag_cursors.is_empty() && view_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  if !view_drag_cursors.contains(key) && !view_cursors.contains(key) {
+    return
+  }
+  match view.window() {
+    Some(win) => win.invalidate_cursor_rects_for_view(view)
+    None => ()
+  }
+  if inside_bounds {
+    match view_cursors.get(key) {
+      Some(c) => {
+        c.set()
+        return
+      }
+      None => ()
+    }
+  }
+  @AppKit.NSCursor::arrow().set()
+}
+
+///|
+fn set_view_zoom_handler(
+  view : @AppKit.NSView,
+  handler : ((@UiHostCore.HostEvent) -> Unit)?,
+) -> Unit {
+  if handler is None && view_zoom_handlers.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match handler {
+    Some(cb) => view_zoom_handlers[key] = cb
+    None => view_zoom_handlers.remove(key)
+  }
+}
+
+///|
+fn nsevent_zoom_phase(ev : @AppKit.NSEvent) -> @UiHostCore.ZoomPhase {
+  let ph = ev.phase()
+  if ph.contains(@AppKit.NSEventPhase::began()) ||
+    ph.contains(@AppKit.NSEventPhase::may_begin()) {
+    Start
+  } else if ph.contains(@AppKit.NSEventPhase::ended()) {
+    End
+  } else if ph.contains(@AppKit.NSEventPhase::cancelled()) {
+    Cancel
+  } else {
+    Move
+  }
+}
+
+///|
+fn dispatch_view_magnify(view : @AppKit.NSView, ev : @AppKit.NSEvent) -> Bool {
+  if view_zoom_handlers.is_empty() {
+    return false
+  }
+  let key = view.as_object().raw_ptr().addr()
+  guard view_zoom_handlers.get(key) is Some(cb) else { return false }
+  let delta = ev.magnification()
+  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  let phase = nsevent_zoom_phase(ev)
+  cb(
+    @UiHostCore.HostEvent::zoom(
+      @UiHostCore.ZoomGesture::make(
+        phase~,
+        source=Pinch,
+        delta~,
+        x=pt.x,
+        y=pt.y,
+      ),
+    ),
+  )
+  true
+}
+
+///|
+fn dispatch_view_cmd_wheel(view : @AppKit.NSView, ev : @AppKit.NSEvent) -> Bool {
+  if !ev.modifier_flags().contains(@AppKit.NSEventModifierFlags::command()) {
+    return false
+  }
+  if view_zoom_handlers.is_empty() {
+    return false
+  }
+  let key = view.as_object().raw_ptr().addr()
+  guard view_zoom_handlers.get(key) is Some(cb) else { return false }
+  let raw_delta = if ev.has_precise_scrolling_deltas() {
+    ev.scrolling_delta_y() * 0.005
+  } else {
+    ev.scrolling_delta_y() * 0.05
+  }
+  let delta = raw_delta.clamp(min=-0.5, max=0.5)
+  let phase = nsevent_zoom_phase(ev)
+  if delta != 0.0 || phase != Move {
+    let pt = view.convert_layer_point_from_view(ev.location_in_window())
+    cb(
+      @UiHostCore.HostEvent::zoom(
+        @UiHostCore.ZoomGesture::make(
+          phase~,
+          source=Wheel,
+          delta~,
+          x=pt.x,
+          y=pt.y,
+        ),
+      ),
+    )
+  }
+  true
+}
+
+///|
 fn set_view_pan_handler(
   view : @AppKit.NSView,
   handler : ((@UiHostCore.HostEvent) -> Unit)?,
@@ -103,6 +297,7 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
         (st.handler)(PressOut)
       }
       (st.handler)(PointerCancel)
+      restore_cursor_after_drag(view, true)
     }
     _ => ()
   }
@@ -113,6 +308,7 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
         active_pan_container_count.val -= 1
       }
       (st.handler)(PointerCancel)
+      restore_cursor_after_drag(view, true)
     }
     _ => ()
   }
@@ -206,6 +402,7 @@ fn dispatch_interactive_mouse(
       st.origin_local_y = pt.y
       st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
       (st.handler)(PressIn)
+      apply_active_drag_cursor(view)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
@@ -235,6 +432,7 @@ fn dispatch_interactive_mouse(
           (st.handler)(PressIn)
         }
       }
+      apply_active_drag_cursor(view)
       (st.handler)(PointerMove(pt.x, pt.y, t))
     }
     _ => {
@@ -261,6 +459,7 @@ fn dispatch_interactive_mouse(
       st.has_drag_origin = false
       (st.handler)(PointerUp(pt.x, pt.y, t))
       let in_bounds = point_in_view_bounds(view, pt)
+      restore_cursor_after_drag(view, in_bounds)
       if was_active && !was_cancelled {
         let release_in = point_in_press_rect(view, pt)
         if !in_bounds {
@@ -302,6 +501,7 @@ fn dispatch_container_pan_mouse(
       st.origin_local_x = pt.x
       st.origin_local_y = pt.y
       st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
+      apply_active_drag_cursor(view)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
     1 => {
@@ -312,6 +512,7 @@ fn dispatch_container_pan_mouse(
         st.origin_local_x + (win_pt.x - st.origin_win_x),
         st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
       )
+      apply_active_drag_cursor(view)
       (st.handler)(PointerMove(pt.x, pt.y, t))
     }
     _ => {
@@ -327,6 +528,7 @@ fn dispatch_container_pan_mouse(
         active_pan_container_count.val -= 1
       }
       (st.handler)(PointerUp(pt.x, pt.y, t))
+      restore_cursor_after_drag(view, point_in_view_bounds(view, pt))
     }
   }
   true
@@ -464,6 +666,33 @@ fn make_interactive_flipped_view(
         .with_const_bool("mouseDownCanMoveWindow", false)
         |> @AppKit.NSView::on_hit_test(fn(v, pt) {
           container_overflow_hit_test(v, pt)
+        })
+        |> @AppKit.NSView::on_reset_cursor_rects(fn(v) {
+          apply_reset_cursor_rects(v)
+        })
+        |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_view_magnify(view, ev) {
+            if interactive_view_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "magnifyWithEvent:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_view_cmd_wheel(view, ev) {
+            if interactive_view_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "scrollWheel:",
+                Some(ev.as_object()),
+              )
+            }
+          }
         })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           if !dispatch_interactive_mouse(
@@ -605,6 +834,9 @@ fn make_interactive_flipped_view(
         _ => ()
       }
       interactive_view_handlers.remove(key)
+      view_cursors.remove(key)
+      view_drag_cursors.remove(key)
+      view_zoom_handlers.remove(key)
       match dealloc_slot.val {
         Some(d) => {
           dealloc_slot.val = None
@@ -682,6 +914,33 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         ).with_const_bool("isFlipped", true)
         |> @AppKit.NSView::on_hit_test(fn(v, pt) {
           container_overflow_hit_test(v, pt)
+        })
+        |> @AppKit.NSView::on_reset_cursor_rects(fn(v) {
+          apply_reset_cursor_rects(v)
+        })
+        |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_view_magnify(view, ev) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "magnifyWithEvent:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
+          let view = @AppKit.NSView::from_object(r.as_object())
+          if !dispatch_view_cmd_wheel(view, ev) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "scrollWheel:",
+                Some(ev.as_object()),
+              )
+            }
+          }
         })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())

@@ -80,6 +80,7 @@ pub struct UIKitSurface {
   // private fields
 }
 pub fn UIKitSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
+pub fn UIKitSurface::bounds_mirror_layers_of(Self, Int32) -> Array[@QuartzCore.CALayer]
 pub fn UIKitSurface::capture_window_png(Self, String) -> Bool
 pub fn UIKitSurface::click_testid(Self, String) -> Bool
 pub fn UIKitSurface::close(Self) -> Unit

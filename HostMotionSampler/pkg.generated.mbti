@@ -19,9 +19,14 @@ pub struct SamplerMotion {
   backend : @MotionUi.SamplerBackend
   // private fields
 }
+pub fn SamplerMotion::active_keyframe_animation(Self, Int32) -> String?
+pub fn SamplerMotion::advance_to(Self, Double) -> Array[@MotionUi.SampledUpdate]
+pub fn SamplerMotion::clock(Self) -> Double
 pub fn SamplerMotion::has_active(Self) -> Bool
 pub fn SamplerMotion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
-pub fn SamplerMotion::new(resolve_size? : (Int32) -> (Double, Double), resolve_frame? : (Int32) -> @Taffy.Rect?) -> Self
+pub fn SamplerMotion::new(resolve_size? : (Int32) -> (Double, Double), resolve_frame? : (Int32) -> @Taffy.Rect?, on_retire_start? : (Int32) -> Unit) -> Self
+pub fn SamplerMotion::playback_rate(Self) -> Double
+pub fn SamplerMotion::set_playback_rate(Self, Double) -> Unit
 pub fn SamplerMotion::stats(Self) -> SamplerMotionStats
 pub fn SamplerMotion::step(Self, Double) -> Array[@MotionUi.SampledUpdate]
 

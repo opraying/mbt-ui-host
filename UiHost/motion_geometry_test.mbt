@@ -178,3 +178,195 @@ test "retiring node clears TestId immediately and finalizes when parent is destr
 
   session.dispose()
 }
+
+///|
+test "compositor motion enforces 0-tick stepping, reduce_motion suppression, keyframe sync, and cancel_motion_of" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let frame_calls : Ref[Int32] = { val: 0, }
+  let visual_calls : Ref[Int32] = { val: 0, }
+  let enter_calls : Ref[Int32] = { val: 0, }
+  let retire_calls : Ref[Int32] = { val: 0, }
+  let cancelled : Array[Int32] = []
+  let keyframe_log : Array[(Int32, String?)] = []
+  mock.set_motion_ops(
+    Some(
+      @UiHostCore.HostMotionOps::make(
+        animate_frame=fn(_n, _from, _to, _tr) { frame_calls.val += 1 },
+        animate_visuals=fn(_n, _prev, _next, _patch, _tr) {
+          visual_calls.val += 1
+        },
+        animate_presence_enter=fn(_n, _fx, _tr) { enter_calls.val += 1 },
+        retire_node=fn(_n, _fx, _tr, _finalize) {
+          retire_calls.val += 1
+          true
+        },
+        presentation_frame=fn(node) { mock.frame_of(node) },
+        cancel_node=fn(node) { cancelled.push(node) },
+        sync_keyframe_animation=fn(node, anim) {
+          keyframe_log.push((node, anim))
+        },
+      ),
+    ),
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let card = session.create_node(VStack)
+  session.set_prop(card, Width(100.0))
+  session.set_prop(card, Height(40.0))
+  session.set_prop(
+    card,
+    ClassName("bg-blue-500 transition-all duration-200 animate-spin"),
+  )
+  session.set_prop(
+    card,
+    CustomProp(
+      "__motion_transition",
+      Str(@UiHostCore.anim_timing(duration_ms=150.0, easing=EaseOut).encode()),
+    ),
+  )
+  session.set_prop(card, CustomProp("__motion_layout", Bool(true)))
+  session.set_prop(card, CustomProp("__presence_enter", Str("fade")))
+  session.set_prop(card, CustomProp("__presence_exit", Str("fade")))
+  session.insert_before(session.root_node().id, card)
+  session.end_batch()
+  session.flush()
+
+  assert_false(session.has_active_animations())
+  assert_false(session.advance_frame_ms(16.0))
+  assert_eq(enter_calls.val, 1)
+  let card_host = session.host_node_of(card).unwrap()
+  assert_eq(keyframe_log, [(card_host, Some("spin 1s linear infinite"))])
+
+  // Visual + layout update stays 0-tick on main thread and delegates to compositor.
+  session.begin_batch()
+  session.configure_next_layout_animation(
+    @UiHostCore.LayoutAnimationConfig::ease_in_ease_out(duration_ms=180.0),
+  )
+  session.set_prop(card, Height(90.0))
+  session.set_prop(
+    card,
+    ClassName(
+      "bg-emerald-500 opacity-75 transition-all duration-200 animate-spin",
+    ),
+  )
+  session.end_batch()
+  session.flush()
+  assert_false(session.has_active_animations())
+  assert_eq(frame_calls.val, 1)
+  assert_eq(visual_calls.val, 1)
+
+  // cancel_motion_of forwards to HostMotionOps::cancel_node
+  session.cancel_motion_of(card)
+  assert_true(cancelled.contains(card_host))
+
+  // reduce_motion = true clears active keyframe animations and suppresses future compositor calls.
+  let frames_before_rm = frame_calls.val
+  let visuals_before_rm = visual_calls.val
+  session.set_reduce_motion(true)
+  assert_eq(keyframe_log[keyframe_log.length() - 1], (card_host, None))
+  session.begin_batch()
+  session.set_prop(card, Height(120.0))
+  session.set_prop(
+    card,
+    ClassName(
+      "bg-rose-500 opacity-50 transition-all duration-200 animate-pulse",
+    ),
+  )
+  session.destroy_node(card)
+  session.end_batch()
+  session.flush()
+  assert_eq(frame_calls.val, frames_before_rm)
+  assert_eq(visual_calls.val, visuals_before_rm)
+  assert_eq(retire_calls.val, 0)
+  session.dispose()
+}
+
+///|
+test "scroll container offsets presentation_frame_of and cross-container matched_geometry" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=500.0,
+    viewport_h=400.0,
+  )
+  let anim_calls : Array[(Int32, @Taffy.Rect, @Taffy.Rect)] = []
+  mock.set_motion_ops(
+    Some(
+      @UiHostCore.HostMotionOps::make(
+        animate_frame=fn(node, from_rect, to_rect, _tr) {
+          anim_calls.push((node, from_rect, to_rect))
+        },
+        animate_visuals=fn(_n, _prev, _next, _patch, _tr) { () },
+        presentation_frame=fn(node) { mock.frame_of(node) },
+      ),
+    ),
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  let scroller = session.create_node(Scroll)
+  session.set_prop(scroller, Width(240.0))
+  session.set_prop(scroller, Height(160.0))
+  let spacer = session.create_node(VStack)
+  session.set_prop(spacer, Width(240.0))
+  session.set_prop(spacer, Height(180.0))
+  let item_in_scroll = session.create_node(VStack)
+  session.set_prop(item_in_scroll, Width(100.0))
+  session.set_prop(item_in_scroll, Height(40.0))
+  session.set_prop(
+    item_in_scroll,
+    CustomProp("__matched_geometry", Str("hero-scroll")),
+  )
+  session.set_prop(item_in_scroll, ScrollOffsetY(0.0))
+  let target_box = session.create_node(VStack)
+  session.set_prop(target_box, Width(240.0))
+  session.set_prop(target_box, Height(80.0))
+
+  session.insert_before(session.root_node().id, root_col)
+  session.insert_before(root_col, scroller)
+  session.insert_before(scroller, spacer)
+  session.insert_before(scroller, item_in_scroll)
+  session.insert_before(root_col, target_box)
+  session.end_batch()
+  session.flush()
+
+  // Scroll down 120px: item_in_scroll was at content y=180, so visible root-space y must be 60.
+  session.begin_batch()
+  session.set_prop(scroller, ScrollOffsetY(120.0))
+  session.end_batch()
+  let abs_scrolled = session.presentation_frame_of(item_in_scroll).unwrap()
+  assert_eq(abs_scrolled.y, 60.0)
+
+  // Move matched_geometry node out of scrolled container into target_box (which sits at y=160).
+  anim_calls.clear()
+  session.begin_batch()
+  let item_out = session.create_node(VStack)
+  session.set_prop(item_out, Width(100.0))
+  session.set_prop(item_out, Height(40.0))
+  session.set_prop(
+    item_out,
+    CustomProp("__matched_geometry", Str("hero-scroll")),
+  )
+  session.set_prop(
+    item_out,
+    CustomProp(
+      "__matched_transition",
+      Str(@UiHostCore.anim_timing(duration_ms=200.0, easing=EaseOut).encode()),
+    ),
+  )
+  session.destroy_node(item_in_scroll)
+  session.insert_before(target_box, item_out)
+  session.end_batch()
+  session.flush()
+
+  let item_out_host = session.host_node_of(item_out).unwrap()
+  let matched = anim_calls.filter(fn(c) { c.0 == item_out_host })
+  assert_eq(matched.length(), 1)
+  // From visible y=60 into target_box at y=160 => local from_rect.y = 60 - 160 = -100.0.
+  assert_eq(matched[0].1.y, -100.0)
+  assert_eq(matched[0].2.y, 0.0)
+  session.dispose()
+}

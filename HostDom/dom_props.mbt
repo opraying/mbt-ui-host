@@ -556,6 +556,19 @@ fn DomNativeSurface::set_prop(
           )
         _ => ()
       }
+    CustomProp("cursor", Str(raw)) =>
+      set_style(
+        outer,
+        "cursor",
+        match @UiHostCore.parse_cursor_mode(raw) {
+          Some(cm) => cm.to_css()
+          None => ""
+        },
+      )
+    CustomProp("zoom_enabled", Bool(en)) => {
+      node.zoom_enabled = en
+      self.sync_tracked_listeners(node)
+    }
     PanAxis(_)
     | PanCapture(_)
     | PanCancelable(_)

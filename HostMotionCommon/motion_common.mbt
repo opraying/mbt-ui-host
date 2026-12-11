@@ -372,3 +372,48 @@ pub fn build_presence_changes(
   }
   out
 }
+
+///|
+/// Recognized Tailwind CSS keyframe animation preset (`animate-*`).
+#derive(Eq, Debug)
+pub(all) enum TailwindKeyframeKind {
+  Spin
+  Pulse
+  Bounce
+  Ping
+}
+
+///|
+pub impl Show for TailwindKeyframeKind with fn output(self, logger) {
+  logger.write_string(
+    match self {
+      Spin => "Spin"
+      Pulse => "Pulse"
+      Bounce => "Bounce"
+      Ping => "Ping"
+    },
+  )
+}
+
+///|
+/// Parse a resolved Tailwind `animation` CSS string (`"spin 1s linear infinite"`,
+/// `"pulse ..."`, `"bounce ..."`, `"ping ..."`, `"none"`) into a backend-neutral
+/// `TailwindKeyframeKind?`. Returns `None` for `"none"` or unrecognized values.
+pub fn parse_tailwind_keyframe(raw : String?) -> TailwindKeyframeKind? {
+  guard raw is Some(s) else { return None }
+  let trimmed = s.trim()
+  if trimmed.is_empty() || trimmed == "none" {
+    return None
+  }
+  if trimmed == "spin" || trimmed.has_prefix("spin ") {
+    Some(Spin)
+  } else if trimmed == "pulse" || trimmed.has_prefix("pulse ") {
+    Some(Pulse)
+  } else if trimmed == "bounce" || trimmed.has_prefix("bounce ") {
+    Some(Bounce)
+  } else if trimmed == "ping" || trimmed.has_prefix("ping ") {
+    Some(Ping)
+  } else {
+    None
+  }
+}

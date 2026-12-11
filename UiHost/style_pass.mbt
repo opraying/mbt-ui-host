@@ -579,6 +579,7 @@ priv struct StyleState[Node] {
       @UiHostCore.AnimTransition,
     ),
   ]
+  pending_motion_keyframes : Array[(HostNode[Node], String?)]
   z_dirty_parents : Array[HostNode[Node]]
   mut dark : Bool
   mut window_active : Bool
@@ -616,6 +617,7 @@ fn[Node] StyleState::new(
     animated_overrides: Map([]),
     pending_visual_applies: [],
     pending_motion_visuals: [],
+    pending_motion_keyframes: [],
     z_dirty_parents: [],
     dark,
     window_active,
@@ -702,6 +704,20 @@ fn[Node] finalize_pending_visuals(
           let (live, prev_vis, next_vis, patch, tr) = item
           if !live.disposed {
             (m.animate_visuals)(live.node, prev_vis, next_vis, patch, tr)
+          }
+        }
+      None => ()
+    }
+  }
+  if !style_state.pending_motion_keyframes.is_empty() {
+    let pending_kf = style_state.pending_motion_keyframes.copy()
+    style_state.pending_motion_keyframes.clear()
+    match host.motion {
+      Some(m) =>
+        for item in pending_kf {
+          let (live, anim_opt) = item
+          if !live.disposed {
+            (m.sync_keyframe_animation)(live.node, anim_opt)
           }
         }
       None => ()
@@ -1413,6 +1429,17 @@ fn[Node] resolve_single_styled_node(
       _ => ()
     }
   }
+  if host.motion is Some(_) {
+    let desired_kf : String? = if style_state.reduce_motion {
+      None
+    } else {
+      effective_visuals.animation
+    }
+    if live.active_keyframe_anim != desired_kf {
+      live.active_keyframe_anim = desired_kf
+      style_state.pending_motion_keyframes.push((live, desired_kf))
+    }
+  }
   let next_layout : @Taffy.LayoutStyle? = if self_styled {
     Some(resolved.layout)
   } else {
@@ -1918,6 +1945,10 @@ fn[Node] step_style_transitions(
   nodes_by_id : Map[Int32, HostNode[Node]],
   dt_ms : Double,
 ) -> Bool {
+  if host.motion is Some(_) {
+    style_state.transitions.clear()
+    return false
+  }
   if !style_state.transitions.has_active() {
     return false
   }

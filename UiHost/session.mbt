@@ -39,6 +39,7 @@ pub struct HostNode[Node] {
   mut tracked_states : UInt32
   mut resolved_layout : @Taffy.LayoutStyle?
   mut committed_visuals : @FabricStyle.NodeVisuals?
+  priv mut active_keyframe_anim : String?
   mut last_node_inherited : @FabricStyle.InheritedContext?
   mut last_child_inherited : @FabricStyle.InheritedContext?
   mut last_pos_mask : UInt32
@@ -385,6 +386,7 @@ pub fn[Node] UiHostSession::new(
     tracked_states: 0U,
     resolved_layout: None,
     committed_visuals: None,
+    active_keyframe_anim: None,
     last_node_inherited: None,
     last_child_inherited: None,
     last_pos_mask: 0U,
@@ -780,8 +782,13 @@ pub fn[Node] UiHostSession::has_active_animations(
   if self.disposed.val {
     return false
   }
-  if self.anim_registry.has_active() ||
-    self.style_state.transitions.has_active() {
+  if self.anim_registry.has_active() {
+    return true
+  }
+  if self.host.motion is Some(_) {
+    return false
+  }
+  if self.style_state.transitions.has_active() {
     return true
   }
   match self.layout_driver {
@@ -1684,7 +1691,7 @@ fn[Node] UiHostSession::run_single_commit_pass(
   sync_z_order_parents(self.host, self.style_state)
   self.style_state.pending_tx_anim = None
   let t_sty1 = (self.now_us)()
-  if self.style_state.transitions.has_active() {
+  if self.host.motion is None && self.style_state.transitions.has_active() {
     self.schedule_anim_tick()
   }
   let prev_passes = self.current_layout_passes()
@@ -1694,7 +1701,7 @@ fn[Node] UiHostSession::run_single_commit_pass(
       if tx_for_commit is Some(_) {
         (d.set_pending_tx_anim)(tx_for_commit)
       }
-      if (d.sync_and_layout)(self.root_live) {
+      if (d.sync_and_layout)(self.root_live) && self.host.motion is None {
         self.schedule_anim_tick()
       }
       // B-P1-17: finalize deferred visuals & compositor visual animations AFTER
@@ -2046,6 +2053,7 @@ pub fn[Node] UiHostSession::create_host_node(
     tracked_states: 0U,
     resolved_layout: None,
     committed_visuals: None,
+    active_keyframe_anim: None,
     last_node_inherited: None,
     last_child_inherited: None,
     last_pos_mask: 0U,
@@ -2265,8 +2273,13 @@ fn[Node] record_engine_matched_exits(
       Some(lr) => (parent_abs_x + lr.x, parent_abs_y + lr.y)
       None => (parent_abs_x, parent_abs_y)
     }
+    let (scroll_x, scroll_y) = if cur.kind == Scroll {
+      (next_abs_x - cur.scroll_offset_x, next_abs_y - cur.scroll_offset_y)
+    } else {
+      (next_abs_x, next_abs_y)
+    }
     for child in cur.children {
-      record_engine_matched_exits(m, d, child, next_abs_x, next_abs_y)
+      record_engine_matched_exits(m, d, child, scroll_x, scroll_y)
     }
   }
 }
@@ -2280,7 +2293,7 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   self.host_dirty = true
   let child_parent_origin = if child.host_view_alive &&
     !self.style_state.reduce_motion {
-    Some(parent_abs_origin(child))
+    Some(parent_screen_origin(child))
   } else {
     None
   }
@@ -2398,7 +2411,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   }
   match self.layout_driver {
     Some(d) => {
-      let (ax, ay) = parent_abs_origin(live)
+      let (ax, ay) = parent_screen_origin(live)
       record_engine_matched_exits(m, d, live, ax, ay)
     }
     None => ()
@@ -4025,6 +4038,7 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
     live.last_scroll_size = None
     live.last_popover_size = None
     live.committed_visuals = None
+    live.active_keyframe_anim = None
     live.z_order_dirty = false
     live.has_custom_z_order = false
     live.native_child_order.clear()
@@ -4221,6 +4235,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
   self.style_state.animated_overrides.clear()
   self.style_state.pending_visual_applies.clear()
   self.style_state.pending_motion_visuals.clear()
+  self.style_state.pending_motion_keyframes.clear()
   self.style_state.z_dirty_parents.clear()
   self.style_state.focus_within_tracked_count = 0
   // B-P0-09: blur and clear all active interaction pointers before teardown.
@@ -4461,10 +4476,28 @@ pub fn[Node] UiHostSession::presentation_frame_of(
   }
   match (self.layout_driver, local_rect) {
     (Some(_), Some(r)) => {
-      let (ax, ay) = parent_abs_origin(live)
+      let (ax, ay) = parent_screen_origin(live)
       Some(@Taffy.Rect::new(x=r.x + ax, y=r.y + ay, w=r.w, h=r.h))
     }
     (_, rect) => rect
+  }
+}
+
+///|
+/// Cancel all active compositor animations on `node_id`, if a `HostMotionOps`
+/// backend is attached.
+pub fn[Node] UiHostSession::cancel_motion_of(
+  self : UiHostSession[Node],
+  node_id : Int32,
+) -> Unit {
+  guard !self.disposed.val else { return }
+  guard self.nodes_by_id.get(node_id) is Some(live) else { return }
+  if live.disposed || !live.host_view_alive {
+    return
+  }
+  match self.host.motion {
+    Some(m) => (m.cancel_node)(live.node)
+    None => ()
   }
 }
 
