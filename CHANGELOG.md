@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.51
+
+- Fix (`HostMotionDom`): draw `Rect`, `Ellipse`, `Text`, and `clip` regions in `[0, w] x [0, h]` relative to `n.world` (which already applies `Matrix::translate(-anchor.0 * size.0, -anchor.1 * size.1)` in `MotionCore/frame.mbt`), removing the double-anchor shift so pills, switches, timers, and text align 1-to-1 with `HostMotionAppKit`.
+
 ## 0.1.50
 
 - Fix (`HostMotionDom`): composite `mask_of` nodes via scratch offscreen `<canvas>` (`source-over` mask alpha followed by `source-in` target draw), so masked vector scenes such as gradient progress rings render identically to CoreAnimation.

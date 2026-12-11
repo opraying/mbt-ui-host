@@ -771,8 +771,6 @@ fn dom_draw_node(
 ) -> Unit {
   let w = n.size.0
   let h = n.size.1
-  let bx = -n.anchor.0 * w
-  let by = -n.anchor.1 * h
   let m = n.world
   ignore(ctx.save() catch { _ => () })
   ignore(ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f) catch { _ => () })
@@ -790,14 +788,14 @@ fn dom_draw_node(
       let r = @MotionCore.clamp_radius(w, h, n.radius)
       if r > 0.0 {
         ignore(
-          ctx.round_rect(bx, by, w, h, radii=@JsRuntime.any(r)) catch {
-            _ => ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+          ctx.round_rect(0.0, 0.0, w, h, radii=@JsRuntime.any(r)) catch {
+            _ => ignore(ctx.rect(0.0, 0.0, w, h) catch { _ => () })
           },
         )
       } else {
-        ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+        ignore(ctx.rect(0.0, 0.0, w, h) catch { _ => () })
       }
-      if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+      if dom_make_fill_style(ctx, n.fill, n.tint, 0.0, 0.0, w, h) is Some(fs) {
         ctx.set_fill_style(fs)
         ignore(ctx.fill() catch { _ => () })
       }
@@ -806,12 +804,12 @@ fn dom_draw_node(
       }
     }
     Ellipse => {
-      let cx = bx + w * 0.5
-      let cy = by + h * 0.5
+      let cx = w * 0.5
+      let cy = h * 0.5
       let rx = w * 0.5
       let ry = h * 0.5
       if rx > 0.0 && ry > 0.0 {
-        if dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+        if dom_make_fill_style(ctx, n.fill, n.tint, 0.0, 0.0, w, h) is Some(fs) {
           ignore(ctx.begin_path() catch { _ => () })
           ignore(
             ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, @math.PI * 2.0) catch {
@@ -874,7 +872,7 @@ fn dom_draw_node(
     }
     Text(style) =>
       if !n.content.is_empty() &&
-        dom_make_fill_style(ctx, n.fill, n.tint, bx, by, w, h) is Some(fs) {
+        dom_make_fill_style(ctx, n.fill, n.tint, 0.0, 0.0, w, h) is Some(fs) {
         ctx.set_fill_style(fs)
         let wt = style.weight.round().to_int().clamp(min=100, max=900)
         ctx.set_font(
@@ -889,11 +887,7 @@ fn dom_draw_node(
         ctx.set_text_align(align_enum)
         ctx.set_text_baseline(Middle)
         ignore(
-          ctx.fill_text(
-            n.content,
-            (ax_ratio - n.anchor.0) * w,
-            (0.5 - n.anchor.1) * h,
-          ) catch {
+          ctx.fill_text(n.content, ax_ratio * w, 0.5 * h) catch {
             _ => ()
           },
         )
@@ -1033,8 +1027,6 @@ fn MotionHost::render_live(
     }
     let w = n.size.0
     let h = n.size.1
-    let bx = -n.anchor.0 * w
-    let by = -n.anchor.1 * h
     let m = n.world
     if n.clip && (n.kind is Group || n.kind is Rect) {
       ignore(ctx.save() catch { _ => () })
@@ -1043,12 +1035,12 @@ fn MotionHost::render_live(
       let r = @MotionCore.clamp_radius(w, h, n.radius)
       if r > 0.0 {
         ignore(
-          ctx.round_rect(bx, by, w, h, radii=@JsRuntime.any(r)) catch {
-            _ => ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+          ctx.round_rect(0.0, 0.0, w, h, radii=@JsRuntime.any(r)) catch {
+            _ => ignore(ctx.rect(0.0, 0.0, w, h) catch { _ => () })
           },
         )
       } else {
-        ignore(ctx.rect(bx, by, w, h) catch { _ => () })
+        ignore(ctx.rect(0.0, 0.0, w, h) catch { _ => () })
       }
       ignore(ctx.clip() catch { _ => () })
       // Restore scene transform while preserving the clipped region in device space.
