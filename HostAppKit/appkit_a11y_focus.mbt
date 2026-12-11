@@ -229,6 +229,10 @@ fn is_native_control_kind(kind : @UiHostCore.NativeKind) -> Bool {
     | Image
     | Label
     | Paragraph => true
+    // Custom views (`define_view`) are real AppKit controls that own their
+    // accessibility (e.g. NSSwitch title -> accessibility label); the ARIA
+    // pass must not reset what the view itself set.
+    Custom(_) => true
     _ => false
   }
 }

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.22
+
+- Fix: `HostAppKit` ARIA sync no longer resets the accessibility label / role / element flag of `Custom(_)` views; `define_view` controls own their accessibility (e.g. a custom `NSSwitch` exposes its title as the accessibility label).
+
 ## 0.1.21
 
 - `UiGuest`: `HostGuestUi::create` routes every non-`ui:` tag to the `ComponentHost` (bare component names such as `Dialog`, namespaced `acme:Counter`); the `kit:` prefix is no longer special. The component host owns naming validation (ui-native rejects `kit:`). Part of the Component Authoring wire switch (spec §5.3).
