@@ -345,3 +345,136 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
 
   session.dispose()
 }
+
+///|
+test "UiHost HostNode caches leaf_measure and leaf_baseline across repeated Taffy probes and invalidates on content change" {
+  let next_id : Ref[Int32] = { val: 1 }
+  let measure_calls : Ref[Int32] = { val: 0 }
+  let baseline_calls : Ref[Int32] = { val: 0 }
+  let host = @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(_kind) {
+      let id = next_id.val
+      next_id.val += 1
+      id
+    },
+    insert_before=fn(_p, _c, _b) { () },
+    detach_node=fn(_id) { () },
+    destroy_node=fn(_id) { () },
+    set_prop=fn(_id, _p) { () },
+    set_listener=fn(_id, _l) { () },
+    run_host_effect=fn(_k, _t, _a) { "" },
+    set_window_title=fn(_t) { () },
+    schedule_flush=fn(_cb) { () },
+    schedule_frame=fn(_cb) { () },
+    commit=fn() { () },
+    engine_layout=true,
+    viewport_size=fn() { (400.0, 300.0, 2.0) },
+    measure_leaf=fn(_id, _aw, _ah) {
+      measure_calls.val += 1
+      (80.0, 20.0)
+    },
+    leaf_baseline=fn(_id) {
+      baseline_calls.val += 1
+      Some(14.0)
+    },
+  )
+  let session = UiHostSession::new(host)
+  let col = session.create_node(VStack)
+  session.set_class(col, "flex flex-col w-full")
+  let lbl = session.create_node(Label)
+  session.set_prop(lbl, Text("Hello"))
+  session.insert_before(session.root_node().id, col)
+  session.insert_before(col, lbl)
+  session.flush()
+
+  let calls_after_mount = measure_calls.val
+  let base_after_mount = baseline_calls.val
+  assert_eq(base_after_mount, 1)
+
+  // Forced relayout without content change reuses per-node leaf_measure_cache & leaf_baseline_cache.
+  session.relayout()
+  assert_eq(measure_calls.val, calls_after_mount)
+  assert_eq(baseline_calls.val, base_after_mount)
+
+  // Updating Text invalidates both caches.
+  session.set_prop(lbl, Text("Hello World"))
+  session.flush()
+  assert_true(measure_calls.val > calls_after_mount)
+  assert_eq(baseline_calls.val, base_after_mount + 1)
+
+  session.dispose()
+}
+
+///|
+test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scroll subpass and preserves leaf caches" {
+  let vp : Ref[(Double, Double, Double)] = Ref((800.0, 600.0, 2.0))
+  let next_id : Ref[Int32] = Ref(1)
+  let measure_calls = Ref(0)
+  let baseline_calls = Ref(0)
+  let scroll_size_calls = Ref(0)
+  let host : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(_kind) {
+      let id = next_id.val
+      next_id.val += 1
+      id
+    },
+    insert_before=fn(_p, _c, _b) { () },
+    detach_node=fn(_id) { () },
+    destroy_node=fn(_id) { () },
+    set_prop=fn(_id, _p) { () },
+    set_listener=fn(_id, _l) { () },
+    run_host_effect=fn(_k, _t, _a) { "" },
+    set_window_title=fn(_t) { () },
+    schedule_flush=fn(_cb) { () },
+    schedule_frame=fn(_cb) { () },
+    commit=fn() { () },
+    engine_layout=true,
+    viewport_size=fn() { vp.val },
+    set_scroll_content_size=fn(_id, _w, _h) { scroll_size_calls.val += 1 },
+    measure_leaf=fn(_id, _aw, _ah) {
+      measure_calls.val += 1
+      (80.0, 20.0)
+    },
+    leaf_baseline=fn(_id) {
+      baseline_calls.val += 1
+      Some(14.0)
+    },
+  )
+  let session = UiHostSession::new(host)
+  session.begin_batch()
+  let row = session.create_node(HStack)
+  session.set_class(row, "flex flex-row w-full h-full")
+  session.insert_before(0, row)
+
+  // Fixed-size Scroll sidebar whose frame does not change on viewport resize.
+  let fixed_scroll = session.create_node(Scroll)
+  session.set_class(fixed_scroll, "flex flex-col w-60 h-60")
+  session.insert_before(row, fixed_scroll)
+  let s_lbl = session.create_node(Label)
+  session.set_prop(s_lbl, Text("Sidebar"))
+  session.insert_before(fixed_scroll, s_lbl)
+
+  let main_lbl = session.create_node(Label)
+  session.set_prop(main_lbl, Text("Main"))
+  session.set_class(main_lbl, "flex-1")
+  session.insert_before(row, main_lbl)
+  session.end_batch()
+
+  let m0 = measure_calls.val
+  let b0 = baseline_calls.val
+  let s0 = scroll_size_calls.val
+  assert_eq(s0, 1)
+
+  // Resize viewport at same scale: fixed_scroll frame is unchanged -> subpass skipped,
+  // and leaf_baseline_cache / leaf_measure_cache are preserved.
+  vp.val = (840.0, 620.0, 2.0)
+  session.begin_batch()
+  session.end_batch()
+  assert_eq(baseline_calls.val, b0)
+  assert_eq(scroll_size_calls.val, s0)
+  assert_true(measure_calls.val <= m0 + 1)
+
+  session.dispose()
+}

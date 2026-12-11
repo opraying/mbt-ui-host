@@ -772,6 +772,9 @@ fn AppKitSurface::set_prop_on_node(
       match node.popover {
         Some(pop) => {
           node.want_open = is_open
+          if is_open {
+            self.has_pending_popovers = true
+          }
           if !is_open && pop.is_shown() {
             node.applying.val = true
             pop.perform_close()

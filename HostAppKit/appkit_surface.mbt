@@ -65,7 +65,9 @@ priv struct AppKitNode {
   mut slider_step : Double
   mut last_frame : @Taffy.Rect
   mut disabled : Bool
+  mut is_hidden : Bool
   mut opacity : Double
+  mut applied_alpha : Double
   mut translate_x : Double
   mut translate_y : Double
   mut scale_x : Double
@@ -85,6 +87,7 @@ priv struct AppKitNode {
   mut outer_shadow_layer : @QuartzCore.CALayer?
   mut shadow_bg_cover_layer : @QuartzCore.CALayer?
   mut bg_alpha : Int32
+  mut bg_rgba : UInt
   mut bg_r : Double
   mut bg_g : Double
   mut bg_b : Double
@@ -166,6 +169,7 @@ priv struct AppKitNode {
   mut label_dirty : Bool
   /// Memoized `(constraint, width, height)` measurements of `label_attr`.
   label_measures : Array[(Double, Double, Double)]
+  mut text_raw_baseline : Double?
   rich_runs : Array[AppKitRichRun]
   mut rich_raw : String
 }
@@ -209,7 +213,7 @@ priv struct AppKitTextMeasureKey {
 }
 
 ///|
-const TEXT_MEASURE_CACHE_HALF_CAP : Int32 = 512
+const TEXT_MEASURE_CACHE_HALF_CAP : Int32 = 4096
 
 ///|
 /// Live macOS AppKit host surface driving an `NSWindow` for `opraying/ui-native`.
@@ -253,6 +257,7 @@ pub struct AppKitSurface {
   priv pending_attaches : Array[(Int32, Int32)]
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
+  priv mut has_pending_popovers : Bool
   priv mut closed : Bool
 }
 
@@ -317,7 +322,9 @@ fn make_base_node(
     slider_step: 0.0,
     last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0),
     disabled: false,
+    is_hidden: false,
     opacity: 1.0,
+    applied_alpha: 1.0,
     translate_x: 0.0,
     translate_y: 0.0,
     scale_x: 1.0,
@@ -337,6 +344,7 @@ fn make_base_node(
     outer_shadow_layer: None,
     shadow_bg_cover_layer: None,
     bg_alpha: 0,
+    bg_rgba: 0U,
     bg_r: 0.0,
     bg_g: 0.0,
     bg_b: 0.0,
@@ -408,6 +416,7 @@ fn make_base_node(
     label_attr: None,
     label_dirty: false,
     label_measures: [],
+    text_raw_baseline: None,
     rich_runs: [],
     rich_raw: "",
   }
@@ -502,6 +511,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pending_attaches: [],
     pending_scrolls: [],
     pending_reveals: [],
+    has_pending_popovers: false,
     closed: false,
   }
 }
@@ -566,6 +576,7 @@ pub fn AppKitSurface::new_headless(
     pending_attaches: [],
     pending_scrolls: [],
     pending_reveals: [],
+    has_pending_popovers: false,
     closed: false,
   }
 }
@@ -839,6 +850,7 @@ fn AppKitSurface::text_measure_cache_get(
       match self.text_measure_warm.get(key) {
         Some(v) => {
           self.text_measure_hits += 1L
+          self.text_measure_warm.remove(key)
           if self.text_measure_hot.length() >= TEXT_MEASURE_CACHE_HALF_CAP {
             self.text_measure_warm = self.text_measure_hot
             self.text_measure_hot = Map([])
@@ -851,6 +863,19 @@ fn AppKitSurface::text_measure_cache_get(
           None
         }
       }
+  }
+}
+
+///|
+/// Non-accounting peek into the shared text measurement cache (used to check
+/// whether an unconstrained measurement already fits within a constrained width).
+fn AppKitSurface::text_measure_cache_peek(
+  self : AppKitSurface,
+  key : AppKitTextMeasureKey,
+) -> (Double, Double)? {
+  match self.text_measure_hot.get(key) {
+    Some(v) => Some(v)
+    None => self.text_measure_warm.get(key)
   }
 }
 
@@ -1203,10 +1228,17 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     self.rebuild_key_view_loop()
   }
   // Open any popovers requested open after layout_popover_subpass has sized them.
-  for _, node in self.nodes {
-    if node.kind == Popover && node.want_open {
-      self.try_open_popover(node)
+  if self.has_pending_popovers {
+    let mut still_pending = false
+    for _, node in self.nodes {
+      if node.kind == Popover && node.want_open {
+        self.try_open_popover(node)
+        if node.want_open {
+          still_pending = true
+        }
+      }
     }
+    self.has_pending_popovers = still_pending
   }
 }
 

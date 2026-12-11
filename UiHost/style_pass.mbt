@@ -871,6 +871,15 @@ fn base_patch_from_legacy_props(
   kind : @UiHostCore.NativeKind,
   props : Map[String, @UiHostCore.HostProp],
 ) -> @FabricStyle.StylePatch? {
+  if props.is_empty() {
+    if kind == RowButton {
+      return Some({
+        ..@FabricStyle.StylePatch::empty(),
+        align_items: Override(Center),
+      })
+    }
+    return None
+  }
   let mut has_any = false
   let mut width : @FabricStyle.PropOverride[@TailwindTokens.CssLength] = Unchanged
   let mut height : @FabricStyle.PropOverride[@TailwindTokens.CssLength] = Unchanged
@@ -881,9 +890,15 @@ fn base_patch_from_legacy_props(
   let mut padding : @FabricStyle.PropOverride[@Taffy.Edges] = Unchanged
   let mut gap_row : @FabricStyle.PropOverride[Double] = Unchanged
   let mut gap_col : @FabricStyle.PropOverride[Double] = Unchanged
+  let mut has_row_gap = false
+  let mut has_col_gap = false
   let mut flex_grow : @FabricStyle.PropOverride[Double] = Unchanged
+  let mut has_flex_grow = false
   let mut flex_shrink : @FabricStyle.PropOverride[Double] = Unchanged
   let mut align_items : @FabricStyle.PropOverride[@TailwindTokens.AlignItems] = Unchanged
+  let mut has_align = false
+  let mut fill_cross_opt : Bool? = None
+  let mut is_box_col = false
   let mut justify_content : @FabricStyle.PropOverride[
     @TailwindTokens.JustifyContent,
   ] = Unchanged
@@ -892,128 +907,168 @@ fn base_patch_from_legacy_props(
   let mut opacity : @FabricStyle.PropOverride[Double] = Unchanged
   let mut font_size : @FabricStyle.PropOverride[Double] = Unchanged
   let mut font_weight : @FabricStyle.PropOverride[Int32] = Unchanged
-  let mut transform : @FabricStyle.PropOverride[@FabricStyle.Transform2D] = Unchanged
-  if props.get("width") is Some(Width(v)) && v > 0.0 {
-    width = Override(Points(v))
-    has_any = true
-  }
-  if props.get("height") is Some(Height(v)) && v > 0.0 {
-    height = Override(Points(v))
-    has_any = true
-  }
-  if props.get("min_width") is Some(MinWidth(v)) && v > 0.0 {
-    min_width = Override(Points(v))
-    has_any = true
-  }
-  if props.get("max_width") is Some(MaxWidth(v)) && v > 0.0 {
-    max_width = Override(Points(v))
-    has_any = true
-  }
-  if props.get("min_height") is Some(MinHeight(v)) && v > 0.0 {
-    min_height = Override(Points(v))
-    has_any = true
-  }
-  if props.get("max_height") is Some(MaxHeight(v)) && v > 0.0 {
-    max_height = Override(Points(v))
-    has_any = true
-  }
-  if props.get("padding") is Some(Padding(ins)) {
-    padding = Override({
-      top: ins.top,
-      right: ins.right,
-      bottom: ins.bottom,
-      left: ins.left,
-    })
-    has_any = true
-  }
-  if props.get("spacing") is Some(Spacing(v)) {
-    gap_row = Override(v)
-    gap_col = Override(v)
-    has_any = true
-  }
-  if props.get("row_gap") is Some(RowGap(v)) {
-    gap_row = Override(v)
-    has_any = true
-  }
-  if props.get("column_gap") is Some(ColumnGap(v)) {
-    gap_col = Override(v)
-    has_any = true
-  }
-  match props.get("flex_grow") {
-    Some(FlexGrow(v)) => {
-      flex_grow = Override(v)
-      has_any = true
-    }
-    _ =>
-      if props.get("grow") is Some(Grow(true)) {
-        flex_grow = Override(1.0)
-        has_any = true
-      }
-  }
-  if props.get("flex_shrink") is Some(FlexShrink(v)) {
-    flex_shrink = Override(v)
-    has_any = true
-  }
-  if props.get("align") is Some(Align(a)) {
-    align_items = Override(map_align_to_tw(a))
-    has_any = true
-  } else if kind == RowButton &&
-    !(props.get("custom:__box_col") is Some(CustomProp(_, Str("1")))) {
-    align_items = match props.get("fill_cross") {
-      Some(FillCross(true)) => Override(Stretch)
-      _ => Override(Center)
-    }
-    has_any = true
-  } else if (kind == VStack || kind == HStack) &&
-    props.get("fill_cross") is Some(FillCross(false)) {
-    align_items = Override(FlexStart)
-    has_any = true
-  }
-  if props.get("justify") is Some(Justify(j)) {
-    justify_content = Override(map_justify_to_tw(j))
-    has_any = true
-  }
-  if props.get("wrap") is Some(Wrap(w)) {
-    flex_wrap = Override(map_wrap_to_tw(w))
-    has_any = true
-  }
-  if props.get("corner_radius") is Some(CornerRadius(r)) && r > 0.0 {
-    corner_radius = Override(r)
-    has_any = true
-  }
-  if props.get("opacity") is Some(Opacity(op)) {
-    opacity = Override(op)
-    has_any = true
-  }
-  if props.get("font_size") is Some(FontSize(sz)) && sz > 0.0 {
-    font_size = Override(sz)
-    has_any = true
-  }
-  if props.get("font_weight") is Some(FontWeight(w)) {
-    font_weight = Override(map_font_weight_num(w))
-    has_any = true
-  }
   let mut has_tr = false
   let mut tx = 0.0
   let mut ty = 0.0
   let mut sx = 1.0
   let mut sy = 1.0
-  if props.get("translate_x") is Some(TranslateX(v)) {
-    tx = v
-    has_tr = true
+  for k, prop in props {
+    match k {
+      "width" =>
+        if prop is Width(v) && v > 0.0 {
+          width = Override(Points(v))
+          has_any = true
+        }
+      "height" =>
+        if prop is Height(v) && v > 0.0 {
+          height = Override(Points(v))
+          has_any = true
+        }
+      "min_width" =>
+        if prop is MinWidth(v) && v > 0.0 {
+          min_width = Override(Points(v))
+          has_any = true
+        }
+      "max_width" =>
+        if prop is MaxWidth(v) && v > 0.0 {
+          max_width = Override(Points(v))
+          has_any = true
+        }
+      "min_height" =>
+        if prop is MinHeight(v) && v > 0.0 {
+          min_height = Override(Points(v))
+          has_any = true
+        }
+      "max_height" =>
+        if prop is MaxHeight(v) && v > 0.0 {
+          max_height = Override(Points(v))
+          has_any = true
+        }
+      "padding" =>
+        if prop is Padding(ins) {
+          padding = Override({
+            top: ins.top,
+            right: ins.right,
+            bottom: ins.bottom,
+            left: ins.left,
+          })
+          has_any = true
+        }
+      "spacing" =>
+        if prop is Spacing(v) {
+          if !has_row_gap {
+            gap_row = Override(v)
+          }
+          if !has_col_gap {
+            gap_col = Override(v)
+          }
+          has_any = true
+        }
+      "row_gap" =>
+        if prop is RowGap(v) {
+          gap_row = Override(v)
+          has_row_gap = true
+          has_any = true
+        }
+      "column_gap" =>
+        if prop is ColumnGap(v) {
+          gap_col = Override(v)
+          has_col_gap = true
+          has_any = true
+        }
+      "flex_grow" =>
+        if prop is FlexGrow(v) {
+          flex_grow = Override(v)
+          has_flex_grow = true
+          has_any = true
+        }
+      "grow" =>
+        if !has_flex_grow && prop is Grow(true) {
+          flex_grow = Override(1.0)
+          has_any = true
+        }
+      "flex_shrink" =>
+        if prop is FlexShrink(v) {
+          flex_shrink = Override(v)
+          has_any = true
+        }
+      "align" =>
+        if prop is Align(a) {
+          align_items = Override(map_align_to_tw(a))
+          has_align = true
+          has_any = true
+        }
+      "fill_cross" => if prop is FillCross(fc) { fill_cross_opt = Some(fc) }
+      "custom:__box_col" =>
+        if prop is CustomProp(_, Str("1")) {
+          is_box_col = true
+        }
+      "justify" =>
+        if prop is Justify(j) {
+          justify_content = Override(map_justify_to_tw(j))
+          has_any = true
+        }
+      "wrap" =>
+        if prop is Wrap(w) {
+          flex_wrap = Override(map_wrap_to_tw(w))
+          has_any = true
+        }
+      "corner_radius" =>
+        if prop is CornerRadius(r) && r > 0.0 {
+          corner_radius = Override(r)
+          has_any = true
+        }
+      "opacity" =>
+        if prop is Opacity(op) {
+          opacity = Override(op)
+          has_any = true
+        }
+      "font_size" =>
+        if prop is FontSize(sz) && sz > 0.0 {
+          font_size = Override(sz)
+          has_any = true
+        }
+      "font_weight" =>
+        if prop is FontWeight(w) {
+          font_weight = Override(map_font_weight_num(w))
+          has_any = true
+        }
+      "translate_x" =>
+        if prop is TranslateX(v) {
+          tx = v
+          has_tr = true
+        }
+      "translate_y" =>
+        if prop is TranslateY(v) {
+          ty = v
+          has_tr = true
+        }
+      "scale_x" =>
+        if prop is ScaleX(v) {
+          sx = v
+          has_tr = true
+        }
+      "scale_y" =>
+        if prop is ScaleY(v) {
+          sy = v
+          has_tr = true
+        }
+      _ => ()
+    }
   }
-  if props.get("translate_y") is Some(TranslateY(v)) {
-    ty = v
-    has_tr = true
+  if !has_align {
+    if kind == RowButton && !is_box_col {
+      align_items = match fill_cross_opt {
+        Some(true) => Override(Stretch)
+        _ => Override(Center)
+      }
+      has_any = true
+    } else if (kind == VStack || kind == HStack) && fill_cross_opt == Some(false) {
+      align_items = Override(FlexStart)
+      has_any = true
+    }
   }
-  if props.get("scale_x") is Some(ScaleX(v)) {
-    sx = v
-    has_tr = true
-  }
-  if props.get("scale_y") is Some(ScaleY(v)) {
-    sy = v
-    has_tr = true
-  }
+  let mut transform : @FabricStyle.PropOverride[@FabricStyle.Transform2D] = Unchanged
   if has_tr {
     transform = Override({ tx, ty, sx, sy, rotate_deg: 0.0, })
     has_any = true
@@ -1676,7 +1731,11 @@ fn[Node] resolve_style_subtree(
       live,
       node_inherited,
       pos_mask,
-      focus_within_ids.get(live.id).unwrap_or(false),
+      if focus_within_ids.is_empty() {
+        false
+      } else {
+        focus_within_ids.get(live.id).unwrap_or(false)
+      },
     )
     if node_layout_changed {
       layout_changed = true

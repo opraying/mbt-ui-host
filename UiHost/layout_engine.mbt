@@ -390,6 +390,8 @@ fn[Node] detach_layout_node(
   live.last_self_origin = None
   live.last_scroll_size = None
   live.last_popover_size = None
+  live.leaf_measure_cache.clear()
+  live.leaf_baseline_cache = None
   engine.children_dirty = true
   engine.needs_layout = true
 }
@@ -674,8 +676,10 @@ fn[Node] sync_style_node(
   safe_changed : Bool,
   ancestor_changed : Bool,
   force_sync : Bool,
+  invalidate_leaf_cache : Bool,
 ) -> Unit {
   if !force_sync &&
+    !invalidate_leaf_cache &&
     !ancestor_changed &&
     !safe_changed &&
     !live.style_dirty &&
@@ -696,6 +700,10 @@ fn[Node] sync_style_node(
         engine.tree.set_style(lid, style)
         live.style_dirty = false
       }
+      if live.content_dirty || invalidate_leaf_cache {
+        live.leaf_measure_cache.clear()
+        live.leaf_baseline_cache = None
+      }
       if live.content_dirty {
         if !live.kind.is_container() || live.kind == Popover {
           engine.tree.set_node_context(
@@ -708,6 +716,7 @@ fn[Node] sync_style_node(
       if live.kind.is_container() &&
         (
           force_sync ||
+          invalidate_leaf_cache ||
           needs_style_update ||
           safe_changed ||
           live.descendant_layout_dirty
@@ -770,6 +779,7 @@ fn[Node] sync_style_node(
           safe_changed,
           needs_style_update,
           force_sync,
+          invalidate_leaf_cache,
         )
       }
     }
@@ -791,13 +801,14 @@ fn[Node] sync_styles_tree(
   safe_changed : Bool,
   ancestor_changed : Bool,
   force_sync : Bool,
+  invalidate_leaf_cache : Bool,
 ) -> Unit {
   let parent_main_def = if parent_is_row { parent_w_def } else { parent_h_def }
   for live in nodes {
     sync_style_node(
       engine, live, parent_kind, parent_is_row, parent_align, parent_pad, parent_w_def,
       parent_h_def, parent_main_def, safe_insets, safe_changed, ancestor_changed,
-      force_sync,
+      force_sync, invalidate_leaf_cache,
     )
   }
 }
@@ -978,7 +989,36 @@ fn[Node] measure_live_node(
             (None, Some(m)) => Some(m)
             (None, None) => None
           }
-          (host.measure_leaf)(live.node, eff_avail_w, eff_avail_h)
+          let ew = match eff_avail_w {
+            Some(v) => v.max(0.0)
+            None => -1.0
+          }
+          let eh = match eff_avail_h {
+            Some(v) => v.max(0.0)
+            None => -1.0
+          }
+          let mut found : (Double, Double)? = None
+          for e in live.leaf_measure_cache {
+            if e.0 == ew && e.1 == eh {
+              found = Some((e.2, e.3))
+              break
+            }
+          }
+          match found {
+            Some(cached) => cached
+            None => {
+              let measured = (host.measure_leaf)(
+                live.node,
+                eff_avail_w,
+                eff_avail_h,
+              )
+              if live.leaf_measure_cache.length() >= 16 {
+                ignore(live.leaf_measure_cache.remove(0))
+              }
+              live.leaf_measure_cache.push((ew, eh, measured.0, measured.1))
+              measured
+            }
+          }
         }
       }
       let w = match known_or_styled_w {
@@ -989,10 +1029,18 @@ fn[Node] measure_live_node(
         Some(v) => v
         None => mh
       }
+      let baseline = match live.leaf_baseline_cache {
+        Some(b) => b
+        None => {
+          let b = (host.leaf_baseline)(live.node)
+          live.leaf_baseline_cache = Some(b)
+          b
+        }
+      }
       @Taffy.LayoutOutput::new(
         width=clamp_axis(w, min_w, max_w),
         height=clamp_axis(h, min_h, max_h),
-      ).with_first_baseline((host.leaf_baseline)(live.node))
+      ).with_first_baseline(baseline)
     }
   }
 }
@@ -1904,12 +1952,18 @@ fn[Node] run_layout_pass(
     engine.tree.dirty_boundary_count() == 0 {
     return false
   }
+  let was_root_init = engine.root_style_initialized
   let full_pass = force ||
     viewport_changed ||
     safe_changed ||
     scale_changed ||
     engine.caches_poisoned ||
-    !engine.root_style_initialized
+    !was_root_init
+  let force_sync_styles = force ||
+    safe_changed ||
+    scale_changed ||
+    !was_root_init
+  let force_emit = force || safe_changed || scale_changed || !was_root_init
   engine.layout_pass_count += 1
   engine.last_vw = vw
   engine.last_vh = vh
@@ -1955,7 +2009,8 @@ fn[Node] run_layout_pass(
     safe_insets,
     safe_changed,
     false,
-    full_pass || safe_changed,
+    force_sync_styles,
+    scale_changed,
   )
   let measure_fn = make_measure_fn(host, engine)
   // B-P0-01-UIHOST: drain dirty relayout boundaries via `taffy@0.3.11` and emit
@@ -2029,7 +2084,7 @@ fn[Node] run_layout_pass(
         measure_fn,
       ),
     )
-    post_adjust_tree(engine, root_live.children, measure_fn, force=full_pass)
+    post_adjust_tree(engine, root_live.children, measure_fn, force=force_emit)
   }
   root_live.descendant_layout_dirty = false
   apply_rounded_frames_direct(
@@ -2046,7 +2101,7 @@ fn[Node] run_layout_pass(
     safe_insets,
     layout_anim,
     measure_fn,
-    full_pass,
+    force_emit,
   )
   engine.tree.emitted(engine.root_id)
   engine.pending_tx_anim = None
@@ -2101,6 +2156,7 @@ fn[Node] measure_content_size(
     safe_changed,
     true,
     true,
+    false,
   )
   let measure_fn = make_measure_fn(host, engine)
   let avail : @Taffy.SizeSpace = {

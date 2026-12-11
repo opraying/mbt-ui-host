@@ -1262,7 +1262,9 @@ fn AppKitSurface::prepare_for_recycle(
   node.color = Primary
   node.last_frame = @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0)
   node.disabled = false
+  node.is_hidden = false
   node.opacity = 1.0
+  node.applied_alpha = 1.0
   node.translate_x = 0.0
   node.translate_y = 0.0
   node.scale_x = 1.0
@@ -1273,6 +1275,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.clips_to_bounds = false
   node.shadows_spec = []
   node.bg_alpha = 0
+  node.bg_rgba = 0U
   node.bg_r = 0.0
   node.bg_g = 0.0
   node.bg_b = 0.0
@@ -1312,6 +1315,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.label_attr = None
   node.label_dirty = false
   node.label_measures.clear()
+  node.text_raw_baseline = None
   node.rich_runs.clear()
   node.rich_raw = ""
   match kind {

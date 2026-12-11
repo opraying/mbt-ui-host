@@ -64,6 +64,8 @@ pub struct HostNode[Node] {
   priv mut host_view_alive : Bool
   priv mut last_style_epoch : UInt64
   priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
+  priv leaf_measure_cache : Array[(Double, Double, Double, Double)]
+  priv mut leaf_baseline_cache : Double??
 }
 
 ///|
@@ -397,6 +399,8 @@ pub fn[Node] UiHostSession::new(
     host_view_alive: true,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
+    leaf_measure_cache: [],
+    leaf_baseline_cache: None,
   }
   let host_flip : HostFlipState? = if layout_driver is None &&
     host.motion is Some(_) {
@@ -1679,8 +1683,10 @@ fn[Node] UiHostSession::run_single_commit_pass(
   if do_commit {
     (self.host.commit)()
   }
-  for entry in self.after_flush_hooks.copy() {
-    (entry.1)()
+  if !self.after_flush_hooks.is_empty() {
+    for entry in self.after_flush_hooks.copy() {
+      (entry.1)()
+    }
   }
   let t_com1 = (self.now_us)()
   if self.in_advance_frame.val {
@@ -2011,6 +2017,8 @@ pub fn[Node] UiHostSession::create_host_node(
     host_view_alive: materialize,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
+    leaf_measure_cache: [],
+    leaf_baseline_cache: None,
   }
   self.nodes_by_id[id] = live
   match self.layout_driver {
@@ -2539,11 +2547,11 @@ pub fn[Node] UiHostSession::set_prop_on_node(
   key : String,
   prop : @UiHostCore.HostProp,
 ) -> Unit {
-  let was_sticky = live.props.get("sticky") is Some(Sticky(true))
   self.batch_nodes_patched.val += 1
-  live.props[key] = prop
   match prop {
-    Sticky(next_sticky) =>
+    Sticky(next_sticky) => {
+      let was_sticky = live.props.get("sticky") is Some(Sticky(true))
+      live.props[key] = prop
       if was_sticky != next_sticky {
         match live.parent {
           Some(p) =>
@@ -2555,7 +2563,8 @@ pub fn[Node] UiHostSession::set_prop_on_node(
           None => ()
         }
       }
-    _ => ()
+    }
+    _ => live.props[key] = prop
   }
   // B-P1-16: direct-prop bypass for animated visual channels. Write straight to
   // the host view and record an override so `run_style_pass` never clobbers it,

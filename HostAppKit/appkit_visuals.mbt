@@ -672,10 +672,14 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
     clear_appkit_outline(node)
     return
   }
+  guard node.outline_spec is Some(o) else {
+    clear_appkit_outline(node)
+    return
+  }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
-  match (node.outline_spec, target.ensure_layer()) {
-    (Some(o), Some(parent_layer)) if o.is_visible() && fw > 0.0 && fh > 0.0 => {
+  match target.ensure_layer() {
+    Some(parent_layer) if o.is_visible() && fw > 0.0 && fh > 0.0 => {
       let scale = node_effective_scale(node, target)
       @QuartzCore.CATransaction::without_actions(fn() {
         let sl = match node.outline_layer {
@@ -736,10 +740,14 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
     clear_appkit_gradient(node)
     return
   }
+  guard node.gradient_spec is Some(g) else {
+    clear_appkit_gradient(node)
+    return
+  }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
-  match (node.gradient_spec, target.ensure_layer()) {
-    (Some(g), Some(parent_layer)) if fw > 0.0 && fh > 0.0 =>
+  match target.ensure_layer() {
+    Some(parent_layer) if fw > 0.0 && fh > 0.0 =>
       match g.to_linear() {
         Some(lin) if lin.stops.length() >= 2 => {
           let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
@@ -1197,9 +1205,14 @@ fn apply_appkit_border_sides(
       }
     }
     _ => {
-      clear_appkit_border_layers(node)
-      node.has_border = false
-      target.set_border_rgba(0.0, 0.0, 0.0, 0.0, width=0.0)
+      if node.has_border ||
+        node.border_layers is Some(_) ||
+        node.border_dash_layer is Some(_) ||
+        node.border_sides_spec is Some(_) {
+        clear_appkit_border_layers(node)
+        node.has_border = false
+        target.set_border_rgba(0.0, 0.0, 0.0, 0.0, width=0.0)
+      }
     }
   }
 }
@@ -1215,7 +1228,11 @@ fn sync_node_alpha(node : AppKitNode) -> Unit {
   } else {
     1.0
   }
-  node.view.set_alpha_value(node.opacity * factor * press_factor)
+  let next_alpha = node.opacity * factor * press_factor
+  if node.applied_alpha != next_alpha {
+    node.applied_alpha = next_alpha
+    node.view.set_alpha_value(next_alpha)
+  }
 }
 
 ///|
@@ -1338,33 +1355,34 @@ fn AppKitSurface::apply_visuals_on_node(
   visuals : @FabricStyle.NodeVisuals,
   patch : @FabricStyle.VisualPatch,
 ) -> Unit {
-  let full = !node.visuals_applied || !(patch.chrome_mode is Keep)
+  let was_applied = node.visuals_applied
+  let full = !was_applied || !(patch.chrome_mode is Keep)
   node.visuals_applied = true
   let target = surface_target_view(node)
   if full || !(patch.hidden is Keep) {
-    let was_hidden = node.view.is_hidden()
-    node.view.set_hidden(visuals.view.hidden)
-    if was_hidden != visuals.view.hidden {
+    if node.is_hidden != visuals.view.hidden {
+      node.is_hidden = visuals.view.hidden
+      node.view.set_hidden(visuals.view.hidden)
       self.key_view_loop_dirty = true
       self.mark_ancestor_row_button_ax_dirty(node.id)
       self.sync_overflow_hit_upward(node.id)
       if node.parent_id > 0 {
         self.sync_overflow_hit_upward(node.parent_id)
       }
-    }
-    match node.outer_shadow_layer {
-      Some(host) =>
-        @QuartzCore.CATransaction::without_actions(fn() {
-          host.set_hidden(visuals.view.hidden)
-        })
-      None => ()
-    }
-    match node.shadow_bg_cover_layer {
-      Some(cov) =>
-        @QuartzCore.CATransaction::without_actions(fn() {
-          cov.set_hidden(visuals.view.hidden)
-        })
-      None => ()
+      match node.outer_shadow_layer {
+        Some(host) =>
+          @QuartzCore.CATransaction::without_actions(fn() {
+            host.set_hidden(visuals.view.hidden)
+          })
+        None => ()
+      }
+      match node.shadow_bg_cover_layer {
+        Some(cov) =>
+          @QuartzCore.CATransaction::without_actions(fn() {
+            cov.set_hidden(visuals.view.hidden)
+          })
+        None => ()
+      }
     }
   }
   if full || !(patch.opacity is Keep) {
@@ -1501,24 +1519,32 @@ fn AppKitSurface::apply_visuals_on_node(
       }
       if full || !(patch.background is Keep) {
         let bg = visuals.view.background
-        let br = bg.r().to_double() / 255.0
-        let bg_g = bg.g().to_double() / 255.0
-        let bb = bg.b().to_double() / 255.0
-        let ba = bg.a().to_double() / 255.0
-        node.bg_alpha = bg.a()
-        node.bg_r = br
-        node.bg_g = bg_g
-        node.bg_b = bb
-        target.set_background_rgba(br, bg_g, bb, ba)
-        // NSScrollView owns its layer's fill: a plain layer background is
-        // dropped, so `bg-*` on a scroll container goes through the scroll
-        // view's own background (painted behind the clip view, padding included).
-        match node.scroll_view {
-          Some(sv) => {
-            sv.set_background_color(rgba_to_nscolor(bg))
-            sv.set_draws_background(bg.a() > 0)
+        let bg_u32 = bg.to_u32()
+        if !was_applied && bg.a() == 0 && node.scroll_view is None {
+          ()
+        } else if was_applied && bg_u32 == node.bg_rgba && node.scroll_view is None {
+          ()
+        } else {
+          let br = bg.r().to_double() / 255.0
+          let bg_g = bg.g().to_double() / 255.0
+          let bb = bg.b().to_double() / 255.0
+          let ba = bg.a().to_double() / 255.0
+          node.bg_alpha = bg.a()
+          node.bg_rgba = bg_u32
+          node.bg_r = br
+          node.bg_g = bg_g
+          node.bg_b = bb
+          target.set_background_rgba(br, bg_g, bb, ba)
+          // NSScrollView owns its layer's fill: a plain layer background is
+          // dropped, so `bg-*` on a scroll container goes through the scroll
+          // view's own background (painted behind the clip view, padding included).
+          match node.scroll_view {
+            Some(sv) => {
+              sv.set_background_color(rgba_to_nscolor(bg))
+              sv.set_draws_background(bg.a() > 0)
+            }
+            None => ()
           }
-          None => ()
         }
       }
       if full || !(patch.shadows is Keep) {
@@ -1542,18 +1568,30 @@ fn AppKitSurface::apply_visuals_on_node(
         !(patch.clips is Keep) ||
         !(patch.shadows is Keep) ||
         !(patch.outline is Keep) {
-        let (rad, mask, curve) = resolve_corner_radii_and_mask(
-          visuals.view.corner_radii,
-          target.is_flipped(),
-        )
-        let prev_clips = node.clips_to_bounds
-        node.corner_radius = rad
-        node.corner_mask = mask
-        node.corner_curve = curve
-        node.clips_to_bounds = visuals.view.clips
-        sync_appkit_clipping_and_corners(node)
-        if prev_clips != node.clips_to_bounds {
-          self.sync_overflow_hit_upward(node.id)
+        let fast_unclipped = node.kind != Scroll &&
+          node.kind != Image &&
+          visuals.view.corner_radii is None &&
+          !visuals.view.clips &&
+          node.corner_radius == 0.0 &&
+          !node.clips_to_bounds &&
+          node.clip_container is None &&
+          node.backdrop_view is None &&
+          node.border_box is None &&
+          !node.focus_ring_rad_set
+        if !fast_unclipped {
+          let (rad, mask, curve) = resolve_corner_radii_and_mask(
+            visuals.view.corner_radii,
+            target.is_flipped(),
+          )
+          let prev_clips = node.clips_to_bounds
+          node.corner_radius = rad
+          node.corner_mask = mask
+          node.corner_curve = curve
+          node.clips_to_bounds = visuals.view.clips
+          sync_appkit_clipping_and_corners(node)
+          if prev_clips != node.clips_to_bounds {
+            self.sync_overflow_hit_upward(node.id)
+          }
         }
       }
       if full || !(patch.backdrop_filter is Keep) {
@@ -1691,19 +1729,26 @@ fn AppKitSurface::apply_visuals_on_node(
           _ => ()
         }
       }
-      if full || !(patch.text_align is Keep) {
-        let align = match visuals.text.text_align {
-          1 => appkit_text_alignment_center()
-          2 => appkit_text_alignment_right()
-          3 => @AppKit.NSTextAlignment::justified()
-          _ => @AppKit.NSTextAlignment::left()
-        }
-        if appkit_node_is_label(node) {
-          appkit_label_set_alignment(node, align)
+      if (full || !(patch.text_align is Keep)) && has_text_ctl {
+        if !was_applied &&
+          visuals.text.text_align == 0 &&
+          node.field is None &&
+          appkit_node_is_label(node) {
+          ()
         } else {
-          match node.field {
-            Some(tf) => tf.as_nscontrol().set_alignment(align)
-            None => ()
+          let align = match visuals.text.text_align {
+            1 => appkit_text_alignment_center()
+            2 => appkit_text_alignment_right()
+            3 => @AppKit.NSTextAlignment::justified()
+            _ => @AppKit.NSTextAlignment::left()
+          }
+          if appkit_node_is_label(node) {
+            appkit_label_set_alignment(node, align)
+          } else {
+            match node.field {
+              Some(tf) => tf.as_nscontrol().set_alignment(align)
+              None => ()
+            }
           }
         }
       }
@@ -1747,6 +1792,7 @@ fn AppKitSurface::apply_visuals_on_node(
       if full {
         // Suppress conflicting outer box fills & borders so OS controls never get double bezels.
         node.bg_alpha = 0
+        node.bg_rgba = 0U
         node.bg_opaque = false
         target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
         match node.field {

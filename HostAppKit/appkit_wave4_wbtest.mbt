@@ -793,3 +793,68 @@ test "Wave4 Issue 5: AppKit window resize updates device hub dimensions and trig
   session.dispose()
   surface.close()
 }
+
+///|
+test "text measure cache scales to 900+ distinct labels without thrashing and short-circuits unconstrained fits" {
+  let surface = AppKitSurface::new_headless(width=800.0, height=600.0)
+  let session = @UiHost.UiHostSession::new(surface.host_ops())
+  surface.trim_caches()
+
+  // 1. Short-circuit unconstrained fits on wrapping Paragraphs:
+  //    Measure unconstrained (None), then narrower widths that still fit (400, 300).
+  //    Only the first measurement should miss the AppKit text cache.
+  session.begin_batch()
+  let p = session.create_node(Paragraph)
+  session.set_prop(p, TestId("tm-short-wrap"))
+  session.set_prop(p, Text("Short label"))
+  session.set_class(p, "text-[14px]")
+  session.insert_before(session.root_node().id, p)
+  session.end_batch()
+
+  surface.trim_caches()
+  let (_, m0) = surface.text_measure_cache_stats()
+  let p_hid = surface.node_by_testid("tm-short-wrap").unwrap()
+  let sz_un = surface.measure_leaf(p_hid, None, None)
+  let (_, m1) = surface.text_measure_cache_stats()
+  assert_eq(m1, m0 + 1L)
+  let sz_400 = surface.measure_leaf(p_hid, Some(400.0), None)
+  let sz_300 = surface.measure_leaf(p_hid, Some(300.0), None)
+  assert_eq(sz_400, sz_un)
+  assert_eq(sz_300, sz_un)
+  let (_, m2) = surface.text_measure_cache_stats()
+  assert_eq(m2, m1)
+
+  // 2. 950 distinct labels (> old 512 half-cap): measuring all 950 twice should
+  //    incur only 950 misses (zero second-pass thrashing).
+  surface.trim_caches()
+  let (_, mb0) = surface.text_measure_cache_stats()
+  session.begin_batch()
+  let ids : Array[Int32] = []
+  for i in 0..<950 {
+    let lbl = session.create_node(Paragraph)
+    session.set_prop(lbl, TestId("tm-950-\{i}"))
+    session.set_prop(lbl, Text("Distinct item #\{i}"))
+    session.set_class(lbl, "text-[13px]")
+    session.insert_before(session.root_node().id, lbl)
+    ids.push(lbl)
+  }
+  session.end_batch()
+  let (_, mb1) = surface.text_measure_cache_stats()
+  // Re-measure all 950 via a second set of nodes with identical text (cross-node cache).
+  session.begin_batch()
+  for i in 0..<950 {
+    let lbl2 = session.create_node(Paragraph)
+    session.set_prop(lbl2, TestId("tm-950-dup-\{i}"))
+    session.set_prop(lbl2, Text("Distinct item #\{i}"))
+    session.set_class(lbl2, "text-[13px]")
+    session.insert_before(session.root_node().id, lbl2)
+  }
+  session.end_batch()
+  let (hb2, mb2) = surface.text_measure_cache_stats()
+  assert_eq(mb2, mb1)
+  assert_true(hb2 >= 950L)
+  assert_true(mb1 - mb0 <= 1900L)
+
+  session.dispose()
+  surface.close()
+}
