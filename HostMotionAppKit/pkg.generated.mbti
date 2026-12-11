@@ -5,12 +5,17 @@ import {
   "moonbitlang/core/debug",
   "opraying/motion/MotionCa",
   "opraying/motion/MotionCurve",
+  "opraying/motion/MotionWidget",
   "opraying/ui-host/HostAppKit",
   "opraying/ui-host/UiHostCore",
 }
 
 // Values
 pub fn curve_of_transition(@UiHostCore.AnimTransition) -> @MotionCurve.Curve
+
+pub fn register_motion_controller(@MotionWidget.Controller) -> Unit
+
+pub let view_name : String
 
 // Errors
 
@@ -24,6 +29,18 @@ pub fn AppKitMotion::attach(@HostAppKit.AppKitSurface, clock_origin? : Double) -
 pub fn AppKitMotion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
 pub fn AppKitMotion::set_speed(Self, Double) -> Unit
 pub fn AppKitMotion::stats(Self) -> MotionStats
+
+pub struct MotionHost {
+  surface : @HostAppKit.AppKitSurface
+  // private fields
+}
+pub fn MotionHost::attach(@HostAppKit.AppKitSurface) -> Self
+pub fn MotionHost::has_active_views(Self) -> Bool
+pub fn MotionHost::override_reduce_motion(Self, Bool?) -> Unit
+pub fn MotionHost::override_visibility(Self, Bool?) -> Unit
+pub fn MotionHost::start(Self) -> Unit
+pub fn MotionHost::step(Self, Double) -> Unit
+pub fn MotionHost::stop(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct MotionStats {
