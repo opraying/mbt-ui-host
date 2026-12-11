@@ -89,7 +89,8 @@ test "EXTREME_STRESS UiHost: 5000-node container mount+destroy, 50-level deep ne
   let n1 = @env.now()
   let deep_50_ms = (n1 - n0).to_int()
   match session.frame_of_id(leaf_deep) {
-    Some(f) => assert_true(!f.w.is_nan() && !f.h.is_nan() && f.w >= 0.0 && f.h >= 0.0)
+    Some(f) =>
+      assert_true(!f.w.is_nan() && !f.h.is_nan() && f.w >= 0.0 && f.h >= 0.0)
     None => fail("deep leaf should have frame")
   }
   session.destroy_node(top_deep)
