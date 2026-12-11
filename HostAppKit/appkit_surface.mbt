@@ -87,7 +87,7 @@ priv struct AppKitNode {
   mut outer_shadow_layer : @QuartzCore.CALayer?
   mut shadow_bg_cover_layer : @QuartzCore.CALayer?
   mut bg_alpha : Int32
-  mut bg_rgba : UInt
+  mut bg_rgba : UInt32
   mut bg_r : Double
   mut bg_g : Double
   mut bg_b : Double
@@ -114,6 +114,7 @@ priv struct AppKitNode {
   mut aria_checked : String
   mut aria_selected : String
   mut derived_ax_label : String
+  mut ax_dirty : Bool
   mut user_scrolling : Bool
   mut has_last_scroll : Bool
   mut last_scroll_x : Double
@@ -371,6 +372,7 @@ fn make_base_node(
     aria_checked: "",
     aria_selected: "",
     derived_ax_label: "",
+    ax_dirty: false,
     user_scrolling: false,
     has_last_scroll: false,
     last_scroll_x: 0.0,
@@ -423,7 +425,8 @@ fn make_base_node(
 }
 
 ///|
-/// Create a new `AppKitSurface` attached to `window`'s content view.
+/// Create a new `AppKitSurface` attached to `window`'s content view, with the
+/// macOS system extended views (`register_system_views`) pre-registered.
 pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   let content = match window.content_view() {
     Some(cv) => cv
@@ -471,7 +474,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   }
   let nodes : Map[Int32, AppKitNode] = Map([])
   nodes[0] = root_node
-  {
+  let surface : AppKitSurface = {
     window: Some(window),
     headless_width: b.size.width,
     headless_height: b.size.height,
@@ -514,11 +517,14 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     has_pending_popovers: false,
     closed: false,
   }
+  register_system_views(surface)
+  surface
 }
 
 ///|
 /// Create a headless `AppKitSurface` backed by a standalone flipped `NSView`
-/// of size `(width, height)` with no `NSWindow` required.
+/// of size `(width, height)` with no `NSWindow` required, with the macOS
+/// system extended views (`register_system_views`) pre-registered.
 pub fn AppKitSurface::new_headless(
   width~ : Double = 1280.0,
   height~ : Double = 800.0,
@@ -536,7 +542,7 @@ pub fn AppKitSurface::new_headless(
   }
   let nodes : Map[Int32, AppKitNode] = Map([])
   nodes[0] = root_node
-  {
+  let surface : AppKitSurface = {
     window: None,
     headless_width: w,
     headless_height: h,
@@ -579,6 +585,8 @@ pub fn AppKitSurface::new_headless(
     has_pending_popovers: false,
     closed: false,
   }
+  register_system_views(surface)
+  surface
 }
 
 ///|
@@ -1006,7 +1014,9 @@ pub fn AppKitSurface::set_appearance(
 ///|
 /// Attach a `@UiHostCore.HostDeviceHub` to this AppKit surface so viewport dimensions,
 /// desktop safe-area insets (`Insets::zero()`), appearance, window-active state,
-/// and reduce-motion accessibility stay synchronized.
+/// reduce-motion accessibility, layout direction (`userInterfaceLayoutDirection`),
+/// and (window-backed surfaces) the `NSApplication` lifecycle state stay
+/// synchronized. `bind_window_lifecycle` keeps them current.
 pub fn AppKitSurface::attach_device_hub(
   self : AppKitSurface,
   hub : @UiHostCore.HostDeviceHub,
@@ -1043,6 +1053,50 @@ fn AppKitSurface::sync_device_hub(self : AppKitSurface) -> Unit {
     ..hub.state().accessibility,
     reduce_motion: @AppKit.is_reduce_motion_enabled(),
   })
+  hub.set_layout_direction(
+    layout_direction_for(self.root_view.user_interface_layout_direction()),
+  )
+  self.sync_device_hub_app_state()
+}
+
+///|
+/// Push the `NSApplication` lifecycle state (`isHidden` / `isActive`) into the
+/// attached hub. Headless surfaces have no app lifecycle and leave it untouched.
+fn AppKitSurface::sync_device_hub_app_state(self : AppKitSurface) -> Unit {
+  guard self.device_hub is Some(hub) else { return }
+  guard self.window is Some(_) else { return }
+  let app = @AppKit.ns_app()
+  hub.set_app_state(
+    app_lifecycle_state_for(hidden=app.is_hidden(), active=app.is_active()),
+  )
+}
+
+///|
+/// Map `NSApplication` visibility/activation onto `AppLifecycleState`: a
+/// hidden app is `Background`, the frontmost app is `Active`, and a visible
+/// app that resigned active is `Inactive`.
+fn app_lifecycle_state_for(
+  hidden~ : Bool,
+  active~ : Bool,
+) -> @UiHostCore.AppLifecycleState {
+  if hidden {
+    Background
+  } else if active {
+    Active
+  } else {
+    Inactive
+  }
+}
+
+///|
+fn layout_direction_for(
+  dir : @AppKit.NSUserInterfaceLayoutDirection,
+) -> @UiHostCore.LayoutDirection {
+  if dir.0 == @AppKit.NSUserInterfaceLayoutDirection::right_to_left().0 {
+    Rtl
+  } else {
+    Ltr
+  }
 }
 
 ///|

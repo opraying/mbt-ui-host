@@ -272,6 +272,9 @@ pub struct UiHostSession[Node] {
   priv mut next_hook_id : Int32
   priv dispose_hooks : Array[() -> Unit]
   priv disposed : Ref[Bool]
+  priv device_hub : @UiHostCore.HostDeviceHub?
+  priv warned_custom_views : Map[String, Bool]
+  priv mut diagnostic_handler : ((String) -> Unit)?
 }
 
 ///|
@@ -468,6 +471,9 @@ pub fn[Node] UiHostSession::new(
     next_hook_id: 1,
     dispose_hooks: [],
     disposed: Ref(false),
+    device_hub: device,
+    warned_custom_views: Map([]),
+    diagnostic_handler: None,
   }
   session.anim_wakeup_unsub = session.anim_registry.on_wakeup(fn() {
     session.schedule_anim_tick()
@@ -1685,7 +1691,8 @@ fn[Node] UiHostSession::run_single_commit_pass(
   self.style_state.patches_applied = 0
   let had_host_dirty = self.host_dirty
   self.host_dirty = false
-  if do_commit && (patched > 0 || created > 0 || layout_ran || z_dirty || had_host_dirty) {
+  if do_commit &&
+    (patched > 0 || created > 0 || layout_ran || z_dirty || had_host_dirty) {
     (self.host.commit)()
   }
   if !self.after_flush_hooks.is_empty() {
@@ -1953,6 +1960,9 @@ pub fn[Node] UiHostSession::create_host_node(
   self : UiHostSession[Node],
   kind : @UiHostCore.NativeKind,
 ) -> HostNode[Node] {
+  if kind is Custom(name) && !self.host.custom_views.contains(name) {
+    self.warn_unknown_custom_view(name)
+  }
   self.batch_nodes_created.val += 1
   let id = self.next_live_id.val
   self.next_live_id.val += 1
@@ -2070,10 +2080,16 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   anchor : HostNode[Node]?,
 ) -> Unit {
   self.host_dirty = true
-  for i = 0; i < parent.children.length(); i = i + 1 {
-    if parent.children[i].id == child.id {
-      ignore(parent.children.remove(i))
-      break
+  let same_parent = match child.parent {
+    Some(old_p) => old_p.id == parent.id
+    None => false
+  }
+  if same_parent {
+    for i = 0; i < parent.children.length(); i = i + 1 {
+      if parent.children[i].id == child.id {
+        ignore(parent.children.remove(i))
+        break
+      }
     }
   }
   match anchor {
@@ -2108,10 +2124,12 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   }
   if parent.has_custom_z_order {
     let ord = parent.native_child_order
-    for i = 0; i < ord.length(); i = i + 1 {
-      if ord[i] == child.id {
-        ignore(ord.remove(i))
-        break
+    if same_parent {
+      for i = 0; i < ord.length(); i = i + 1 {
+        if ord[i] == child.id {
+          ignore(ord.remove(i))
+          break
+        }
       }
     }
     match anchor {
@@ -2174,10 +2192,16 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   child : HostNode[Node],
 ) -> Unit {
   self.host_dirty = true
-  for i = 0; i < parent.children.length(); i = i + 1 {
-    if parent.children[i].id == child.id {
-      ignore(parent.children.remove(i))
-      break
+  let same_parent = match child.parent {
+    Some(old_p) => old_p.id == parent.id
+    None => false
+  }
+  if same_parent {
+    for i = 0; i < parent.children.length(); i = i + 1 {
+      if parent.children[i].id == child.id {
+        ignore(parent.children.remove(i))
+        break
+      }
     }
   }
   child.parent = None
@@ -2190,10 +2214,12 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   }
   if parent.has_custom_z_order {
     let ord = parent.native_child_order
-    for i = 0; i < ord.length(); i = i + 1 {
-      if ord[i] == child.id {
-        ignore(ord.remove(i))
-        break
+    if same_parent {
+      for i = 0; i < ord.length(); i = i + 1 {
+        if ord[i] == child.id {
+          ignore(ord.remove(i))
+          break
+        }
       }
     }
     mark_z_order_dirty(self.style_state, parent)
@@ -2531,6 +2557,31 @@ pub fn[Node] UiHostSession::destroy_host_node(
 }
 
 ///|
+fn[Node] UiHostSession::destroy_subtree_node(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Unit {
+  if self.will_retire_host_node(live) {
+    return
+  }
+  live.parent = None
+  if !live.children.is_empty() {
+    // Detach parent's layout node first so Taffy clears child.parent = None
+    // in O(N) instead of O(N^2) retain() per child.
+    match self.layout_driver {
+      Some(d) => (d.detach_node)(live)
+      None => ()
+    }
+    let kids = live.children.copy()
+    live.children.clear()
+    for child in kids {
+      self.destroy_subtree_node(child)
+    }
+  }
+  self.destroy_host_node(live)
+}
+
+///|
 /// Imperatively remove & destroy `id` (honoring presence-exit animations when armed).
 pub fn[Node] UiHostSession::destroy_node(
   self : UiHostSession[Node],
@@ -2541,10 +2592,17 @@ pub fn[Node] UiHostSession::destroy_node(
     return
   }
   self.detach_node(id)
-  for child in live.children.copy() {
-    self.destroy_node(child.id)
+  if !live.children.is_empty() {
+    match self.layout_driver {
+      Some(d) => (d.detach_node)(live)
+      None => ()
+    }
+    let kids = live.children.copy()
+    live.children.clear()
+    for child in kids {
+      self.destroy_subtree_node(child)
+    }
   }
-  live.children.clear()
   self.destroy_host_node(live)
 }
 
@@ -3410,6 +3468,44 @@ pub fn[Node] UiHostSession::register_op_namespace(
     }
   }
   self.op_prefix_handlers.push((prefix, handler))
+}
+
+///|
+/// Return the `HostDeviceHub` this session was created with (`device=` in
+/// `UiHostSession::new`), if any.
+pub fn[Node] UiHostSession::device_hub(
+  self : UiHostSession[Node],
+) -> @UiHostCore.HostDeviceHub? {
+  self.device_hub
+}
+
+///|
+/// Route session dev diagnostics (e.g. an unregistered `"ui:custom:<name>"`
+/// view) to `handler`; `None` restores the default `eprintln` sink.
+pub fn[Node] UiHostSession::set_diagnostic_handler(
+  self : UiHostSession[Node],
+  handler : ((String) -> Unit)?,
+) -> Unit {
+  self.diagnostic_handler = handler
+}
+
+///|
+/// Emit one dev diagnostic per unknown custom view name: the host falls back to
+/// its plain `create_node(Custom(name))` view (an empty container on most
+/// backends), which otherwise fails silently.
+fn[Node] UiHostSession::warn_unknown_custom_view(
+  self : UiHostSession[Node],
+  name : String,
+) -> Unit {
+  if self.warned_custom_views.contains(name) {
+    return
+  }
+  self.warned_custom_views[name] = true
+  let msg = "[ui-host] unknown custom view \"ui:custom:\{name}\": no define_view registered on this session; rendering an empty host view"
+  match self.diagnostic_handler {
+    Some(handler) => handler(msg)
+    None => eprintln(msg)
+  }
 }
 
 ///|

@@ -238,7 +238,9 @@ fn AppKitSurface::mark_row_button_ax_dirty(
   self : AppKitSurface,
   node_id : Int32,
 ) -> Unit {
-  if !self.dirty_ax_buttons.contains(node_id) {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if !node.ax_dirty {
+    node.ax_dirty = true
     self.dirty_ax_buttons.push(node_id)
   }
 }
@@ -345,7 +347,10 @@ fn AppKitSurface::flush_dirty_ax_buttons(self : AppKitSurface) -> Unit {
   self.dirty_ax_buttons.clear()
   for id in dirty {
     match self.nodes.get(id) {
-      Some(node) => self.sync_row_button_derived_ax_label(node)
+      Some(node) => {
+        node.ax_dirty = false
+        self.sync_row_button_derived_ax_label(node)
+      }
       None => ()
     }
   }
@@ -466,7 +471,7 @@ fn AppKitSurface::collect_key_view_candidates(
   dom_counter : Ref[Int32],
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
-  if node_id != 0 && node.view.is_hidden() {
+  if node_id != 0 && node.is_hidden {
     return
   }
   if node_id != 0 && !node.disabled {
@@ -510,15 +515,26 @@ fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
   let normal : Array[Int32] = []
   let dom_counter : Ref[Int32] = { val: 0, }
   self.collect_key_view_candidates(0, positive, normal, dom_counter)
-  // Stable insertion sort ascending by positive tab_index (preserving DOM order on ties).
-  for i in 1..<positive.length() {
-    let cur = positive[i]
-    let mut j = i
-    while j > 0 && positive[j - 1].0 > cur.0 {
-      positive[j] = positive[j - 1]
-      j -= 1
+  if positive.length() > 16 {
+    positive.sort_by(fn(a, b) {
+      let c = a.0.compare(b.0)
+      if c != 0 {
+        c
+      } else {
+        a.1.compare(b.1)
+      }
+    })
+  } else {
+    // Stable insertion sort ascending by positive tab_index (preserving DOM order on ties).
+    for i in 1..<positive.length() {
+      let cur = positive[i]
+      let mut j = i
+      while j > 0 && positive[j - 1].0 > cur.0 {
+        positive[j] = positive[j - 1]
+        j -= 1
+      }
+      positive[j] = cur
     }
-    positive[j] = cur
   }
   let ordered : Array[Int32] = Array(
     capacity=positive.length() + normal.length(),

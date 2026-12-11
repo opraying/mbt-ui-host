@@ -900,23 +900,36 @@ fn AppKitSurface::flush_pending_attaches(self : AppKitSurface) -> Unit {
   let pending = self.pending_attaches.copy()
   self.pending_attaches.clear()
   let scale = self.backing_scale()
-  for pair in pending {
-    let (parent_id, child_id) = pair
+  let mut last_parent_id : Int32 = -1
+  let mut hint_idx : Int32 = -1
+  // Iterate in reverse so sibling attachments to the same parent see the next
+  // sibling already attached at `logical_idx + 1` in O(1) instead of scanning O(N).
+  for pi = pending.length() - 1; pi >= 0; pi = pi - 1 {
+    let (parent_id, child_id) = pending[pi]
     guard self.nodes.get(parent_id) is Some(parent) else { continue }
     guard self.nodes.get(child_id) is Some(child) else { continue }
     if child.parent_id != parent_id || child.view.superview() is Some(_) {
       continue
     }
     let mut logical_idx = -1
-    for i in 0..<parent.children.length() {
-      if parent.children[i] == child_id {
-        logical_idx = i
-        break
+    if parent_id == last_parent_id &&
+      hint_idx >= 0 &&
+      hint_idx < parent.children.length() &&
+      parent.children[hint_idx] == child_id {
+      logical_idx = hint_idx
+    } else {
+      for i in 0..<parent.children.length() {
+        if parent.children[i] == child_id {
+          logical_idx = i
+          break
+        }
       }
     }
     if logical_idx < 0 {
       continue
     }
+    last_parent_id = parent_id
+    hint_idx = logical_idx - 1
     self.attach_child_view_to_parent(parent, child, logical_idx)
     if child.backing_scale != scale {
       child.backing_scale = scale
@@ -1207,6 +1220,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.aria_checked = ""
   node.aria_selected = ""
   node.derived_ax_label = ""
+  node.ax_dirty = false
   match kind {
     RowButton | Button =>
       ignore(
