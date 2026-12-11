@@ -430,3 +430,56 @@ test "HostTesting focus_visible_faults and refined scroll_faults validate focus 
 
   session.dispose()
 }
+
+///|
+test "HostTesting mock Paragraph measure respects Wrap(NoWrap) single-line height" {
+  // Regression: mock measure wrapped Paragraph text into multiple lines
+  // even when the node declared wrap=NoWrap (rich_text truncate rows),
+  // producing false layout_geometry out-of-bounds faults in fixed-height
+  // rows (e.g. Verx Studio outline rows) under taffy@0.3.15 flex sizing.
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  session.begin_batch()
+  let col = session.create_node(VStack)
+  session.set_class(col, "flex flex-col w-[206px] shrink-0")
+  let row_nowrap = session.create_node(VStack)
+  session.set_class(
+    row_nowrap, "w-full h-[22px] shrink-0 flex flex-row items-center",
+  )
+  let para_nowrap = session.create_node(Paragraph)
+  session.set_prop(
+    para_nowrap,
+    Text("vstack #demo-root class=\"flex flex-col w-[640px] h-[480px]\""),
+  )
+  session.set_prop(para_nowrap, Wrap(NoWrap))
+  session.set_class(para_nowrap, "flex-1 min-w-0")
+  let row_wrap = session.create_node(VStack)
+  session.set_class(
+    row_wrap, "w-full h-[22px] shrink-0 flex flex-row items-center",
+  )
+  let para_wrap = session.create_node(Paragraph)
+  session.set_prop(
+    para_wrap,
+    Text("vstack #demo-root class=\"flex flex-col w-[640px] h-[480px]\""),
+  )
+  session.set_class(para_wrap, "flex-1 min-w-0")
+  session.insert_before(session.root_id(), col)
+  session.insert_before(col, row_nowrap)
+  session.insert_before(row_nowrap, para_nowrap)
+  session.insert_before(col, row_wrap)
+  session.insert_before(row_wrap, para_wrap)
+  session.end_batch()
+
+  let report = @HostTesting.light_audit(session)
+  let nowrap_faults = report.layout_faults.filter(fn(f) {
+    f.node_id == para_nowrap
+  })
+  assert_eq(nowrap_faults.length(), 0)
+  // Control: identical text without NoWrap still wraps and faults.
+  let wrap_faults = report.layout_faults.filter(fn(f) { f.node_id == para_wrap })
+  assert_true(wrap_faults.length() >= 1)
+  session.dispose()
+}

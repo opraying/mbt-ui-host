@@ -240,6 +240,12 @@ fn MockNativeHost::measure_mock_leaf(
             _ => ""
           }
           let natural_w = text.length().to_double() * char_w
+          // Respect explicit NoWrap (rich_text wrap=NoWrap / truncate):
+          // height stays single-line; width negotiation is the layout's job.
+          let nowrap = match n.props.get("wrap") {
+            Some(Wrap(NoWrap)) => true
+            _ => false
+          }
           let content_avail : Double? = match avail_w {
             Some(aw) => {
               let inner = aw - pad.left - pad.right
@@ -251,12 +257,21 @@ fn MockNativeHost::measure_mock_leaf(
             }
             None => None
           }
-          let (w, h) = match content_avail {
-            Some(cw) if natural_w > cw => {
-              let lines = (natural_w / cw).ceil().max(1.0)
-              (cw, lines * line_h)
+          let (w, h) = if nowrap {
+            // NoWrap: single-line height; width truncates to available
+            // (mirrors flex min-width:0 + truncate rendering).
+            match content_avail {
+              Some(cw) => (natural_w.min(cw), line_h)
+              None => (natural_w, line_h)
             }
-            _ => (natural_w, line_h)
+          } else {
+            match content_avail {
+              Some(cw) if natural_w > cw => {
+                let lines = (natural_w / cw).ceil().max(1.0)
+                (cw, lines * line_h)
+              }
+              _ => (natural_w, line_h)
+            }
           }
           (w + pad.left + pad.right, h + pad.top + pad.bottom)
         }
