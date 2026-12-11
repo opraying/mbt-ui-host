@@ -1138,8 +1138,10 @@ fn appkit_apply_text_transform(text : String, mode : Int32) -> String {
 /// Second `text-shadow` layer: the label's own layer shadow, which follows the
 /// alpha of the drawn glyphs.
 fn sync_label_shadow_layer(node : AppKitNode) -> Unit {
-  guard node.view.layer() is Some(layer) else { return }
   if node.text_shadows.length() > 1 {
+    // Labels with a transparent background no longer get a layer from the
+    // background pass, so create it here.
+    guard node.view.ensure_layer() is Some(layer) else { return }
     let s = node.text_shadows[1]
     let c = s.color
     node.view.set_clips_to_bounds(false)
@@ -1158,9 +1160,13 @@ fn sync_label_shadow_layer(node : AppKitNode) -> Unit {
     })
     node.label_layer_shadow = true
   } else if node.label_layer_shadow {
-    @QuartzCore.CATransaction::without_actions(fn() {
-      layer.set_shadow_opacity(0.0)
-    })
+    match node.view.layer() {
+      Some(layer) =>
+        @QuartzCore.CATransaction::without_actions(fn() {
+          layer.set_shadow_opacity(0.0)
+        })
+      None => ()
+    }
     node.label_layer_shadow = false
   }
 }

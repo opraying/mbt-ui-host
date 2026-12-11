@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.20
+
+- Fix (regression in 0.1.19): `HostAppKit` labels with a transparent background lost the second `text-shadow` layer (the label CALayer shadow), because the background pass no longer creates their layer. `sync_label_shadow_layer` now creates the layer when it needs one.
+
 ## 0.1.19
 
 - `HostAppKit`: the 6 macOS system extended views (`ui:custom:text_area`, `radio`, `stepper`, `date_picker`, `color_well`, `glass_view`) moved here from `opraying/ui-native`'s `UiAppKit` as `appkit_system_views.mbt` with `pub fn register_system_views(AppKitSurface)`. `AppKitSurface::new` / `new_headless` (and so `mount_session`) register them, so engine guests driving `HostAppKit` directly (Hermes) no longer render them as empty `NSView`s. Already-defined names are kept, so a host `define_view` still overrides them.
