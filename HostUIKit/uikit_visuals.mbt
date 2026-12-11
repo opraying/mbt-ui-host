@@ -530,7 +530,10 @@ fn UIKitSurface::apply_visuals(
     } else {
       visuals.view.opacity
     }
-    if node.opacity != op || node.applied_alpha != op || node.disabled || node.is_pressed {
+    if node.opacity != op ||
+      node.applied_alpha != op ||
+      node.disabled ||
+      node.is_pressed {
       node.opacity = op
       sync_node_alpha(node)
     }

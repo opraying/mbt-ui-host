@@ -73,7 +73,7 @@ priv struct UIKitNode {
   mut last_frame : @Taffy.Rect
   mut opacity : Double
   mut applied_alpha : Double
-  mut bg_rgba : UInt
+  mut bg_rgba : UInt32
   mut translate_x : Double
   mut translate_y : Double
   mut scale_x : Double

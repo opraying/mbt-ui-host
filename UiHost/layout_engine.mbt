@@ -464,7 +464,12 @@ fn[Node] fabric_base_layout(live : HostNode[Node]) -> @Taffy.LayoutStyle {
     props.length() <= 2 {
     let mut has_layout_prop = false
     for k, _ in props {
-      if k != "text" && k != "title" && k != "value" && k != "placeholder" && k != "symbol" && k != "testid" {
+      if k != "text" &&
+        k != "title" &&
+        k != "value" &&
+        k != "placeholder" &&
+        k != "symbol" &&
+        k != "testid" {
         has_layout_prop = true
         break
       }
