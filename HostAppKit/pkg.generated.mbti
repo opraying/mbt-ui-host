@@ -12,6 +12,7 @@ import {
   "opraying/objc2/WebKit",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/HostTesting",
   "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
@@ -54,6 +55,16 @@ pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload
 // Errors
 
 // Types and methods
+pub struct AppKitFilmRecorder {
+  // private fields
+}
+pub fn AppKitFilmRecorder::capture_frame(Self, String, dt_ms? : Double, force_relayout? : Bool) -> @HostTesting.FilmFrameReport?
+pub fn AppKitFilmRecorder::frames(Self) -> Array[@HostTesting.FilmFrameReport]
+pub fn AppKitFilmRecorder::new(AppKitSurface, @UiHost.UiHostSession[Int32], out_dir? : String, include_layout_audit? : Bool, parity_tolerance? : Double) -> Self
+pub fn AppKitFilmRecorder::report(Self) -> @HostTesting.FilmReport
+pub fn AppKitFilmRecorder::resize(Self, Double, Double) -> Unit
+pub fn AppKitFilmRecorder::write_report(Self) -> Bool
+
 pub struct AppKitGpuRegistry {
   // private fields
 }
@@ -110,6 +121,7 @@ pub fn AppKitSurface::set_appearance(Self, Bool?) -> Unit
 pub fn AppKitSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn AppKitSurface::set_num_testid(Self, String, Double) -> Bool
 pub fn AppKitSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
+pub fn AppKitSurface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn AppKitSurface::snapshot_json(Self) -> @json.Json
 pub fn AppKitSurface::surface_view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::text_by_testid(Self, String) -> String?

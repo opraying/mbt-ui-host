@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "moonbitlang/core/math",
   "opraying/taffy/Taffy",
@@ -21,11 +22,11 @@ import {
   "opraying/ui-host/UiWebView",
   "opraying/ui-host/UiVideo",
   "opraying/ui-host/HostAppleCg",
+  "opraying/ui-host/HostTesting",
 }
 
 import {
   "opraying/ui-host/HostMotionCommon",
-  "opraying/ui-host/HostTesting",
 } for "test"
 
 supported_targets = "native"

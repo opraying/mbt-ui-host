@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## 0.1.31
 
+- Feat: add `HostTesting` multi-frame recorder & RGBA diff telemetry (`RgbaDiffSummary`, `diff_rgba_frames`, `diff_rgba_frames_resized`, `count_non_uniform_rgba`, `FilmFrameReport`, `FilmReport`, `FilmRecorder`) running deterministic `advance_frame_ms`, `light_audit`, and `layout_cache_parity_diffs` across `native+js`.
+- Feat: add `HostAppKit::AppKitFilmRecorder` (`appkit_film.mbt`) and `AppKitSurface::set_viewport_size`, capturing real offscreen Retina PNG frames (`frame_000.png..frame_00N.png`), consecutive `NSBitmapImageRep::to_rgba_bytes()` pixel diffs, high-res `relayout_us`, and `<out_dir>/film_report.json`.
 - Feat: every platform backend keeps `HostDeviceHub` in sync with its OS (each mapping is a small pure function with a unit test; observers are torn down by `close`):
   - `HostUIKit`: `AppState` from `UIApplicationDidBecomeActive` / `WillResignActive` / `DidEnterBackground` / `WillEnterForeground` (seeded from `applicationState`), `WindowActive` from `UIWindowDidBecomeKey` / `DidResignKey` (seeded from `isKeyWindow`).
   - `HostAndroid`: `WindowActive` from `ViewTreeObserver.OnWindowFocusChangeListener` (seeded from `Activity.hasWindowFocus`).

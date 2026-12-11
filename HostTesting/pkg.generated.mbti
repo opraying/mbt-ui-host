@@ -16,6 +16,12 @@ pub fn[Node] assert_layout_cache_parity(@UiHost.UiHostSession[Node], tolerance? 
 
 pub fn[Node] assert_ui_craft(@UiHost.UiHostSession[Node], include_layout_audit? : Bool, check_layout_parity? : Bool, parity_tolerance? : Double) -> UiCraftAuditReport raise Failure
 
+pub fn count_non_uniform_rgba(Bytes, Int32, Int32) -> Int32
+
+pub fn diff_rgba_frames(Bytes, Bytes, Int32, Int32) -> RgbaDiffSummary
+
+pub fn diff_rgba_frames_resized(Bytes, Int32, Int32, Bytes, Int32, Int32) -> RgbaDiffSummary
+
 pub fn[Node] layout_cache_parity_diffs(@UiHost.UiHostSession[Node], tolerance? : Double) -> Array[LayoutCacheDiff]
 
 pub fn[Node] light_audit(@UiHost.UiHostSession[Node], include_layout_audit? : Bool) -> UiCraftAuditReport
@@ -39,6 +45,49 @@ pub fn[Node] unseen_press_faults(@UiHost.UiHostSession[Node], min_visible_px? : 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct FilmFrameReport {
+  index : Int32
+  label : String
+  time_ms : Double
+  width : Double
+  height : Double
+  node_count : Int32
+  audit_faults : Int32
+  scroll_faults : Int32
+  unseen_press : Int32
+  unnamed_press : Int32
+  parity_diffs : Int32
+  relayout_us : Int64
+  changed_pixels : Int32
+  total_pixels : Int32
+  changed_pct : Double
+  non_uniform_pixels : Int32
+  png_path : String
+}
+pub fn FilmFrameReport::to_json(Self) -> @json.Json
+pub impl Show for FilmFrameReport
+
+pub struct FilmRecorder[Node] {
+  // private fields
+}
+pub fn[Node] FilmRecorder::capture(Self[Node], dt_ms? : Double, advance_session? : Bool, label? : String, width? : Double, height? : Double, measure_relayout? : Bool, force_relayout? : Bool, relayout_us? : Int64, png_path? : String, changed_pixels? : Int32, total_pixels? : Int32, changed_pct? : Double, non_uniform_pixels? : Int32) -> FilmFrameReport
+pub fn[Node] FilmRecorder::frames(Self[Node]) -> Array[FilmFrameReport]
+pub fn[Node] FilmRecorder::new(@UiHost.UiHostSession[Node], include_layout_audit? : Bool, parity_tolerance? : Double, clock_us? : () -> Int64) -> Self[Node]
+pub fn[Node] FilmRecorder::report(Self[Node]) -> FilmReport
+pub fn[Node] FilmRecorder::to_json(Self[Node]) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FilmReport {
+  frames : Array[FilmFrameReport]
+  total_frames : Int32
+  total_duration_ms : Double
+  max_audit_faults : Int32
+  total_parity_diffs : Int32
+}
+pub fn FilmReport::to_json(Self) -> @json.Json
+pub impl Show for FilmReport
+
 #derive(Eq, @debug.Debug)
 pub(all) enum InputStep {
   PointerDown(testid~ : String, x~ : Double, y~ : Double, time_ms~ : Double)
@@ -176,6 +225,20 @@ pub fn MockNativeHost::vibrate_count(Self) -> Int32
 pub fn MockNativeHost::visual_patch_count(Self) -> Int32
 pub fn MockNativeHost::visuals_of(Self, Int32) -> @FabricStyle.NodeVisuals?
 pub fn MockNativeHost::window_title(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RgbaDiffSummary {
+  changed_pixels : Int32
+  total_pixels : Int32
+  changed_pct : Double
+  diff_min_x : Int32
+  diff_min_y : Int32
+  diff_max_x : Int32
+  diff_max_y : Int32
+  max_channel_delta : Int32
+}
+pub fn RgbaDiffSummary::to_json(Self) -> @json.Json
+pub impl Show for RgbaDiffSummary
 
 pub struct TestDevice {
   // private fields

@@ -469,17 +469,11 @@ fn clip_box_overlap(a : ClipBox, b : ClipBox) -> (Double, Double) {
 }
 
 ///|
-/// Detect visible clickable/interactive targets with zero size (`w <= 0` or
-/// `h <= 0`) or completely clipped outside the viewport / overflow-hidden
-/// ancestors at rest.
-pub fn[Node] unseen_press_faults(
+fn[Node] session_viewport_size(
   session : @UiHost.UiHostSession[Node],
-  min_visible_px~ : Double = 0.5,
-) -> Array[UiCraftFault] {
-  let faults : Array[UiCraftFault] = []
+) -> (Double, Double) {
   let root = session.root_node()
-  let (_, _, _, _) = (0.0, 0.0, 0.0, 0.0)
-  let (vp_w, vp_h) = match session.frame_of_id(root.id) {
+  match session.frame_of_id(root.id) {
     Some(r) if r.w > 0.0 && r.h > 0.0 => (r.w, r.h)
     _ =>
       match root.last_frame {
@@ -500,6 +494,19 @@ pub fn[Node] unseen_press_faults(
         }
       }
   }
+}
+
+///|
+/// Detect visible clickable/interactive targets with zero size (`w <= 0` or
+/// `h <= 0`) or completely clipped outside the viewport / overflow-hidden
+/// ancestors at rest.
+pub fn[Node] unseen_press_faults(
+  session : @UiHost.UiHostSession[Node],
+  min_visible_px~ : Double = 0.5,
+) -> Array[UiCraftFault] {
+  let faults : Array[UiCraftFault] = []
+  let root = session.root_node()
+  let (vp_w, vp_h) = session_viewport_size(session)
   let has_vp = vp_w > 0.0 && vp_h > 0.0
   let root_clip : ClipBox = { x0: 0.0, y0: 0.0, x1: vp_w, y1: vp_h, }
   fn walk(

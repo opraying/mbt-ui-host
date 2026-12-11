@@ -224,8 +224,8 @@ let appkit_window_slots : @UiHostCore.WindowSlotTable = @UiHostCore.WindowSlotTa
 pub struct AppKitSurface {
   priv window : @AppKit.NSWindow?
   priv window_key_val : @UiHostCore.WindowKey
-  priv headless_width : Double
-  priv headless_height : Double
+  priv mut headless_width : Double
+  priv mut headless_height : Double
   priv mut backing_scale_val : Double
   priv root_view : @AppKit.NSView
   priv nodes : Map[Int32, AppKitNode]
@@ -958,6 +958,34 @@ fn AppKitSurface::add_window_sub(
   sub : @Objc2Runtime.Subscription,
 ) -> Unit {
   self.window_subs.push(sub)
+}
+
+///|
+/// Resize this `AppKitSurface` viewport cleanly for both headless and windowed
+/// surfaces, updating root bounds and syncing `HostDeviceHub` dimensions.
+pub fn AppKitSurface::set_viewport_size(
+  self : AppKitSurface,
+  width : Double,
+  height : Double,
+) -> Unit {
+  let w = if width > 0.0 { width } else { 1.0 }
+  let h = if height > 0.0 { height } else { 1.0 }
+  self.headless_width = w
+  self.headless_height = h
+  match self.window {
+    Some(win) => win.set_content_size(@CoreFoundation.CGSize::new(w, h))
+    None => ()
+  }
+  let rect = @CoreFoundation.CGRect::new(0.0, 0.0, w, h)
+  self.root_view.set_frame(rect)
+  match self.nodes.get(0) {
+    Some(root_node) => {
+      root_node.view.set_frame(rect)
+      root_node.last_frame = @Taffy.Rect::new(x=0.0, y=0.0, w~, h~)
+    }
+    None => ()
+  }
+  self.sync_device_hub_dimensions_only()
 }
 
 ///|
