@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.53
+
+- Fix (`HostUIKit`): `RowButton` brings its hit `UIButton` above non-interactive children (while keeping interactive descendants on top) and `Label`/`Paragraph`/`Divider`/`Icon`/`Image` default to `userInteractionEnabled = false`, so tapping anywhere on `RowButton` text/interior registers reliably instead of being swallowed.
+- Fix (`HostUIKit`): `UIPanGestureRecognizer` reports view-local `location_in_view(Some(node.view))` matching `HostAppKit`, and `PanThreshold(<= 0.0)` attaches a non-cancelling `UITapGestureRecognizer` so zero-threshold pan targets respond to single taps with accurate local coordinates.
+
 ## 0.1.52
 
 - Fix (`HostUIKit`): the surface scale (`viewport_size` and so the device hub's `dimensions.scale`, canvas and GPU backing stores, scroll landing) is the window's display scale (`traitCollection.displayScale`, else `screen.scale`) via the new `UIKitSurface::display_scale`. It read `UIWindow.contentScaleFactor`, which stays 1 for a window that does not draw itself, so guests saw `scale=1` on 3x iPhones and canvases rendered at 1x.

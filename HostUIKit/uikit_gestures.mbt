@@ -122,6 +122,24 @@ fn UIKitSurface::cancel_active_pan_if_needed(
 }
 
 ///|
+fn clear_pan_tap_recognizer(node : UIKitNode) -> Unit {
+  match node.pan_tap_sub {
+    Some(sub) => {
+      sub.cancel()
+      node.pan_tap_sub = None
+    }
+    None => ()
+  }
+  match node.pan_tap_gr {
+    Some(gr) => {
+      node.view.remove_gesture_recognizer(gr.as_uigesturerecognizer())
+      node.pan_tap_gr = None
+    }
+    None => ()
+  }
+}
+
+///|
 fn UIKitSurface::ensure_pan_gesture(
   self : UIKitSurface,
   node : UIKitNode,
@@ -145,47 +163,79 @@ fn UIKitSurface::ensure_pan_gesture(
       }
       None => ()
     }
-    return
-  }
-  if node.pan_recognizer_gr is Some(existing) {
-    existing
-    .as_uigesturerecognizer()
-    .set_cancels_touches_in_view(node.pan_cancelable)
+    clear_pan_tap_recognizer(node)
     return
   }
   let node_id = node.id
-  let pan = @UIKit.UIPanGestureRecognizer::new()
-  pan.as_uigesturerecognizer().set_cancels_touches_in_view(node.pan_cancelable)
-  let sub = pan.on_pan(fn(p) {
-    let gr = p.as_uigesturerecognizer()
-    let st = gr.state()
-    let loc = gr.location_in_view(Some(self.root_view))
-    let tr = p.translation_in_view(Some(self.root_view))
-    let vel = p.velocity_in_view(Some(self.root_view))
-    let touches = gr.number_of_touches().to_int()
-    let (next_active, next_loc, ev_opt) = resolve_uikit_pan_transition(
-      st,
-      node.pan_axis,
-      node.pan_active,
-      node.pan_last_loc,
-      loc.x,
-      loc.y,
-      tr.x,
-      tr.y,
-      vel.x,
-      vel.y,
-      touches,
-    )
-    node.pan_active = next_active
-    node.pan_last_loc = next_loc
-    match ev_opt {
-      Some((phase, g)) => self.emit_event(node_id, Pan(phase, g))
-      None => ()
+  match node.pan_recognizer_gr {
+    Some(existing) =>
+      existing
+      .as_uigesturerecognizer()
+      .set_cancels_touches_in_view(node.pan_cancelable)
+    None => {
+      let pan = @UIKit.UIPanGestureRecognizer::new()
+      pan
+      .as_uigesturerecognizer()
+      .set_cancels_touches_in_view(node.pan_cancelable)
+      let sub = pan.on_pan(fn(p) {
+        let gr = p.as_uigesturerecognizer()
+        let st = gr.state()
+        let loc = gr.location_in_view(Some(node.view))
+        let tr = p.translation_in_view(Some(self.root_view))
+        let vel = p.velocity_in_view(Some(self.root_view))
+        let touches = gr.number_of_touches().to_int()
+        let (next_active, next_loc, ev_opt) = resolve_uikit_pan_transition(
+          st,
+          node.pan_axis,
+          node.pan_active,
+          node.pan_last_loc,
+          loc.x,
+          loc.y,
+          tr.x,
+          tr.y,
+          vel.x,
+          vel.y,
+          touches,
+        )
+        node.pan_active = next_active
+        node.pan_last_loc = next_loc
+        match ev_opt {
+          Some((phase, g)) => self.emit_event(node_id, Pan(phase, g))
+          None => ()
+        }
+      })
+      node.view.add_gesture_recognizer(pan.as_uigesturerecognizer())
+      node.pan_recognizer_gr = Some(pan)
+      node.pan_recognizer_sub = Some(sub)
     }
-  })
-  node.view.add_gesture_recognizer(pan.as_uigesturerecognizer())
-  node.pan_recognizer_gr = Some(pan)
-  node.pan_recognizer_sub = Some(sub)
+  }
+  if node.pan_threshold <= 0.0 {
+    if node.pan_tap_gr is None {
+      let tap = @UIKit.UITapGestureRecognizer::new()
+      tap.as_uigesturerecognizer().set_cancels_touches_in_view(false)
+      let tap_sub = tap.on_tap(fn(t) {
+        let loc = t.as_uigesturerecognizer().location_in_view(Some(node.view))
+        let g : @UiHostCore.PanGesture = {
+          x0: loc.x,
+          y0: loc.y,
+          move_x: loc.x,
+          move_y: loc.y,
+          dx: 0.0,
+          dy: 0.0,
+          vx: 0.0,
+          vy: 0.0,
+          active_touches: 0,
+        }
+        self.emit_event(node_id, Pan(Start, g))
+        self.emit_event(node_id, Pan(End, g))
+      })
+      node.view.add_gesture_recognizer(tap.as_uigesturerecognizer())
+      node.pan_tap_gr = Some(tap)
+      node.pan_tap_sub = Some(tap_sub)
+    }
+  } else {
+    clear_pan_tap_recognizer(node)
+  }
 }
 
 ///|

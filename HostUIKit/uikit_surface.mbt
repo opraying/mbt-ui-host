@@ -27,6 +27,9 @@ priv struct UIKitNode {
   mut popover_backdrop : @UIKit.UIButton?
   mut pan_recognizer_gr : @UIKit.UIPanGestureRecognizer?
   mut pan_recognizer_sub : @Objc2Runtime.Subscription?
+  mut pan_threshold : Double
+  mut pan_tap_gr : @UIKit.UITapGestureRecognizer?
+  mut pan_tap_sub : @Objc2Runtime.Subscription?
   mut pan_enabled : Bool
   mut pan_axis : @UiHostCore.PanAxis
   mut pan_cancelable : Bool
@@ -165,6 +168,9 @@ fn make_base_node(
     popover_backdrop: None,
     pan_recognizer_gr: None,
     pan_recognizer_sub: None,
+    pan_threshold: 10.0,
+    pan_tap_gr: None,
+    pan_tap_sub: None,
     pan_enabled: false,
     pan_axis: Any,
     pan_cancelable: true,

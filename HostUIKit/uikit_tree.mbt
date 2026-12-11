@@ -32,6 +32,7 @@ fn UIKitSurface::create_node(
     }
     Divider => {
       let v = @UIKit.UIView::new_with_frame(zero_rect)
+      v.set_user_interaction_enabled(false)
       v.set_background_color(Some(@UIKit.UIColor::separator_color()))
       make_base_node(id, kind, v)
     }
@@ -94,6 +95,7 @@ fn UIKitSurface::create_node(
     }
     Label | Paragraph => {
       let container = @UIKit.UIView::new_with_frame(zero_rect)
+      container.set_user_interaction_enabled(false)
       let lbl = @UIKit.UILabel::new_with_frame(zero_rect)
       lbl.set_font(resolve_uifont(Body, 0.0, None))
       lbl.set_text_color(@UIKit.UIColor::label_color())
@@ -540,6 +542,66 @@ fn UIKitSurface::detach_node(self : UIKitSurface, node_id : Int32) -> Unit {
 }
 
 ///|
+fn is_uikit_interactive_kind(kind : @UiHostCore.NativeKind) -> Bool {
+  match kind {
+    Button
+    | RowButton
+    | MenuButton
+    | Popover
+    | Checkbox
+    | Switch
+    | TextField
+    | SearchField
+    | Slider
+    | Scroll
+    | RefreshControl
+    | Custom(_) => true
+    _ => false
+  }
+}
+
+///|
+fn UIKitSurface::has_interactive_descendant(
+  self : UIKitSurface,
+  node_id : Int32,
+  depth~ : Int32 = 0,
+) -> Bool {
+  if depth > 12 {
+    return false
+  }
+  guard self.nodes.get(node_id) is Some(node) else { return false }
+  if is_uikit_interactive_kind(node.kind) || node.pan_enabled {
+    return true
+  }
+  for cid in node.children {
+    if self.has_interactive_descendant(cid, depth=depth + 1) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn UIKitSurface::sync_row_button_hit_zorder(
+  self : UIKitSurface,
+  parent : UIKitNode,
+) -> Unit {
+  if parent.kind != RowButton {
+    return
+  }
+  guard parent.button is Some(hit) else { return }
+  parent.content_view.bring_subview_to_front(hit.as_uiview())
+  for cid in parent.children {
+    if self.has_interactive_descendant(cid) {
+      match self.nodes.get(cid) {
+        Some(child) => parent.content_view.bring_subview_to_front(child.view)
+        None => ()
+      }
+    }
+  }
+}
+
+///|
 fn UIKitSurface::insert_before(
   self : UIKitSurface,
   parent_id : Int32,
@@ -593,6 +655,20 @@ fn UIKitSurface::insert_before(
       parent.content_view.add_subview(child.view)
     }
   }
+  let mut cur_id = parent_id
+  let mut depth = 0
+  while cur_id >= 0 && depth < 12 {
+    match self.nodes.get(cur_id) {
+      Some(anc) => {
+        if anc.kind == RowButton {
+          self.sync_row_button_hit_zorder(anc)
+        }
+        cur_id = anc.parent_id
+      }
+      None => break
+    }
+    depth += 1
+  }
 }
 
 ///|
@@ -632,6 +708,7 @@ fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
     }
     None => ()
   }
+  clear_pan_tap_recognizer(node)
   match node.hover_recognizer_sub {
     Some(sub) => {
       sub.cancel()

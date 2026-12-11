@@ -178,3 +178,70 @@ test "UIKit pan gesture transition state machine: ignores Possible->Failed, pres
   assert_false(a4)
   assert_true(ev4 is None)
 }
+
+///|
+test "HostUIKit interactive descendant classification, pan local coords, and PanThreshold state" {
+  assert_false(is_uikit_interactive_kind(Label))
+  assert_false(is_uikit_interactive_kind(Paragraph))
+  assert_false(is_uikit_interactive_kind(Divider))
+  assert_false(is_uikit_interactive_kind(Icon))
+  assert_false(is_uikit_interactive_kind(Image))
+  assert_false(is_uikit_interactive_kind(HStack))
+  assert_false(is_uikit_interactive_kind(VStack))
+  assert_true(is_uikit_interactive_kind(Button))
+  assert_true(is_uikit_interactive_kind(RowButton))
+  assert_true(is_uikit_interactive_kind(TextField))
+
+  // View-local pan transition preserves local anchor without root offset
+  let (pa, pl, pev) = resolve_uikit_pan_transition(
+    @UIKit.UIGestureRecognizerState::began(),
+    Any,
+    false,
+    (0.0, 0.0),
+    42.0,
+    68.0,
+    4.0,
+    6.0,
+    0.0,
+    0.0,
+    1,
+  )
+  assert_true(pa)
+  assert_eq(pl, (42.0, 68.0))
+  match pev {
+    Some((Start, g)) => {
+      assert_eq(g.x0, 38.0)
+      assert_eq(g.y0, 62.0)
+      assert_eq(g.move_x, 42.0)
+      assert_eq(g.move_y, 68.0)
+    }
+    _ => fail("expected Pan(Start)")
+  }
+
+  if is_uikit_available() {
+    let win = make_uikit_window(width=320.0, height=240.0)
+    let surf = UIKitSurface::new(win)
+    let row_id = surf.create_node(RowButton)
+    let hstack_id = surf.create_node(HStack)
+    let lbl_id = surf.create_node(Label)
+    surf.insert_before(0, row_id, None)
+    surf.insert_before(row_id, hstack_id, None)
+    surf.insert_before(hstack_id, lbl_id, None)
+    assert_false(surf.has_interactive_descendant(hstack_id))
+
+    let btn_id = surf.create_node(Button)
+    surf.insert_before(hstack_id, btn_id, None)
+    assert_true(surf.has_interactive_descendant(hstack_id))
+
+    surf.set_prop(hstack_id, PanThreshold(0.0))
+    surf.set_prop(hstack_id, PanEnabled(true))
+    match surf.nodes.get(hstack_id) {
+      Some(n) => {
+        assert_eq(n.pan_threshold, 0.0)
+        assert_true(n.pan_enabled)
+      }
+      None => fail("missing hstack node")
+    }
+    surf.close()
+  }
+}

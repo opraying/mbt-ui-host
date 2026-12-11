@@ -561,9 +561,16 @@ fn UIKitSurface::set_prop(
       }
     PanEnabled(en) => {
       node.pan_enabled = en
+      if en && !node.pointer_events_none {
+        node.view.set_user_interaction_enabled(true)
+      }
       self.ensure_pan_gesture(node)
     }
     PanAxis(ax) => node.pan_axis = ax
+    PanThreshold(t) => {
+      node.pan_threshold = t
+      self.ensure_pan_gesture(node)
+    }
     PanCancelable(c) => {
       node.pan_cancelable = c
       match node.pan_recognizer_gr {
@@ -575,10 +582,12 @@ fn UIKitSurface::set_prop(
     PressedOpacity(op) => node.pressed_opacity = op
     HoverEnabled(en) => {
       node.hover_enabled = en
+      if en && !node.pointer_events_none {
+        node.view.set_user_interaction_enabled(true)
+      }
       self.ensure_hover_gesture(node)
     }
-    PanThreshold(_)
-    | PanCapture(_)
+    PanCapture(_)
     | Spacing(_)
     | Grow(_)
     | FlexGrow(_)

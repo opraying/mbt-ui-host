@@ -549,9 +549,19 @@ fn UIKitSurface::apply_visuals(
   if full || !(patch.pointer_events is Keep) {
     let pe_none = visuals.view.pointer_events ==
       Some(@FabricStyle.PointerEventsMode::None_)
-    if full || node.pointer_events_none != pe_none {
+    let passthrough_leaf = (
+        node.kind == Label ||
+        node.kind == Paragraph ||
+        node.kind == Divider ||
+        node.kind == Icon ||
+        node.kind == Image
+      ) &&
+      !node.pan_enabled &&
+      !node.hover_enabled &&
+      visuals.view.pointer_events != Some(@FabricStyle.PointerEventsMode::Auto)
+    if full || node.pointer_events_none != pe_none || passthrough_leaf {
       node.pointer_events_none = pe_none
-      node.view.set_user_interaction_enabled(!pe_none)
+      node.view.set_user_interaction_enabled(!pe_none && !passthrough_leaf)
     }
   }
   if full ||
