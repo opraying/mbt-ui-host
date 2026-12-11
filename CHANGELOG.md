@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.54
+
+- Fix (`HostWinUI3`): `measure_text` rounds its line-height floor up to whole pixels (`(size * 1.35).ceil()`, `(size * 1.42).max(16).ceil()`). The 16.2 px height of 12 px text rounded to 17 px in the leaf but 16 px in its container, so `--audit-layout` reported text rows overflowing their parents (`ui-playground`: `issues=9 out_of_bounds=9`, now `issues=0`).
+- Feat (`HostGtk`): `ui:custom:canvas` is a host system view. A `GtkDrawingArea` replays the `"HDB1"` batch with Cairo (rects, rounded rects, lines, circles, arcs, clips, transforms, alpha) and PangoCairo (text), and paints `DrawBitmapRgba` / `rgba` pixels. It supports `set_batch` / `flush` / `clear` / `stats` and emits `rendered`. Linux logged `unknown custom view "ui:custom:canvas"` and rendered an empty view.
+- Feat (`UiCanvas`, `HostWinUI3`, `HostWin32`): `canvas_placeholder_spec` registers `ui:custom:canvas` on the Windows backends as a "Canvas unavailable on …" label sized by the canvas's `width`/`height`, instead of an empty unknown view. `docs/system-views.md` has the per-backend canvas matrix and the Direct2D plan.
+
 ## 0.1.53
 
 - Fix (`HostUIKit`): `RowButton` brings its hit `UIButton` above non-interactive children (while keeping interactive descendants on top) and `Label`/`Paragraph`/`Divider`/`Icon`/`Image` default to `userInteractionEnabled = false`, so tapping anywhere on `RowButton` text/interior registers reliably instead of being swallowed.

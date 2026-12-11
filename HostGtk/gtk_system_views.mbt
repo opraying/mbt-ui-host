@@ -567,6 +567,7 @@ fn GtkSurface::register_system_views(self : GtkSurface) -> Unit {
     ("date_picker", fn() { self.make_gtk_date_picker_spec() }),
     ("color_well", fn() { self.make_gtk_color_well_spec() }),
     ("glass_view", fn() { self.make_gtk_glass_view_spec() }),
+    (@UiCanvas.CANVAS_VIEW_NAME, fn() { self.make_gtk_canvas_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

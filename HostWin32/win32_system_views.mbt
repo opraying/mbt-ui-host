@@ -813,6 +813,22 @@ fn Win32Surface::register_system_views(self : Win32Surface) -> Unit {
     ("stepper", fn() { self.make_win32_stepper_spec(handlers) }),
     ("date_picker", fn() { self.make_win32_date_picker_spec(handlers) }),
     ("color_well", fn() { self.make_win32_color_well_spec(handlers) }),
+    // No Win32 2D canvas renderer yet: a sized "unavailable" label.
+    (
+      @UiCanvas.CANVAS_VIEW_NAME,
+      fn() {
+        @UiCanvas.canvas_placeholder_spec(
+          backend="win32",
+          label="Canvas unavailable on Win32",
+          create_label=fn(text) {
+            let id = self.create_node(Label)
+            self.set_prop(id, Text(text))
+            id
+          },
+          destroy_node=fn(id) { self.destroy_node(id) },
+        )
+      },
+    ),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

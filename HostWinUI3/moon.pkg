@@ -4,6 +4,7 @@ import {
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/HostWin32",
+  "opraying/ui-host/UiCanvas",
   "opraying/win32/Win32Runtime",
   "opraying/win32/Dwmapi",
   "opraying/win32/Shellapi",

@@ -441,7 +441,10 @@ fn WinUI3Surface::measure_text(
               Some(mw) if !multiline && mw > 8.0 && w > mw => mw
               _ => w
             }
-            return (final_w + 2.0, h.max(eff_sz * 1.35))
+            // Whole pixels, like every other measure here: a fractional
+            // line-height floor (16.2 at 12 px) rounds differently in the
+            // leaf and its container, so text overflowed its row by 1 px.
+            return (final_w + 2.0, h.max((eff_sz * 1.35).ceil()))
           } catch {
             _ => ()
           }
@@ -451,7 +454,7 @@ fn WinUI3Surface::measure_text(
     _ => ()
   }
   let cw = (eff_sz * 0.54).max(5.5)
-  let lh = (eff_sz * 1.42).max(16.0)
+  let lh = (eff_sz * 1.42).max(16.0).ceil()
   let raw_w = text.length().to_double() * cw + 4.0
   match max_w {
     Some(mw) if multiline && mw > 20.0 && raw_w > mw => {

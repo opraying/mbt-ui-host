@@ -1,13 +1,16 @@
 import {
+  "opraying/linux/Cairo",
   "opraying/linux/Gdk",
   "opraying/linux/GLib",
   "opraying/linux/Gtk",
   "opraying/linux/LinuxRuntime",
   "opraying/linux/Pango",
+  "opraying/linux/PangoCairo",
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiCanvas",
 }
 
 supported_targets = "native"

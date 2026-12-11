@@ -95,3 +95,29 @@ them out through the container's flex class.
 Fallback nodes are never recycled (`should_recycle` is `false`). `destroy`
 releases the parts. While the spec itself writes a prop to a part, echo events
 from that part are suppressed.
+
+## 2D canvas (`ui:custom:canvas`)
+
+The canvas view replays the canonical `"HDB1"` draw batch (`UiCanvas`). It
+uses the props `batch`, `rgba`, `rgba_width`, `rgba_height`, `width` and
+`height`, and the commands `set_batch`, `flush`, `clear` and `stats`. It
+emits `rendered(ops, w, h)` after a dirty repaint.
+
+| Backend | Provided by | Renderer |
+| --- | --- | --- |
+| AppKit, UIKit | `register_canvas_view` (session `define_view`) | CoreGraphics (`HostAppleCg`) |
+| Dom | `register_canvas_view` | Canvas 2D |
+| HostTesting | `register_canvas_view` | headless recorder |
+| Gtk | host system view (`HostGtk/gtk_canvas.mbt`) | `GtkDrawingArea` + Cairo; text with PangoCairo (`y` is the baseline); `DrawBitmapRgba` and `rgba` with `cairo_image_surface`. `readback_rgba` is not supported |
+| WinUI 3, Win32 | `UiCanvas.canvas_placeholder_spec` | none yet: a label reading "Canvas unavailable on …" with the canvas's `width`/`height` as its size. Commands are accepted and report 0 ops; `stats` reports `backend: "<name>-unavailable"` |
+
+A session `define_view("canvas", …)` overrides the host view on every
+backend.
+
+Plan for a real Windows canvas: one Direct2D device context per canvas. On
+WinUI 3 it draws into a `SwapChainPanel` (DXGI swap chain through
+`ISwapChainPanelNative`). On Win32 it draws into a child HWND render target.
+HDB1 replay maps 1:1 to D2D (`FillRoundedRectangle`, `DrawEllipse`, arc
+segments via `ID2D1PathGeometry`, DirectWrite text, `CreateBitmap` for RGBA),
+and `readback_rgba` uses a CPU-readable bitmap copy. The `opraying/win32`
+`D2d1`/`Dwrite` bindings exist; the WinRT `SwapChainPanel` interop does not.

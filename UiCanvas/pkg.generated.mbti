@@ -3,6 +3,7 @@ package "opraying/ui-host/UiCanvas"
 
 import {
   "moonbitlang/core/debug",
+  "opraying/ui-host/UiHostCore",
 }
 
 // Values
@@ -59,6 +60,8 @@ pub const DRAW_BATCH_OP_TRANSLATE : Byte = b'\x03'
 pub fn canvas_effective_size(Double, Double, Double, Double) -> (Double, Double)
 
 pub fn canvas_info_json(String, Int32) -> String
+
+pub fn canvas_placeholder_spec(backend~ : String, label~ : String, create_label~ : (String) -> Int32, destroy_node~ : (Int32) -> Unit) -> @UiHostCore.HostCustomViewSpec[Int32]
 
 pub fn canvas_stats_json(String, Double, Double, Double, Int32, Int32) -> String
 

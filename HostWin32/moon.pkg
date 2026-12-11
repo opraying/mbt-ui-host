@@ -5,6 +5,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
+  "opraying/ui-host/UiCanvas",
   "opraying/win32/Commctrl",
   "opraying/win32/Commdlg",
   "opraying/win32/Shellapi",

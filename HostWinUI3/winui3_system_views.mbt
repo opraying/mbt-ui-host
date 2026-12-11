@@ -716,4 +716,18 @@ fn WinUI3Surface::register_system_views(self : WinUI3Surface) -> Unit {
     winui3_class_available("Microsoft.UI.Xaml.Controls.Flyout") {
     self.custom_views["color_well"] = self.make_winui3_color_well_spec()
   }
+  // No WinUI 3 2D canvas renderer yet: a sized "unavailable" label instead
+  // of an empty unknown view (docs/system-views.md, "2D canvas").
+  if !self.custom_views.contains(@UiCanvas.CANVAS_VIEW_NAME) {
+    self.custom_views[@UiCanvas.CANVAS_VIEW_NAME] = @UiCanvas.canvas_placeholder_spec(
+      backend="winui3",
+      label="Canvas unavailable on WinUI 3",
+      create_label=fn(text) {
+        let id = self.create_node(Label)
+        self.set_prop(id, Text(text))
+        id
+      },
+      destroy_node=fn(id) { self.destroy_node(id) },
+    )
+  }
 }
