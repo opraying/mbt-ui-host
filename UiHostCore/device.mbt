@@ -764,3 +764,59 @@ pub fn HostDeviceHub::on_keyboard(
   self.keyboard_subs[id] = cb
   () => self.keyboard_subs.remove(id)
 }
+
+///|
+/// One environment change for `HostDeviceHub`. There is one variant per
+/// `HostDeviceHub::set_*` setter, so every engine (native shells, JS engines,
+/// test drivers) can send OS events through `HostDeviceHub::apply` alone.
+pub(all) enum DeviceChange {
+  Dimensions(WindowDimensions)
+  SafeArea(Insets)
+  ColorScheme(ColorScheme)
+  Accessibility(AccessibilityState)
+  Keyboard(KeyboardState)
+  LayoutDirection(LayoutDirection)
+  AppState(AppLifecycleState)
+  WindowActive(Bool)
+  StatusBarStyle(StatusBarStyle)
+  DesignSystem(@TailwindTokens.DesignSystemSpec)
+  ScopedDesign(
+    scope~ : String,
+    design~ : @TailwindTokens.DesignSystemSpec,
+    dark~ : Bool?,
+  )
+}
+
+///|
+/// Apply one `DeviceChange` by dispatching to the matching setter. Listener
+/// notification and the unchanged-value short-circuit stay in the setters.
+pub fn HostDeviceHub::apply(
+  self : HostDeviceHub,
+  change : DeviceChange,
+) -> Unit {
+  match change {
+    Dimensions(dims) => self.set_dimensions(dims)
+    SafeArea(insets) => self.set_safe_area(insets)
+    ColorScheme(scheme) => self.set_color_scheme(scheme)
+    Accessibility(acc) => self.set_accessibility(acc)
+    Keyboard(kb) => self.set_keyboard(kb)
+    LayoutDirection(dir) => self.set_layout_direction(dir)
+    AppState(next) => self.set_app_state(next)
+    WindowActive(active) => self.set_window_active(active)
+    StatusBarStyle(style) => self.set_status_bar_style(style)
+    DesignSystem(design) => self.set_design_system(design)
+    ScopedDesign(scope~, design~, dark~) =>
+      self.set_scoped_design(scope, design, dark?)
+  }
+}
+
+///|
+/// Apply `changes` in order (e.g. one OS notification batch).
+pub fn HostDeviceHub::apply_all(
+  self : HostDeviceHub,
+  changes : Array[DeviceChange],
+) -> Unit {
+  for change in changes {
+    self.apply(change)
+  }
+}

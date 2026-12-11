@@ -184,6 +184,20 @@ pub fn ColorToken::from_token(String) -> Self?
 pub fn ColorToken::to_token(Self) -> String
 pub impl Show for ColorToken
 
+pub(all) enum DeviceChange {
+  Dimensions(WindowDimensions)
+  SafeArea(Insets)
+  ColorScheme(ColorScheme)
+  Accessibility(AccessibilityState)
+  Keyboard(KeyboardState)
+  LayoutDirection(LayoutDirection)
+  AppState(AppLifecycleState)
+  WindowActive(Bool)
+  StatusBarStyle(StatusBarStyle)
+  DesignSystem(@TailwindTokens.DesignSystemSpec)
+  ScopedDesign(scope~ : String, design~ : @TailwindTokens.DesignSystemSpec, dark~ : Bool?)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct DeviceState {
   color_scheme : ColorScheme
@@ -278,6 +292,8 @@ pub fn[Node] HostCustomViewSpec::make(create~ : () -> Node, attach? : (Node, (Ho
 pub struct HostDeviceHub {
   // private fields
 }
+pub fn HostDeviceHub::apply(Self, DeviceChange) -> Unit
+pub fn HostDeviceHub::apply_all(Self, Array[DeviceChange]) -> Unit
 pub fn HostDeviceHub::design_system(Self) -> @TailwindTokens.DesignSystemSpec
 pub fn HostDeviceHub::emit_deep_link(Self, String) -> Unit
 pub fn HostDeviceHub::is_rtl(Self) -> Bool

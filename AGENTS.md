@@ -8,6 +8,7 @@
 | --- | --- |
 | `UiHostCore/` | `HostOps`, `HostMotionOps`, device hub, gestures, `AnimValue` (`native+js`) |
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
+| `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | Platform backends |
 | `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/` | Compositor bridges over `opraying/motion` |
 | `HostTesting/` | Headless host (`native+js`) |
@@ -17,7 +18,7 @@
 ## Invariants
 
 - **No UI-framework dependency**: Do not import `opraying/ui` or `opraying/ui-kit`, and do not link a JS VM.
-- **Core stays portable**: `UiHostCore`, `UiHost`, `HostTesting`, `HostMotionCommon`, and `HostMotionSampler` must pass both `--target native` and `--target js`.
+- **Core stays portable**: `UiHostCore`, `UiHost`, `UiGuest`, `HostTesting`, `HostMotionCommon`, and `HostMotionSampler` must pass both `--target native` and `--target js`.
 - **Motion is optional**: A host that supplies `HostMotionOps` writes the terminal value immediately. Interpolation stays in the backend.
 - **Single-process checking & loop bans**: Run `./scripts/ci.sh` once at the end. Do not loop `moon check` per package and do not delete `_build` as a first step.
 - **No machine-local paths or credentials**: Resolve tools via `PATH` and `MOON_HOME`.
