@@ -53,8 +53,9 @@ pub struct CanvasWebGpuRenderer {
   priv mut clip_buf : @gpu.GpuBuffer
   priv mut clip_cap : Int32
   priv atlas : GlyphAtlas
-  priv atlas_tex : @gpu.GpuTexture
-  priv atlas_view : @gpu.GpuTextureView
+  priv atlas_max : Int32
+  priv mut atlas_tex : @gpu.GpuTexture
+  priv mut atlas_view : @gpu.GpuTextureView
   priv mut group0 : @gpu.GpuBindGroup?
   priv dummy_group : @gpu.GpuBindGroup
   priv images : Array[CachedImage]
@@ -66,6 +67,8 @@ pub struct CanvasWebGpuRenderer {
   mut last : CanvasRenderStats
   /// Frames rendered
   mut frames : Int32
+  /// Times the glyph atlas was full at its maximum size and evicted
+  mut atlas_evictions : Int32
 }
 
 ///|
@@ -94,12 +97,15 @@ fn next_pow2(n : Int32, min : Int32) -> Int32 {
 
 ///|
 /// Create the renderer on `device`. `text` shapes and rasterizes glyphs
-/// for `DrawText` (`NoCanvasText` skips text); `atlas_size` is the R8
-/// glyph atlas edge in texels.
+/// for `DrawText` (`NoCanvasText` skips text); `atlas_size` is the initial
+/// R8 glyph atlas edge in texels. A full atlas doubles up to
+/// `atlas_max_size`; past that it is cleared and refilled with the glyphs
+/// of the frame being drawn.
 pub fn CanvasWebGpuRenderer::new(
   device : @gpu.GpuDevice,
   text~ : &@UiCanvas.CanvasTextRasterizer = @UiCanvas.NoCanvasText::new(),
-  atlas_size~ : Int32 = 2048,
+  atlas_size~ : Int32 = 1024,
+  atlas_max_size~ : Int32 = 4096,
 ) -> CanvasWebGpuRenderer raise @gpu.GpuError {
   let module_ = device.create_shader_module(canvas_wgsl(), label="hdb1-canvas")
   let bgl0 = device.create_bind_group_layout(
@@ -181,13 +187,7 @@ pub fn CanvasWebGpuRenderer::new(
     label="hdb1-clips",
   )
   let atlas = GlyphAtlas::new(size=atlas_size)
-  let atlas_tex = device.create_texture(
-    width=atlas.size.reinterpret_as_uint(),
-    height=atlas.size.reinterpret_as_uint(),
-    format=R8Unorm,
-    usage=@gpu.TEXTURE_USAGE_TEXTURE_BINDING | @gpu.TEXTURE_USAGE_COPY_DST,
-    label="hdb1-glyph-atlas",
-  )
+  let atlas_tex = create_atlas_texture(device, atlas.size)
   let atlas_view = atlas_tex.create_view()
   let dummy = device.create_texture(
     width=1U,
@@ -219,6 +219,7 @@ pub fn CanvasWebGpuRenderer::new(
     clip_buf,
     clip_cap,
     atlas,
+    atlas_max: atlas_max_size.max(atlas.size),
     atlas_tex,
     atlas_view,
     group0: None,
@@ -230,7 +231,22 @@ pub fn CanvasWebGpuRenderer::new(
     offscreen: None,
     last: empty_stats(),
     frames: 0,
+    atlas_evictions: 0,
   }
+}
+
+///|
+fn create_atlas_texture(
+  device : @gpu.GpuDevice,
+  size : Int32,
+) -> @gpu.GpuTexture raise @gpu.GpuError {
+  device.create_texture(
+    width=size.reinterpret_as_uint(),
+    height=size.reinterpret_as_uint(),
+    format=R8Unorm,
+    usage=@gpu.TEXTURE_USAGE_TEXTURE_BINDING | @gpu.TEXTURE_USAGE_COPY_DST,
+    label="hdb1-glyph-atlas",
+  )
 }
 
 ///|
@@ -466,9 +482,23 @@ pub fn CanvasWebGpuRenderer::encode(
     self.atlas,
     self.shapes,
   )
-  if self.atlas.overflowed {
-    // Atlas full: start over with only this frame's glyphs.
-    self.atlas.reset()
+  let mut rebind_atlas = false
+  let mut evicted = false
+  while self.atlas.overflowed && !evicted {
+    // Atlas full: double it (glyphs keep their slots; planning again
+    // recomputes the texture coordinates), or at the maximum evict
+    // everything and keep only this frame's glyphs.
+    if self.atlas.grow(max_size=self.atlas_max) {
+      let tex = create_atlas_texture(self.device, self.atlas.size)
+      self.atlas_tex.destroy()
+      self.atlas_tex = tex
+      self.atlas_view = tex.create_view()
+      rebind_atlas = true
+    } else {
+      self.atlas.reset()
+      self.atlas_evictions += 1
+      evicted = true
+    }
     plan_canvas_frame(
       self.plan,
       cmds,
@@ -482,7 +512,8 @@ pub fn CanvasWebGpuRenderer::encode(
   }
   let plan = self.plan
   let pipes = self.pipelines_for(format)
-  let rebind = self.ensure_buffers(plan.instance_count, plan.clip_count)
+  let rebind = self.ensure_buffers(plan.instance_count, plan.clip_count) ||
+    rebind_atlas
   let mut upload = 0
   // Globals.
   let ub = self.uniform_bytes

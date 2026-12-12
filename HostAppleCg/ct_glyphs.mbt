@@ -1,8 +1,10 @@
 ///|
 /// CoreText `CanvasTextRasterizer` for the GPU canvas renderers (glyph
 /// atlas): Helvetica Neue / Helvetica Neue Bold like the CoreGraphics HDB1
-/// replay, CoreText shaping (kerning, fallback fonts), per-glyph 8-bit
-/// coverage with quarter-pixel horizontal positioning.
+/// replay, whole runs shaped by a `CTLine` (kerning, ligatures, fallback
+/// fonts), per-glyph 8-bit coverage with CoreGraphics font smoothing, placed
+/// on CoreGraphics' own glyph grid (pen positions floored to quarter points,
+/// with CoreGraphics' size-dependent subpixel steps).
 
 ///|
 #borrow(utf8, ids, xs, ys)
@@ -107,4 +109,30 @@ pub impl @UiCanvas.CanvasTextRasterizer for CoreTextCanvasText with fn text_back
   _self,
 ) {
   "CoreText"
+}
+
+///|
+/// CoreGraphics' horizontal glyph grid, measured on macOS 26 (centroid of a
+/// glyph swept in 1/64 px steps): origins are floored to `1/n` device
+/// pixel with `n = ceil((100/3) / pixel_size)` clamped to 1 ... 5 (whole
+/// pixels from 33.34 px, halves from 16.67 px, thirds from 11.12 px,
+/// quarters from 8.34 px, fifths below).
+pub fn coretext_glyph_grid(
+  font_size : Double,
+  px_per_dip : Double,
+) -> @UiCanvas.CanvasGlyphGrid {
+  let s = if px_per_dip > 0.0 { px_per_dip } else { 1.0 }
+  let px = (if font_size > 0.0 { font_size } else { 14.0 }) * s
+  let n = (100.0 / 3.0 / px).ceil().to_int().clamp(min=1, max=5)
+  { step_px: 1.0 / n.to_double(), round: false, }
+}
+
+///|
+pub impl @UiCanvas.CanvasTextRasterizer for CoreTextCanvasText with fn glyph_grid(
+  _self,
+  font_size,
+  _weight,
+  px_per_dip,
+) {
+  coretext_glyph_grid(font_size, px_per_dip)
 }

@@ -20,9 +20,11 @@ test "WebGPU (Metal) renderer matches the CoreGraphics HDB1 reference" {
     let d = @UiCanvasWebGPU.rgba_diff(cg, wg)
     lines.push("\{name}: psnr=\{d.psnr} mean=\{d.mean_abs} over32=\{d.over_32}")
     // Shapes / clips / bitmaps agree to well under one 8-bit step on
-    // average; text differs only in glyph edge antialiasing.
+    // average; text (CTLine shaping, smoothed glyph coverage on
+    // CoreGraphics' glyph grid) only in the antialiasing of coloured
+    // glyphs.
     let (min_psnr, max_mean, max_over32) = if name == "text" {
-      (28.0, 1.5, 0.03)
+      (44.0, 0.25, 0.002)
     } else {
       (40.0, 0.5, 0.005)
     }
@@ -61,4 +63,17 @@ test "CoreText rasterizer shapes and rasterizes glyphs" {
     ink += m.coverage[i].to_int()
   }
   assert_true(ink > 255 * 20)
+}
+
+///|
+test "CoreText glyph grid follows CoreGraphics' size-dependent subpixel steps" {
+  let steps = [6.0, 9.0, 12.0, 16.0, 17.0, 34.0].map(fn(sz) {
+    @HostAppleCg.coretext_glyph_grid(sz, 2.0).step_px
+  })
+  assert_eq(steps, [1.0 / 3.0, 0.5, 0.5, 0.5, 1.0, 1.0])
+  // 1x: fifths for tiny text, quarters from 8.34 px, whole from 33.34 px.
+  assert_eq(@HostAppleCg.coretext_glyph_grid(6.0, 1.0).step_px, 0.2)
+  assert_eq(@HostAppleCg.coretext_glyph_grid(10.0, 1.0).step_px, 0.25)
+  assert_eq(@HostAppleCg.coretext_glyph_grid(33.4, 1.0).step_px, 1.0)
+  assert_false(@HostAppleCg.coretext_glyph_grid(12.0, 2.0).round)
 }

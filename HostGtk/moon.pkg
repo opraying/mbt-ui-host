@@ -16,4 +16,9 @@ import {
   "opraying/ui-host/UiGpu",
 }
 
+import {
+  "opraying/ui-host/HostWebGPU",
+  "opraying/ui-host/UiCanvasWebGPU",
+} for "test"
+
 supported_targets = "native"

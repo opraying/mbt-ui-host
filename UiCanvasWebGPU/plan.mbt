@@ -132,13 +132,20 @@ priv struct PlanSaved {
 /// Text shaping cache shared across frames (HUD text repeats every frame).
 pub struct CanvasShapeCache {
   priv runs : Map[String, Array[@UiCanvas.CanvasGlyph]]
+  priv mut text_gen : Int32
   mut hits : Int32
   mut misses : Int32
 }
 
 ///|
 pub fn CanvasShapeCache::new() -> CanvasShapeCache {
-  { runs: Map([]), hits: 0, misses: 0, }
+  { runs: Map([]), text_gen: 0, hits: 0, misses: 0, }
+}
+
+///|
+/// Forget every shaped run.
+pub fn CanvasShapeCache::clear(self : CanvasShapeCache) -> Unit {
+  self.runs.clear()
 }
 
 ///|
@@ -469,13 +476,18 @@ fn[T : @UiCanvas.CanvasTextRasterizer] Planner::text(
   let pr = r.clamp(min=0.0, max=1.0) * aa
   let pg = g.clamp(min=0.0, max=1.0) * aa
   let pb = b.clamp(min=0.0, max=1.0) * aa
+  let grid = text_backend.glyph_grid(size, weight, s_eff)
   for gl in glyphs {
     let (ox, oy) = m.apply(x + gl.x, y + gl.y)
     if axis {
-      // Snap to the pixel grid; quarter-pixel horizontal positioning.
-      let fx = ox.floor()
-      let phase = ((ox - fx) * 4.0).floor().to_int().clamp(min=0, max=3)
-      guard atlas.lookup(text_backend, gl.id, size, weight, s_eff, phase)
+      // Whole pixels plus the backend's subpixel phase horizontally (each
+      // phase is rasterized at its offset); whole pixels vertically.
+      let (fx, phase) = grid.snap(ox)
+      let phase_q = (phase * GLYPH_PHASES.to_double())
+        .round()
+        .to_int()
+        .clamp(min=0, max=GLYPH_PHASES - 1)
+      guard atlas.lookup(text_backend, gl.id, size, weight, s_eff, phase_q)
         is Some(slot) else {
         continue
       }
@@ -552,6 +564,16 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
   atlas : GlyphAtlas,
   shapes : CanvasShapeCache,
 ) -> Unit {
+  // Glyph ids from an older text generation are stale.
+  let gen = text.begin_text_frame()
+  if gen != shapes.text_gen {
+    shapes.text_gen = gen
+    shapes.runs.clear()
+  }
+  if gen != atlas.text_gen {
+    atlas.text_gen = gen
+    atlas.reset()
+  }
   plan.instances.clear()
   plan.clips.clear()
   plan.segments.clear()

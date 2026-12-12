@@ -1,4 +1,9 @@
 ///|
+/// Subpixel phases per device pixel in atlas keys (divisible by 2 ... 6
+/// and 8, the grids `CanvasGlyphGrid` backends use).
+pub const GLYPH_PHASES : Int32 = 240
+
+///|
 /// CPU side of the R8 glyph atlas: a shelf packer over a byte shadow of the
 /// texture plus the dirty rectangle the renderer uploads once per frame.
 
@@ -8,7 +13,7 @@ priv struct GlyphKey {
   id : UInt32
   size_q : Int32 // font size in device px * 64
   weight : Int32
-  phase : Int32 // subpixel x in quarters
+  phase : Int32 // subpixel x in 1 / GLYPH_PHASES px
 }
 
 ///|
@@ -25,8 +30,9 @@ pub(all) struct GlyphSlot {
 
 ///|
 pub struct GlyphAtlas {
-  size : Int32
-  priv pixels : FixedArray[Byte]
+  /// Edge in texels (grows with `grow`)
+  mut size : Int32
+  priv mut pixels : FixedArray[Byte]
   priv slots : Map[GlyphKey, GlyphSlot?]
   priv mut shelf_x : Int32
   priv mut shelf_y : Int32
@@ -37,6 +43,8 @@ pub struct GlyphAtlas {
   priv mut dirty_y1 : Int32
   /// Bumped on every `reset`
   mut generation : Int32
+  /// `begin_text_frame` generation the glyph ids belong to
+  priv mut text_gen : Int32
   /// Set when an insert did not fit since the last `reset`
   mut overflowed : Bool
   /// Glyphs rasterized since creation (host calls)
@@ -58,9 +66,35 @@ pub fn GlyphAtlas::new(size~ : Int32 = 2048) -> GlyphAtlas {
     dirty_x1: 0,
     dirty_y1: 0,
     generation: 0,
+    text_gen: 0,
     overflowed: false,
     rasterized: 0,
   }
+}
+
+///|
+/// Double the edge (at most `max_size`), keeping every glyph where it is;
+/// `false` when already at `max_size`. The whole atlas is dirty after a
+/// grow (the texture is recreated), and `overflowed` is cleared.
+pub fn GlyphAtlas::grow(self : GlyphAtlas, max_size~ : Int32 = 8192) -> Bool {
+  let next = (self.size * 2).min(max_size.clamp(min=64, max=8192))
+  if next <= self.size {
+    return false
+  }
+  let old = self.pixels
+  let os = self.size
+  let px : FixedArray[Byte] = FixedArray::make(next * next, b'\x00')
+  for row in 0..<os {
+    old.blit_to(px, len=os, src_offset=row * os, dst_offset=row * next)
+  }
+  self.pixels = px
+  self.size = next
+  self.dirty_x0 = 0
+  self.dirty_y0 = 0
+  self.dirty_x1 = next
+  self.dirty_y1 = next
+  self.overflowed = false
+  true
 }
 
 ///|
@@ -112,8 +146,9 @@ fn GlyphAtlas::alloc(
 }
 
 ///|
-/// The slot of glyph `id` at `font_size` DIPs x `px_per_dip`, rasterizing
-/// it through `text` on first use. `None` for empty glyphs (spaces) or when
+/// The slot of glyph `id` at `font_size` DIPs x `px_per_dip` and subpixel
+/// offset `phase` / `GLYPH_PHASES` px, rasterizing it through `text` on
+/// first use. `None` for empty glyphs (spaces) or when
 /// the atlas is full (`overflowed` is then set).
 pub fn[T : @UiCanvas.CanvasTextRasterizer] GlyphAtlas::lookup(
   self : GlyphAtlas,
@@ -139,7 +174,7 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] GlyphAtlas::lookup(
     font_size,
     weight,
     px_per_dip,
-    phase.to_double() * 0.25,
+    phase.to_double() / GLYPH_PHASES.to_double(),
   )
   self.rasterized += 1
   guard mask is Some(m) &&

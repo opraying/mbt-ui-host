@@ -173,24 +173,29 @@ fn replay_hdb1_on_cairo(
       }
       DrawText(text, x, y, font_size, weight, r, g, b, a) =>
         if text != "" {
-          let layout = @PangoCairo.create_layout(cr)
-          let fd = @Pango.FontDescription::new()
-          fd.set_family("Sans")
-          fd.set_absolute_size(
-            (if font_size > 0.0 { font_size } else { 14.0 }) * 1024.0,
-          )
-          if weight >= 600 {
-            fd.set_weight(@Pango.Weight::Bold)
-          }
-          layout.set_font_description(Some(fd))
-          layout.set_text(text, -1)
-          // `y` is the alphabetic baseline, as in Canvas 2D and the
-          // CoreGraphics backend.
-          let baseline = layout.baseline().to_double() / 1024.0
           cr.set_source_rgba(r, g, b, a * ga)
           cr.new_path()
-          cr.move_to(x, y - baseline)
-          @PangoCairo.show_layout(cr, layout)
+          // Grayscale run coverage, the masks the WebGPU renderer's Pango
+          // glyph atlas draws, under an axis-aligned scale; otherwise a
+          // Pango layout path.
+          if !pango_replay_run(cr, "Sans", text, x, y, font_size, weight) {
+            let layout = @PangoCairo.create_layout(cr)
+            let fd = @Pango.FontDescription::new()
+            fd.set_family("Sans")
+            fd.set_absolute_size(
+              (if font_size > 0.0 { font_size } else { 14.0 }) * 1024.0,
+            )
+            if weight >= 600 {
+              fd.set_weight(@Pango.Weight::Bold)
+            }
+            layout.set_font_description(Some(fd))
+            layout.set_text(text, -1)
+            // `y` is the alphabetic baseline, as in Canvas 2D and the
+            // CoreGraphics backend.
+            let baseline = layout.baseline().to_double() / 1024.0
+            cr.move_to(x, y - baseline)
+            @PangoCairo.show_layout(cr, layout)
+          }
         }
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, premul) =>
         if iw > 0 && ih > 0 && dw > 0.0 && dh > 0.0 {

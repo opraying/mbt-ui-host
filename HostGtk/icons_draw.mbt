@@ -65,7 +65,7 @@ fn parse_symbol_outline(src : String) -> Array[SymbolElement] {
   let mut cmds : Array[SymbolCmd] = []
   let mut filled = false
   let nums : Array[Double] = []
-  fn skip_sep(j : Int) -> Int {
+  fn skip_sep(j : Int32) -> Int32 {
     let mut k = j
     while k < n && (src[k] == ' ' || src[k] == ',') {
       k += 1
@@ -74,7 +74,7 @@ fn parse_symbol_outline(src : String) -> Array[SymbolElement] {
   }
 
   // Parse one number at i: [-]digits[.digits]; returns (value, next).
-  fn read_num(j : Int) -> (Double, Int)? {
+  fn read_num(j : Int32) -> (Double, Int32)? {
     let mut k = skip_sep(j)
     let mut neg = false
     if k < n && src[k] == '-' {
@@ -102,7 +102,7 @@ fn parse_symbol_outline(src : String) -> Array[SymbolElement] {
     Some((if neg { -v } else { v }, k))
   }
 
-  fn read_nums(j : Int, count : Int) -> Int? {
+  fn read_nums(j : Int32, count : Int32) -> Int32? {
     nums.clear()
     let mut k = j
     for _ in 0..<count {
@@ -117,7 +117,7 @@ fn parse_symbol_outline(src : String) -> Array[SymbolElement] {
     let c = src[i]
     if c == '|' {
       if !cmds.is_empty() {
-        out.push({ filled, cmds })
+        out.push({ filled, cmds, })
       }
       cmds = []
       filled = false
@@ -149,7 +149,7 @@ fn parse_symbol_outline(src : String) -> Array[SymbolElement] {
     }
   }
   if !cmds.is_empty() {
-    out.push({ filled, cmds })
+    out.push({ filled, cmds, })
   }
   out
 }
@@ -342,7 +342,7 @@ fn gtk_picture_set_symbol(
 fn gtk_symbol_chrome(
   probe : @Gtk.Widget,
   symbol : String,
-  size~ : Int = 16,
+  size~ : Int32 = 16,
 ) -> @Gtk.Widget? {
   if symbol.is_empty() {
     None

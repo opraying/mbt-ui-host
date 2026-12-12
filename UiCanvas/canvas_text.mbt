@@ -31,6 +31,53 @@ pub(all) struct CanvasGlyphMask {
 }
 
 ///|
+/// Where a GPU renderer may place a glyph horizontally for an atlas lookup:
+/// pen positions snap to multiples of `step_px` device pixels (`0.25` =
+/// four subpixel phases per pixel), to the nearest multiple when `round`,
+/// else down. Each distinct phase is its own atlas entry, rasterized at that
+/// offset, so a renderer matches the platform's own glyph positioning.
+/// Steps should divide 1 into at most 240 parts' multiples (1/2 ... 1/6,
+/// 1/8): atlas keys hold the phase in 1/240 px.
+#derive(Eq, Debug)
+pub(all) struct CanvasGlyphGrid {
+  step_px : Double
+  round : Bool
+}
+
+///|
+/// Four horizontal phases per device pixel, nearest (Skia, Cairo, Direct2D
+/// natural mode).
+pub fn CanvasGlyphGrid::quarter_pixel() -> CanvasGlyphGrid {
+  { step_px: 0.25, round: true, }
+}
+
+///|
+/// Snap a device-pixel pen position `x` to `grid`: `(whole, phase)`
+/// with `whole` an integer and `0 <= phase < 1` the subpixel offset the
+/// glyph is rasterized at (`whole + phase` is the snapped position).
+pub fn CanvasGlyphGrid::snap(
+  self : CanvasGlyphGrid,
+  x : Double,
+) -> (Double, Double) {
+  let step = if self.step_px > 0.0 && self.step_px <= 1.0 {
+    self.step_px
+  } else {
+    1.0
+  }
+  let q = x / step
+  let snapped = (if self.round {
+      (q + 0.5).floor()
+    } else {
+      (q + 1.0e-9).floor()
+    }) *
+    step
+  // Absorb float noise (k * step a hair below an integer).
+  let whole = (snapped + 1.0e-6).floor()
+  let phase = snapped - whole
+  (whole, if phase < 1.0e-6 { 0.0 } else { phase })
+}
+
+///|
 /// Platform text backend for GPU canvas renderers.
 pub(open) trait CanvasTextRasterizer {
   /// Shape `text` at `font_size` DIPs and `weight` (`0` = regular,
@@ -42,11 +89,30 @@ pub(open) trait CanvasTextRasterizer {
   fn rasterize_glyph(Self, UInt32, Double, Int32, Double, Double) -> CanvasGlyphMask?
   /// Short name of the backend (`"CoreText"`, `"DirectWrite"`, ...).
   fn text_backend_name(Self) -> String = _
+  /// Horizontal glyph grid for `(font_size, weight, px_per_dip)` (default:
+  /// quarter pixels, nearest).
+  fn glyph_grid(Self, Double, Int32, Double) -> CanvasGlyphGrid = _
+  /// Called by a renderer at the start of every frame, before any
+  /// `shape_text`: a backend that interns runs may drop its table here (and
+  /// only here). Returns the id generation; when it changes, glyph ids from
+  /// earlier frames are stale and the renderer drops its shaped runs and
+  /// glyph atlas.
+  fn begin_text_frame(Self) -> Int32 = _
 }
 
 ///|
 impl CanvasTextRasterizer with fn text_backend_name(_self) {
   "text"
+}
+
+///|
+impl CanvasTextRasterizer with fn glyph_grid(_self, _size, _weight, _px_per_dip) {
+  CanvasGlyphGrid::quarter_pixel()
+}
+
+///|
+impl CanvasTextRasterizer with fn begin_text_frame(_self) {
+  0
 }
 
 ///|
@@ -139,4 +205,81 @@ pub impl CanvasTextRasterizer for BoxCanvasText with fn rasterize_glyph(
 ///|
 pub impl CanvasTextRasterizer for BoxCanvasText with fn text_backend_name(_self) {
   "box"
+}
+
+///|
+/// Interned text runs for backends that rasterize whole runs (the browser's
+/// `fillText`, a Pango layout, a DirectWrite text layout) as one atlas
+/// "glyph": `shape` gives a run one glyph id at the pen origin; the
+/// rasterizer looks the string up again by id. Dynamic text adds a run per
+/// value, so `begin_frame` drops the table once it holds `max_runs`
+/// strings and bumps the id generation (the renderer then drops its shaped
+/// runs and atlas).
+pub struct CanvasRunTable {
+  priv ids : Map[String, UInt32]
+  priv runs : Array[String]
+  priv max_runs : Int32
+  priv mut generation : Int32
+}
+
+///|
+pub fn CanvasRunTable::new(max_runs~ : Int32 = 4096) -> CanvasRunTable {
+  { ids: Map([]), runs: [], max_runs: max_runs.max(16), generation: 0, }
+}
+
+///|
+/// Interned runs.
+pub fn CanvasRunTable::length(self : CanvasRunTable) -> Int32 {
+  self.runs.length()
+}
+
+///|
+/// One glyph for the run `text` at the pen origin (interned on first use);
+/// blank runs draw nothing.
+pub fn CanvasRunTable::shape(
+  self : CanvasRunTable,
+  text : String,
+) -> Array[CanvasGlyph] {
+  let mut blank = true
+  for ch in text {
+    if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+      blank = false
+      break
+    }
+  }
+  if blank {
+    return []
+  }
+  let id = match self.ids.get(text) {
+    Some(id) => id
+    None => {
+      let id = self.runs.length().reinterpret_as_uint()
+      self.runs.push(text)
+      self.ids[text] = id
+      id
+    }
+  }
+  [{ id, x: 0.0, y: 0.0, }]
+}
+
+///|
+/// The string of run `id` (`None` for an id of another generation).
+pub fn CanvasRunTable::get(self : CanvasRunTable, id : UInt32) -> String? {
+  let i = id.reinterpret_as_int()
+  if i >= 0 && i < self.runs.length() {
+    Some(self.runs[i])
+  } else {
+    None
+  }
+}
+
+///|
+/// `CanvasTextRasterizer::begin_text_frame` for a run-based backend.
+pub fn CanvasRunTable::begin_frame(self : CanvasRunTable) -> Int32 {
+  if self.runs.length() >= self.max_runs {
+    self.ids.clear()
+    self.runs.clear()
+    self.generation += 1
+  }
+  self.generation
 }

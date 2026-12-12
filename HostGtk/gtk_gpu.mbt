@@ -263,6 +263,41 @@ fn gtk_gpu_cairo_frame(
 }
 
 ///|
+/// Rasterize an `"HDB1"` draw batch of `width` x `height` DIPs with the
+/// Cairo replay the `native` gpu backend uses, at `scale` px per DIP:
+/// `(px_w, px_h, premultiplied RGBA8 rows top to bottom)`, `None` for a
+/// non-HDB1 buffer.
+pub fn gtk_render_hdb1_to_rgba(
+  width : Int32,
+  height : Int32,
+  hdb1 : Bytes,
+  scale~ : Double = 1.0,
+) -> (Int32, Int32, Bytes)? {
+  guard @UiCanvas.draw_batch_decode(hdb1) is Some(cmds) else { return None }
+  let s = if scale > 0.0 { scale } else { 1.0 }
+  let (px_w, px_h) = @UiGpu.gpu_pixel_size(
+    width.to_double(),
+    height.to_double(),
+    s,
+  )
+  let img = gtk_gpu_cairo_frame(cmds, px_w, px_h, s)
+  let data = img.data_bytes()
+  let stride = img.stride()
+  let out = Bytes::makei(px_w * px_h * 4, fn(i) {
+    let px = i / 4
+    let off = px / px_w * stride + px % px_w * 4
+    // Cairo ARGB32 is BGRA in memory (little endian).
+    match i % 4 {
+      0 => data[off + 2]
+      1 => data[off + 1]
+      2 => data[off]
+      _ => data[off + 3]
+    }
+  })
+  Some((px_w, px_h, out))
+}
+
+///|
 /// Render `hdb1` with the renderer the view's `backend` selects and show
 /// it. Returns the command count.
 fn gtk_gpu_present_batch(

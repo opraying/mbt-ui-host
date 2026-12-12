@@ -194,3 +194,91 @@ test "arc sweep follows the Cairo normalisation" {
   )
   assert_eq(canvas_arc_sweep(1.0, 0.0, true), -1.0)
 }
+
+///|
+test "glyph atlas grows in place, keeping every glyph's slot" {
+  let atlas = GlyphAtlas::new(size=64)
+  let t = @UiCanvas.BoxCanvasText::new()
+  let first = atlas.lookup(t, 65U, 10.0, 400, 2.0, 0).unwrap()
+  ignore(atlas.take_dirty_rows())
+  for i in 0..<64 {
+    ignore(atlas.lookup(t, (100 + i).reinterpret_as_uint(), 20.0, 400, 2.0, 0))
+  }
+  assert_true(atlas.overflowed)
+  let count = atlas.glyph_count()
+  assert_true(atlas.grow(max_size=128))
+  assert_eq(atlas.size, 128)
+  assert_false(atlas.overflowed)
+  assert_eq(atlas.glyph_count(), count)
+  // Old texels moved with the rows; the slot is unchanged.
+  assert_eq(atlas.lookup(t, 65U, 10.0, 400, 2.0, 0), Some(first))
+  assert_eq(atlas.texel(first.x, first.y), 255)
+  // The whole (new) texture is dirty.
+  let (y0, h, rows) = atlas.take_dirty_rows().unwrap()
+  assert_eq((y0, h, rows.length()), (0, 128, 128 * 128))
+  // Room for more glyphs now; at the maximum it refuses to grow.
+  ignore(atlas.lookup(t, 300U, 20.0, 400, 2.0, 0))
+  assert_true(atlas.glyph_count() > count)
+  assert_false(atlas.grow(max_size=128))
+}
+
+///|
+test "subpixel phases are separate atlas entries" {
+  let atlas = GlyphAtlas::new(size=256)
+  let t = @UiCanvas.BoxCanvasText::new()
+  let a = atlas.lookup(t, 65U, 10.0, 400, 2.0, 0).unwrap()
+  let b = atlas.lookup(t, 65U, 10.0, 400, 2.0, GLYPH_PHASES / 2).unwrap()
+  assert_true(a != b)
+  assert_eq(atlas.glyph_count(), 2)
+}
+
+///|
+test "renderer grows the atlas texture, then evicts at the maximum" {
+  let fake = @gpu.FakeExecutor::new()
+  let device = @gpu.GpuDevice::new(fake)
+  let r = CanvasWebGpuRenderer::new(
+    device,
+    text=@UiCanvas.BoxCanvasText::new(),
+    atlas_size=64,
+    atlas_max_size=128,
+  )
+  let tex = device.create_texture(
+    width=400U,
+    height=200U,
+    format=RGBA8Unorm,
+    usage=@gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+  )
+  let view = tex.create_view()
+  // 40 distinct 20px glyphs need more than 64x64 texels: one frame grows
+  // to 128 and still draws every glyph.
+  let text = StringBuilder()
+  for i in 0..<40 {
+    text.write_char((0x21 + i).unsafe_to_char())
+  }
+  let b = @UiCanvas.DrawBatchBuilder::new()
+  b.draw_text(text.to_string(), 0.0, 30.0, 10.0, 1.0, 1.0, 1.0)
+  let st = r.render(view, RGBA8Unorm, 400, 200, 2.0, b.to_bytes())
+  assert_eq(st.glyphs, 40)
+  assert_eq(r.atlas().size, 128)
+  assert_eq(r.atlas_evictions, 0)
+  // A frame with more glyphs than the maximum holds evicts instead.
+  let big = @UiCanvas.DrawBatchBuilder::new()
+  for row in 0..<8 {
+    let s = StringBuilder()
+    for i in 0..<40 {
+      s.write_char((0x100 + row * 40 + i).unsafe_to_char())
+    }
+    big.draw_text(
+      s.to_string(),
+      0.0,
+      30.0 + row.to_double() * 20.0,
+      10.0,
+      1.0,
+      1.0,
+      1.0,
+    )
+  }
+  ignore(r.render(view, RGBA8Unorm, 400, 200, 2.0, big.to_bytes()))
+  assert_eq(r.atlas().size, 128)
+  assert_eq(r.atlas_evictions, 1)
+}

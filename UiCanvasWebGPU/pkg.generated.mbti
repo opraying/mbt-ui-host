@@ -10,6 +10,8 @@ import {
 // Values
 pub const CLIP_FLOATS : Int32 = 16
 
+pub const GLYPH_PHASES : Int32 = 240
+
 pub const INSTANCE_BYTES : Int32 = 96
 
 pub const INSTANCE_FLOATS : Int32 = 24
@@ -123,28 +125,31 @@ pub struct CanvasShapeCache {
   mut misses : Int32
   // private fields
 }
+pub fn CanvasShapeCache::clear(Self) -> Unit
 pub fn CanvasShapeCache::new() -> Self
 
 pub struct CanvasWebGpuRenderer {
   mut last : CanvasRenderStats
   mut frames : Int32
+  mut atlas_evictions : Int32
   // private fields
 }
 pub fn CanvasWebGpuRenderer::atlas(Self) -> GlyphAtlas
 pub fn CanvasWebGpuRenderer::encode(Self, @WebGPU.GpuCommandEncoder, @WebGPU.GpuTextureView, @WebGPU.TextureFormat, Int32, Int32, Double, Array[@UiCanvas.DrawBatchCmd], clear? : @WebGPU.Color?) -> CanvasRenderStats raise @WebGPU.GpuError
 pub fn CanvasWebGpuRenderer::last_plan(Self) -> CanvasFramePlan
-pub fn CanvasWebGpuRenderer::new(@WebGPU.GpuDevice, text? : &@UiCanvas.CanvasTextRasterizer, atlas_size? : Int32) -> Self raise @WebGPU.GpuError
+pub fn CanvasWebGpuRenderer::new(@WebGPU.GpuDevice, text? : &@UiCanvas.CanvasTextRasterizer, atlas_size? : Int32, atlas_max_size? : Int32) -> Self raise @WebGPU.GpuError
 pub fn CanvasWebGpuRenderer::render(Self, @WebGPU.GpuTextureView, @WebGPU.TextureFormat, Int32, Int32, Double, Bytes, clear? : @WebGPU.Color?) -> CanvasRenderStats raise @WebGPU.GpuError
 pub fn CanvasWebGpuRenderer::render_to_rgba(Self, Int32, Int32, Bytes, scale? : Double) -> Bytes raise @WebGPU.GpuError
 
 pub struct GlyphAtlas {
-  size : Int32
+  mut size : Int32
   mut generation : Int32
   mut overflowed : Bool
   mut rasterized : Int32
   // private fields
 }
 pub fn GlyphAtlas::glyph_count(Self) -> Int32
+pub fn GlyphAtlas::grow(Self, max_size? : Int32) -> Bool
 pub fn[T : @UiCanvas.CanvasTextRasterizer] GlyphAtlas::lookup(Self, T, UInt32, Double, Int32, Double, Int32) -> GlyphSlot?
 pub fn GlyphAtlas::new(size? : Int32) -> Self
 pub fn GlyphAtlas::reset(Self) -> Unit

@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn coretext_glyph_grid(Double, Double) -> @UiCanvas.CanvasGlyphGrid
+
 pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
 
 pub fn render_hdb1_to_rgba(Int32, Int32, Bytes, scale? : Double) -> (Int32, Bytes)?

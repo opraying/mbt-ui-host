@@ -144,21 +144,26 @@ test "GTK gpu view: Cairo native, WebGPU readback renderer, fallback" {
 }
 
 ///|
-test "Pango canvas text shapes runs and rasterizes coverage masks" {
+test "Pango canvas text shapes whole runs and rasterizes coverage masks" {
   if !@Gtk.init_check() {
     return
   }
-  let text = PangoCanvasText::new()
+  let text = PangoCanvasText::new(max_runs=16)
   let glyphs = @UiCanvas.CanvasTextRasterizer::shape_text(
-    text, "Hi A", 16.0, 400,
+    text, "Hi AV", 16.0, 400,
   )
-  // The space has no glyph; pens advance left to right.
-  assert_eq(glyphs.length(), 3)
-  assert_eq(glyphs[0].id, 'H'.to_int().reinterpret_as_uint())
-  assert_true(glyphs[1].x > glyphs[0].x && glyphs[2].x > glyphs[1].x)
+  // One atlas entry per run (Pango shapes and kerns it), at the pen origin;
+  // the same string interns to the same id, blank runs draw nothing.
+  assert_eq(glyphs.length(), 1)
+  assert_eq((glyphs[0].x, glyphs[0].y), (0.0, 0.0))
+  let again = @UiCanvas.CanvasTextRasterizer::shape_text(
+    text, "Hi AV", 12.0, 700,
+  )
+  assert_eq(again[0].id, glyphs[0].id)
+  assert_eq(@UiCanvas.CanvasTextRasterizer::shape_text(text, "  ", 16.0, 400), [])
   let mask = @UiCanvas.CanvasTextRasterizer::rasterize_glyph(
     text,
-    'H'.to_int().reinterpret_as_uint(),
+    glyphs[0].id,
     16.0,
     400,
     2.0,
@@ -166,6 +171,39 @@ test "Pango canvas text shapes runs and rasterizes coverage masks" {
   ).unwrap()
   assert_eq(mask.coverage.length(), mask.width * mask.height)
   assert_true(mask.top > 0 && mask.left < 0)
+  // The whole run: wider than four 16px glyphs at 2x.
+  assert_true(mask.width > 4 * 16)
+  // A quarter-pixel phase moves ink right.
+  let shifted = @UiCanvas.CanvasTextRasterizer::rasterize_glyph(
+    text,
+    glyphs[0].id,
+    16.0,
+    400,
+    2.0,
+    0.5,
+  ).unwrap()
+  assert_true(shifted.coverage != mask.coverage)
+  // Dynamic text: past `max_runs` the next frame start drops the table and
+  // bumps the id generation; stale ids rasterize nothing.
+  let gen0 = @UiCanvas.CanvasTextRasterizer::begin_text_frame(text)
+  for i in 0..<20 {
+    ignore(@UiCanvas.CanvasTextRasterizer::shape_text(text, "t\{i}", 12.0, 400))
+  }
+  assert_eq(text.run_count(), 21)
+  let gen1 = @UiCanvas.CanvasTextRasterizer::begin_text_frame(text)
+  assert_true(gen1 != gen0)
+  assert_eq(text.run_count(), 0)
+  assert_eq(
+    @UiCanvas.CanvasTextRasterizer::rasterize_glyph(
+      text,
+      glyphs[0].id,
+      16.0,
+      400,
+      2.0,
+      0.0,
+    ),
+    None,
+  )
   let mut inked = 0
   for b in mask.coverage {
     if b.to_int() > 128 {

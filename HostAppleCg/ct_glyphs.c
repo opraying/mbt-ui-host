@@ -18,6 +18,8 @@ static CFStringRef uih_ct_names[UIH_CT_MAX_FONTS];
 static int uih_ct_font_count = 0;
 static uint8_t *uih_ct_mask = NULL;
 static size_t uih_ct_mask_cap = 0;
+static uint32_t *uih_ct_rgba = NULL;
+static size_t uih_ct_rgba_cap = 0;
 
 static int uih_ct_font_slot(CTFontRef font) {
   CFStringRef name = CTFontCopyPostScriptName(font);
@@ -106,6 +108,12 @@ MOONBIT_FFI_EXPORT int32_t uih_ct_shape(moonbit_bytes_t utf8, int32_t len,
 // Rasterize one glyph at px_size pixels, shifted right by phase px, into the
 // internal mask buffer. meta = {width, height, left, top}; returns the byte
 // count (0 for an empty glyph, -1 for an unknown font slot).
+//
+// With smooth != 0 the glyph is drawn white on opaque black in an sRGB RGBA
+// bitmap context and the red channel is the coverage: CoreGraphics applies
+// font smoothing (the stem darkening macOS text gets in RGB contexts, which
+// the CoreGraphics HDB1 replay shows) only there, never in an alpha-only
+// context. smooth == 0 draws plain outline coverage into an A8 context.
 MOONBIT_FFI_EXPORT int32_t uih_ct_glyph_raster(int32_t id, double px_size,
                                                double phase, int32_t smooth,
                                                int32_t *meta) {
@@ -143,8 +151,30 @@ MOONBIT_FFI_EXPORT int32_t uih_ct_glyph_raster(int32_t id, double px_size,
     uih_ct_mask_cap = bytes;
   }
   memset(uih_ct_mask, 0, bytes);
-  CGContextRef ctx = CGBitmapContextCreate(uih_ct_mask, (size_t)w, (size_t)h, 8,
-                                           (size_t)w, NULL, kCGImageAlphaOnly);
+  CGContextRef ctx = NULL;
+  if (smooth != 0) {
+    if (bytes > uih_ct_rgba_cap) {
+      uint32_t *nb = (uint32_t *)realloc(uih_ct_rgba, bytes * 4);
+      if (!nb) {
+        CFRelease(font);
+        return -1;
+      }
+      uih_ct_rgba = nb;
+      uih_ct_rgba_cap = bytes;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    ctx = CGBitmapContextCreate(uih_ct_rgba, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
+                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (ctx) {
+      CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 1.0);
+      CGContextFillRect(ctx, CGRectMake(0.0, 0.0, (CGFloat)w, (CGFloat)h));
+      CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+    }
+  } else {
+    ctx = CGBitmapContextCreate(uih_ct_mask, (size_t)w, (size_t)h, 8, (size_t)w, NULL,
+                                kCGImageAlphaOnly);
+  }
   if (!ctx) {
     CFRelease(font);
     return -1;
@@ -160,6 +190,11 @@ MOONBIT_FFI_EXPORT int32_t uih_ct_glyph_raster(int32_t id, double px_size,
   CGPoint p = CGPointMake(phase - (double)left, -(double)bottom);
   CTFontDrawGlyphs(font, &g, &p, 1, ctx);
   CGContextRelease(ctx);
+  if (smooth != 0) {
+    // Big-endian RGBA words: the first byte of each pixel is red.
+    const uint8_t *src = (const uint8_t *)uih_ct_rgba;
+    for (size_t i = 0; i < bytes; i++) uih_ct_mask[i] = src[i * 4];
+  }
   CFRelease(font);
   meta[0] = w;
   meta[1] = h;
