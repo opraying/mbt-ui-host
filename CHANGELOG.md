@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.67
+
+- Feat (`UiGpu`): `set_default_gpu_backend` / `default_gpu_backend`. The `backend` a gpu / canvas view starts with (and returns to when the prop is unset) is the process default, `"native"` unless an app chose another, so an app (or a guest runtime such as holt's `--gpu-backend webgpu`) selects the WebGPU renderer once for every view without each view setting the prop; a view's own `backend` prop still wins. Used by HostAppKit canvas / gpu, HostDom canvas / gpu, HostGtk gpu and HostWinUI3 canvas / gpu.
+- Test: `UiGpu/gpu_backend_test.mbt` (default backend normalization).
+
 ## 0.1.66
 
 - Fix (`HostGtk`): SF Symbol icons render on any Linux box. `Image` nodes with `ImageSource::Symbol` showed nothing (the source was dropped: `set_paintable(None)`), and `Icon` / button symbols went to the icon theme, where names without a freedesktop mapping (`speedometer`, `recordingtape`, `square.3.layers.3d`, ...) drew GTK's "image-missing" box. Symbols now come from bundled Lucide (ISC) outlines (`icons_symbolic.mbt`, 150 names: the freedesktop table, the HostWin32 Segoe table and the Verx Studio symbols; `scripts/gen-gtk-symbol-icons.mjs` regenerates it), drawn by Cairo in a `GtkDrawingArea` in the widget's CSS `color` at draw time, so tints follow own / inherited classes, selection and dark mode, at the device scale. `Icon` / `Image` nodes are a holder box (theme image or bitmap picture + symbol area). Freedesktop names (`*-symbolic`) still use the icon theme when it has them; anything else draws nothing. `gtk_has_symbol_icon(name)` reports coverage.

@@ -89,6 +89,26 @@ pub fn gpu_renderer_json_field(renderer : String) -> String {
 let installed_batch_renderers : Map[String, GpuBatchRenderer] = Map([])
 
 ///|
+let default_backend : Ref[String] = { val: GPU_BACKEND_NATIVE, }
+
+///|
+/// Set the `backend` a gpu / canvas view starts with (and returns to when
+/// its `backend` prop is unset), normalized. An app selects its renderer
+/// once (for example `--gpu-backend webgpu` after installing the WebGPU
+/// renderer); a view's own `backend` prop still wins. Views already
+/// created keep their backend.
+pub fn set_default_gpu_backend(backend : String) -> Unit {
+  default_backend.val = normalize_gpu_backend(backend)
+}
+
+///|
+/// The `backend` new gpu / canvas views start with: `"native"` unless
+/// `set_default_gpu_backend` chose another.
+pub fn default_gpu_backend() -> String {
+  default_backend.val
+}
+
+///|
 /// Install `renderer` for every gpu / canvas view whose `backend` prop
 /// names it (`renderer.name`), replacing an earlier one of that name.
 pub fn install_gpu_batch_renderer(renderer : GpuBatchRenderer) -> Unit {

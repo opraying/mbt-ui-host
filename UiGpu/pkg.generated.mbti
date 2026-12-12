@@ -14,6 +14,8 @@ pub const GPU_OP_PREFIX : String = "gpu:"
 
 pub const GPU_VIEW_NAME : String = "gpu"
 
+pub fn default_gpu_backend() -> String
+
 pub fn deliver_gpu_readback(Int32, Int32, Int32, Bytes) -> Bool
 
 pub fn gpu_batch_frame_json(String, String, GpuBatchFrame) -> String
@@ -41,6 +43,8 @@ pub fn installed_gpu_batch_renderers() -> Array[String]
 pub fn normalize_gpu_backend(String) -> String
 
 pub fn parse_gpu_pixel_format(String) -> GpuPixelFormat
+
+pub fn set_default_gpu_backend(String) -> Unit
 
 pub fn set_gpu_readback_sink(Int32, ((Int32, Int32, Bytes) -> Unit)?) -> Unit
 

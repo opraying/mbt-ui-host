@@ -1,4 +1,13 @@
 ///|
+test "gpu backend default for new views" {
+  assert_eq(@UiGpu.default_gpu_backend(), "native")
+  @UiGpu.set_default_gpu_backend(" WGPU ")
+  assert_eq(@UiGpu.default_gpu_backend(), "webgpu")
+  @UiGpu.set_default_gpu_backend("metal")
+  assert_eq(@UiGpu.default_gpu_backend(), "native")
+}
+
+///|
 test "gpu backend selection protocol" {
   assert_eq(@UiGpu.normalize_gpu_backend(" WebGPU "), "webgpu")
   assert_eq(@UiGpu.normalize_gpu_backend("wgpu"), "webgpu")

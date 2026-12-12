@@ -534,7 +534,7 @@ pub fn register_gpu_view(
           ready_emitted: false,
           resizes: 0,
           emit: None,
-          backend: @UiGpu.GPU_BACKEND_NATIVE,
+          backend: @UiGpu.default_gpu_backend(),
           batch_live: false,
           batch_layer: None,
           renderer_label: "CoreGraphics",
@@ -668,7 +668,7 @@ pub fn register_gpu_view(
           }
           "handle" => st.handle = -1
           "backend" => {
-            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            st.backend = @UiGpu.default_gpu_backend()
             appkit_gpu_release_batch(st)
           }
           "format" => {

@@ -282,7 +282,7 @@ pub fn register_gpu_view(
           id,
           el,
           key: dom_canvas_register_key(el),
-          backend: @UiGpu.GPU_BACKEND_NATIVE,
+          backend: @UiGpu.default_gpu_backend(),
           batch: None,
           stats: DomBatchStats::new(),
           format: Bgra8Unorm,
@@ -381,7 +381,7 @@ pub fn register_gpu_view(
           }
           "backend" => {
             dom_canvas_release_renderer(st.id, st.backend)
-            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            st.backend = @UiGpu.default_gpu_backend()
           }
           "batch" => st.batch = None
           _ => ()

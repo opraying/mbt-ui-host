@@ -129,7 +129,7 @@ fn AppKitCanvasState::new(view : @AppKit.NSView) -> AppKitCanvasState {
     last_ops: 0,
     renders: 0,
     emit: None,
-    backend: @UiGpu.GPU_BACKEND_NATIVE,
+    backend: @UiGpu.default_gpu_backend(),
     metal_layer: None,
     batch_live: false,
     renderer_label: "CoreGraphics",
@@ -389,7 +389,7 @@ pub fn register_canvas_view(
             st.dirty = true
           }
           "backend" => {
-            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            st.backend = @UiGpu.default_gpu_backend()
             st.dirty = true
           }
           _ => ()

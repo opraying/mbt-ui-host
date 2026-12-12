@@ -194,7 +194,7 @@ fn WinUI3Surface::make_winui3_canvas_spec(
       states[id] = {
         id,
         panel,
-        backend: @UiGpu.GPU_BACKEND_NATIVE,
+        backend: @UiGpu.default_gpu_backend(),
         batch: None,
         rgba: None,
         rgba_w: 0,
@@ -268,7 +268,7 @@ fn WinUI3Surface::make_winui3_canvas_spec(
         "rgba_height" => st.rgba_h = 0
         "width" => st.prop_w = 0.0
         "height" => st.prop_h = 0.0
-        "backend" => st.backend = @UiGpu.GPU_BACKEND_NATIVE
+        "backend" => st.backend = @UiGpu.default_gpu_backend()
         _ => return
       }
       self.invalidate_d2d_canvas(st)

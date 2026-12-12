@@ -590,7 +590,7 @@ pub fn register_gpu_view(
           resizes: 0,
           px_w: 0,
           px_h: 0,
-          backend: @UiGpu.GPU_BACKEND_NATIVE,
+          backend: @UiGpu.default_gpu_backend(),
           frame: None,
           frame_w: 0,
           frame_h: 0,
@@ -668,7 +668,7 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           "handle" => st.handle = -1
-          "backend" => st.backend = @UiGpu.GPU_BACKEND_NATIVE
+          "backend" => st.backend = @UiGpu.default_gpu_backend()
           "format" => {
             st.format = Bgra8Unorm
             st.dirty = true

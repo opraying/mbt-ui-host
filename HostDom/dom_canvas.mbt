@@ -415,7 +415,7 @@ fn DomCanvasState::new(el : @Dom.Element, id : Int32) -> DomCanvasState {
     el,
     id,
     key: dom_canvas_register_key(el),
-    backend: @UiGpu.GPU_BACKEND_NATIVE,
+    backend: @UiGpu.default_gpu_backend(),
     stats: DomBatchStats::new(),
     batch: None,
     rgba: None,
@@ -637,7 +637,7 @@ pub fn register_canvas_view(
             st.dirty = true
           }
           "backend" => {
-            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            st.backend = @UiGpu.default_gpu_backend()
             st.dirty = true
           }
           _ => ()
