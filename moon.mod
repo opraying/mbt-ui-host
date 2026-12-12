@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.68"
+version = "0.1.69"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 
@@ -35,16 +35,16 @@ supported_targets = "native+js"
 description = "Framework-agnostic imperative UI host engine (UiHost / FabricStyle / Taffy / motion) and 7 pure-UI platform backends (AppKit, UIKit, Android, GTK4, Win32, WinUI3, DOM) + headless HostTesting + the engine-neutral UiGuest contract, with zero opraying/ui, ui-kit, or VM dependencies."
 
 import {
-  "opraying/reactive@0.1.7",
-  "opraying/taffy@0.3.16",
-  "opraying/tailwind@0.5.12",
-  "opraying/fabric@0.5.25",
-  "opraying/motion@0.3.9",
-  "opraying/objc2@0.9.8",
-  "opraying/linux@0.1.13",
-  "opraying/jni@0.1.14",
-  "opraying/win32@0.1.20",
-  "opraying/js@0.2.2",
+  "opraying/reactive@0.1.8",
+  "opraying/taffy@0.3.17",
+  "opraying/tailwind@0.5.13",
+  "opraying/fabric@0.5.26",
+  "opraying/motion@0.3.10",
+  "opraying/objc2@0.9.9",
+  "opraying/linux@0.1.14",
+  "opraying/jni@0.1.15",
+  "opraying/win32@0.1.21",
+  "opraying/js@0.2.3",
   "opraying/host-value@0.3.0",
-  "opraying/webgpu@0.6.6",
+  "opraying/webgpu@0.6.7",
 }
