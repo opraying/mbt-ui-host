@@ -175,3 +175,41 @@ test "Pango canvas text shapes runs and rasterizes coverage masks" {
   assert_true(inked > 20)
   assert_eq(@UiCanvas.CanvasTextRasterizer::text_backend_name(text), "Pango")
 }
+
+///|
+test "GTK root clips oversized content instead of growing the window" {
+  if !@Gtk.init_check() {
+    return
+  }
+  let win = @Gtk.Window::new()
+  let (surface, session) = mount_window_session(win)
+  session.begin_batch()
+  let root = session.root_node().id
+  let big = session.create_node(VStack)
+  session.set_class(big, "w-[5000px] h-[4000px]")
+  session.insert_before(root, big)
+  session.end_batch()
+  session.relayout()
+  // The layout placed a 5000x4000 child, but the root box (the window's
+  // child) still asks for no more than a minimal size.
+  let (min_w, _, _, _) = surface.root_box.measure(Horizontal, -1)
+  let (min_h, _, _, _) = surface.root_box.measure(Vertical, -1)
+  assert_true(min_w < 100 && min_h < 100)
+  // click_testid delivers a button press synchronously.
+  let presses : Array[Int32] = []
+  session.begin_batch()
+  let btn = session.create_node(Button)
+  session.set_prop(btn, TestId("go"))
+  session.insert_before(root, btn)
+  session.end_batch()
+  session.relayout()
+  session.set_event_listener(
+    btn,
+    has_events=true,
+    Some(fn(ev) { if ev is Press { presses.push(1) } }),
+  )
+  assert_true(surface.click_testid("go"))
+  assert_eq(presses.length(), 1)
+  assert_true(!surface.click_testid("missing"))
+  surface.close()
+}

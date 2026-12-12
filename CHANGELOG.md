@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.65
+
+- Fix (`HostGtk`): the root `GtkFixed` sits in an `EXTERNAL`-policy scrolled window, so content larger than the window is clipped instead of raising the window's minimum size. Before, the window grew, the layout viewport (the root allocation) grew with it and the next layout overflowed again: on X11 / Xvfb, where nothing caps the window, a Verx Studio window crept from 1440x900 to 1823x1368 in 6 s.
+- Fix (`HostGtk`): `click_testid` delivers `Press` to buttons synchronously; `gtk_widget_activate` only emits "clicked" after GTK's 250 ms activate timeout, so the caller could not observe the effect.
+
 ## 0.1.64
 
 - Feat (`HostGtk`): GTK 4 `ui:custom:gpu` view (`register_gpu_view` -> `GtkGpuRegistry`), the AppKit / WinUI 3 / DOM gpu protocol: `surface_info`, `configure`, `present_rgba`, `present_batch`, `readback_rgba`, `stats`, `set_backend`, `clear`, `ready` / `resize` events and surface callbacks. A `GtkDrawingArea` shows the last frame, a Cairo image surface at the device-pixel size. `backend: "native"` rasterizes HDB1 with Cairo + PangoCairo; `"webgpu"` hands the batch to the installed `GpuBatchRenderer` on a `Readback` surface and paints the frame it delivers (GTK 4 widgets have no native child windows, so a wgpu surface would cover the whole toplevel). Falls back to Cairo with the error in `stats` / `renderer_error_of`.

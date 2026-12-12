@@ -586,7 +586,22 @@ pub fn GtkSurface::new(
   let root_fixed = @Gtk.Fixed::new()
   root_fixed.set_hexpand(true)
   root_fixed.set_vexpand(true)
-  root_box.append(root_fixed)
+  // The UiHost layout sizes the tree from the root allocation; a GtkFixed
+  // reports its children's extents as its minimum size, so content wider or
+  // taller than the window would grow the window, which grows the layout
+  // viewport again (a feedback loop on X11 / Xvfb, where nothing caps the
+  // window). An EXTERNAL-policy scrolled window clips instead of
+  // propagating the size; it never scrolls on its own.
+  let root_clip = @Gtk.ScrolledWindow::new()
+  root_clip.set_policy(@Gtk.PolicyType::External, @Gtk.PolicyType::External)
+  root_clip.set_has_frame(false)
+  root_clip.set_hexpand(true)
+  root_clip.set_vexpand(true)
+  let root_viewport = @Gtk.Viewport::new(None)
+  root_viewport.set_scroll_to_focus(false)
+  root_viewport.set_child(Some(root_fixed))
+  root_clip.set_child(Some(root_viewport))
+  root_box.append(root_clip)
   let root_node = new_gtk_node(WFixed(root_fixed))
   let nodes : Map[Int32, GtkNode] = Map([])
   nodes[0] = root_node
@@ -804,18 +819,18 @@ pub fn GtkSurface::node_by_testid(self : GtkSurface, testid : String) -> Int32? 
 }
 
 ///|
-/// Click the node with `testid` the way a user would: buttons are
-/// activated through GTK (`gtk_widget_activate` -> `clicked`), other
-/// pressables get `PressIn` / `Press` / `PressOut`. `false` when no node
-/// has that test id. For smoke tests and automation.
+/// Click the node with `testid`: buttons get `Press` (what their
+/// "clicked" handler emits), other pressables `PressIn` / `Press` /
+/// `PressOut`, all delivered synchronously. `false` when no node has that
+/// test id. For smoke tests and automation.
 pub fn GtkSurface::click_testid(self : GtkSurface, testid : String) -> Bool {
   guard self.testids.get(testid) is Some(id) else { return false }
   guard self.nodes.get(id) is Some(node) else { return false }
   match node.widget {
-    WButton(btn) | WRowButton(btn, _) | WPopover(btn, _, _) =>
-      if !btn.activate() {
-        node.emit(Press)
-      }
+    // `gtk_widget_activate` on a GtkButton only emits "clicked" after a
+    // 250 ms activate timeout; deliver the press synchronously like the
+    // other hosts so a caller can observe its effect right away.
+    WButton(_) | WRowButton(_, _) | WPopover(_, _, _) => node.emit(Press)
     _ => {
       node.emit(PressIn)
       node.emit(Press)
