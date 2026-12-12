@@ -71,9 +71,14 @@ pub fn gpu_surface_info_json(
   has_device : Bool,
   handle : Int32,
   resizes : Int32,
+  renderer? : String,
 ) -> String {
   let fmt = gpu_pixel_format_name(format)
-  "{\"backend\":\"\{backend}\",\"nodeId\":\{node_id},\"width\":\{width},\"height\":\{height},\"pixelWidth\":\{px_w},\"pixelHeight\":\{px_h},\"scale\":\{scale},\"format\":\"\{fmt}\",\"hasDevice\":\{has_device},\"handle\":\{handle},\"resizes\":\{resizes}}"
+  let extra = match renderer {
+    Some(r) => ",\{gpu_renderer_json_field(r)}"
+    None => ""
+  }
+  "{\"backend\":\"\{backend}\",\"nodeId\":\{node_id},\"width\":\{width},\"height\":\{height},\"pixelWidth\":\{px_w},\"pixelHeight\":\{px_h},\"scale\":\{scale},\"format\":\"\{fmt}\",\"hasDevice\":\{has_device},\"handle\":\{handle},\"resizes\":\{resizes}\{extra}}"
 }
 
 ///|

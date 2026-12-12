@@ -53,6 +53,105 @@ priv struct AppKitGpuState {
   mut ready_emitted : Bool
   mut resizes : Int32
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  /// `backend` prop (`"native"` | `"webgpu"`)
+  mut backend : String
+  /// The layer is currently owned by an installed batch renderer
+  mut batch_live : Bool
+  mut renderer_label : String
+  mut batch_frames : Int32
+  mut batch_ms : Double
+  mut batch_error : String
+}
+
+///|
+fn appkit_gpu_layer_ptr(layer : @QuartzCore.CAMetalLayer) -> UInt64 {
+  let cf = @Objc2Runtime.bridge_to_cf(layer)
+  @Objc2Runtime.ptr_addr(cf.as_cftype().as_ptr()).reinterpret_as_uint64()
+}
+
+///|
+fn appkit_now_ms() -> Double {
+  @Foundation.NSProcessInfo::process_info().system_uptime() * 1000.0
+}
+
+///|
+/// Hand the layer back from an installed batch renderer (backend switched to
+/// native, or the view is going away).
+fn appkit_gpu_release_batch(st : AppKitGpuState) -> Unit {
+  if st.batch_live {
+    st.batch_live = false
+    match @UiGpu.gpu_batch_renderer_for(@UiGpu.GPU_BACKEND_WEBGPU) {
+      Some(r) => (r.release)(st.id)
+      None => ()
+    }
+  }
+}
+
+///|
+/// Draw an `"HDB1"` batch on the view: through the installed renderer
+/// selected by the `backend` prop (WebGPU on the `CAMetalLayer`), else
+/// with CoreGraphics into the layer's contents.
+fn appkit_gpu_present_batch(
+  st : AppKitGpuState,
+  hdb1 : Bytes,
+) -> Result[@UiGpu.GpuBatchFrame, String] {
+  let (w, h) = @UiGpu.gpu_effective_size(
+    st.layout_w,
+    st.layout_h,
+    st.prop_w,
+    st.prop_h,
+  )
+  let scale = appkit_gpu_backing_scale(st)
+  let (pw, ph) = @UiGpu.gpu_pixel_size(w, h, scale)
+  if pw <= 0 || ph <= 0 {
+    return Err("gpu surface has zero dimensions")
+  }
+  match @UiGpu.gpu_batch_renderer_for(st.backend) {
+    Some(r) => {
+      if !st.batch_live {
+        @QuartzCore.CATransaction::without_actions(fn() {
+          st.metal_layer.as_calayer().set_contents(None)
+        })
+        st.batch_live = true
+      }
+      let raw = appkit_gpu_layer_ptr(st.metal_layer)
+      match (r.present)(st.id, MetalLayer(raw), pw, ph, scale, hdb1) {
+        Ok(frame) => {
+          st.renderer_label = (r.label)()
+          st.batch_frames += 1
+          st.batch_ms = frame.cpu_ms
+          st.batch_error = ""
+          return Ok(frame)
+        }
+        Err(e) => {
+          // Fall back to CoreGraphics for this frame.
+          st.batch_error = e
+          appkit_gpu_release_batch(st)
+        }
+      }
+    }
+    None => appkit_gpu_release_batch(st)
+  }
+  let t0 = appkit_now_ms()
+  let dw = w.round().to_int().max(1)
+  let dh = h.round().to_int().max(1)
+  match @HostAppleCg.render_hdb1_to_cg_image(dw, dh, hdb1, scale~) {
+    Some((ops, cg)) => {
+      let layer = st.metal_layer.as_calayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        layer.set_contents_gravity("resize")
+        layer.set_contents_scale(scale)
+        cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
+      })
+      cg.release()
+      let ms = appkit_now_ms() - t0
+      st.renderer_label = "CoreGraphics"
+      st.batch_frames += 1
+      st.batch_ms = ms
+      Ok({ ops, draw_calls: 0, cpu_ms: ms, })
+    }
+    None => Err("failed to rasterize HDB1 batch")
+  }
 }
 
 ///|
@@ -195,6 +294,81 @@ pub fn AppKitGpuRegistry::drawable_size_of(
 }
 
 ///|
+/// Label of the renderer that drew `host_node_id`'s last batch
+/// (`"CoreGraphics"`, `"WebGPU (Metal)"`).
+pub fn AppKitGpuRegistry::renderer_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> String? {
+  match self.states.get(host_node_id) {
+    Some(st) => Some(st.renderer_label)
+    None => None
+  }
+}
+
+///|
+/// Draw an `"HDB1"` batch (DIPs) on a node with the renderer its
+/// `backend` selects (CoreGraphics, or the installed WebGPU renderer on
+/// the `CAMetalLayer`). Returns the decoded command count.
+pub fn AppKitGpuRegistry::present_batch(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+  hdb1 : Bytes,
+) -> Result[Int32, String] {
+  match self.states.get(host_node_id) {
+    Some(st) =>
+      match appkit_gpu_present_batch(st, hdb1) {
+        Ok(frame) => Ok(frame.ops)
+        Err(e) => Err(e)
+      }
+    None => Err("gpu node not found: \{host_node_id}")
+  }
+}
+
+///|
+/// CPU time of a node's last batch frame, in ms.
+pub fn AppKitGpuRegistry::last_present_ms_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> Double {
+  match self.states.get(host_node_id) {
+    Some(st) => st.batch_ms
+    None => 0.0
+  }
+}
+
+///|
+/// Why the installed batch renderer last fell back to CoreGraphics.
+pub fn AppKitGpuRegistry::renderer_error_of(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+) -> String {
+  match self.states.get(host_node_id) {
+    Some(st) => st.batch_error
+    None => ""
+  }
+}
+
+///|
+/// Select a node's renderer (`"native"` | `"webgpu"`); same as the
+/// `backend` prop.
+pub fn AppKitGpuRegistry::set_backend(
+  self : AppKitGpuRegistry,
+  host_node_id : Int32,
+  backend : String,
+) -> Unit {
+  match self.states.get(host_node_id) {
+    Some(st) => {
+      st.backend = @UiGpu.normalize_gpu_backend(backend)
+      if @UiGpu.gpu_batch_renderer_for(st.backend) is None {
+        appkit_gpu_release_batch(st)
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 pub fn AppKitGpuRegistry::node_count(self : AppKitGpuRegistry) -> Int32 {
   self.states.length()
 }
@@ -318,6 +492,12 @@ pub fn register_gpu_view(
           ready_emitted: false,
           resizes: 0,
           emit: None,
+          backend: @UiGpu.GPU_BACKEND_NATIVE,
+          batch_live: false,
+          renderer_label: "CoreGraphics",
+          batch_frames: 0,
+          batch_ms: 0.0,
+          batch_error: "",
         }
         id
       },
@@ -349,6 +529,14 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           CustomProp("handle", Num(n)) => st.handle = n.to_int()
+          CustomProp("backend", Str(s)) => {
+            st.backend = @UiGpu.normalize_gpu_backend(s)
+            if @UiGpu.gpu_batch_renderer_for(st.backend) is None {
+              appkit_gpu_release_batch(st)
+            }
+          }
+          CustomProp("batch", Bytes(bs)) =>
+            ignore(appkit_gpu_present_batch(st, bs))
           CustomProp("format", Str(s)) => {
             let fmt = @UiGpu.parse_gpu_pixel_format(s)
             st.format = fmt
@@ -436,6 +624,10 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           "handle" => st.handle = -1
+          "backend" => {
+            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            appkit_gpu_release_batch(st)
+          }
           "format" => {
             st.format = Bgra8Unorm
             st.metal_layer.set_pixel_format(to_mtl_pixel_format(Bgra8Unorm))
@@ -486,6 +678,7 @@ pub fn register_gpu_view(
                   st.has_device,
                   st.handle,
                   st.resizes,
+                  renderer=st.renderer_label,
                 ),
               ),
             )
@@ -530,6 +723,30 @@ pub fn register_gpu_view(
               None => Err("failed to upload RGBA8 image to CAMetalLayer")
             }
           }
+          ("stats", _) =>
+            Ok(
+              Str(
+                @UiGpu.gpu_batch_stats_json(
+                  st.renderer_label,
+                  st.backend,
+                  st.batch_frames,
+                  st.batch_ms,
+                  st.batch_error,
+                ),
+              ),
+            )
+          ("present_batch", Bytes(bs)) =>
+            match appkit_gpu_present_batch(st, bs) {
+              Ok(frame) => Ok(Num(frame.ops.to_double()))
+              Err(e) => Err(e)
+            }
+          ("set_backend", Str(s)) => {
+            st.backend = @UiGpu.normalize_gpu_backend(s)
+            if @UiGpu.gpu_batch_renderer_for(st.backend) is None {
+              appkit_gpu_release_batch(st)
+            }
+            Ok(Str(st.backend))
+          }
           ("present_iosurface", Num(n)) =>
             if n <= 0.0 {
               st.iosurface_id = 0U
@@ -568,6 +785,7 @@ pub fn register_gpu_view(
               Some(cb) => cb(st.id, st.handle)
               None => ()
             }
+            appkit_gpu_release_batch(st)
             let layer = st.metal_layer.as_calayer()
             @QuartzCore.CATransaction::without_actions(fn() {
               layer.set_contents(None)
@@ -612,6 +830,7 @@ pub fn register_gpu_view(
           Some(cb) => cb(st.id, st.handle)
           None => ()
         }
+        appkit_gpu_release_batch(st)
         let layer = st.metal_layer.as_calayer()
         layer.set_contents(None)
         layer.remove_from_superlayer()

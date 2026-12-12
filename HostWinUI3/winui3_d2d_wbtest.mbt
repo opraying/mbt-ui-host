@@ -311,11 +311,13 @@ test "gpu helpers: format codes, HRESULT hex, stats JSON" {
   assert_eq(d2d_hr_hex(0), "0x00000000")
   assert_eq(winui3_json_escape("A\"B\\C"), "A\\\"B\\\\C")
   let json = winui3_gpu_stats_json(
-    7, 200, 100, 1.25, 3L, 2, 1, 40, 0.5, 1.5, true, "GPU \"X\"", false, 0,
+    "WebGPU (D3D12)", 7, 200, 100, 1.25, 3L, 2, 1, 40, 0.5, 1.5, true, "GPU \"X\"",
+    false, 0,
   )
   let parsed = @json.parse(json) catch { _ => fail("stats JSON must parse") }
   guard parsed is Object(obj) else { fail("expected object") }
   assert_eq(obj.get("backend"), Some(Json::string("winui3-d3d11")))
+  assert_eq(obj.get("renderer"), Some(Json::string("WebGPU (D3D12)")))
   assert_eq(obj.get("presents"), Some(Json::number(3.0)))
   assert_eq(obj.get("lastBatchOps"), Some(Json::number(40.0)))
   assert_eq(obj.get("adapter"), Some(Json::string("GPU \"X\"")))

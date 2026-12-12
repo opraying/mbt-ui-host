@@ -72,6 +72,27 @@ pub fn draw_batch_is_hdb1(Bytes) -> Bool
 // Errors
 
 // Types and methods
+pub struct BoxCanvasText {
+}
+pub fn BoxCanvasText::new() -> Self
+pub impl CanvasTextRasterizer for BoxCanvasText
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CanvasGlyph {
+  id : UInt32
+  x : Double
+  y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CanvasGlyphMask {
+  width : Int32
+  height : Int32
+  left : Int32
+  top : Int32
+  coverage : Bytes
+}
+
 pub struct DrawBatchBuilder {
   // private fields
 }
@@ -127,6 +148,16 @@ pub fn DrawBatchCmd::equal(Self, Self) -> Bool
 pub fn DrawBatchCmd::not_equal(Self, Self) -> Bool
 pub fn DrawBatchCmd::to_repr(Self) -> @debug.Repr
 
+pub struct NoCanvasText {
+}
+pub fn NoCanvasText::new() -> Self
+pub impl CanvasTextRasterizer for NoCanvasText
+
 // Type aliases
 
 // Traits
+pub(open) trait CanvasTextRasterizer {
+  fn shape_text(Self, String, Double, Int32) -> Array[CanvasGlyph]
+  fn rasterize_glyph(Self, UInt32, Double, Int32, Double, Double) -> CanvasGlyphMask?
+  fn text_backend_name(Self) -> String = _
+}

@@ -28,6 +28,7 @@ import {
 
 import {
   "opraying/ui-host/HostMotionCommon",
+  "opraying/ui-host/HostWebGPU",
 } for "test"
 
 supported_targets = "native"

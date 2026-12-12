@@ -14,7 +14,10 @@
 
 ///|
 priv struct WinUI3CanvasState {
+  id : Int32
   panel : WinUI3D2dPanel
+  /// `backend` prop (`"native"` | `"webgpu"`)
+  mut backend : String
   mut batch : Bytes?
   mut rgba : Bytes?
   mut rgba_w : Int32
@@ -87,10 +90,37 @@ fn WinUI3Surface::render_d2d_canvas(
     return
   }
   let (w, h) = st.size()
+  let t0 = c_now_ms()
+  let external = match st.batch {
+    Some(hdb1) if w > 0.0 && h > 0.0 =>
+      st.panel.present_external(st.id, st.backend, w, h, self.scale, hdb1)
+    _ => {
+      st.panel.release_external(st.id)
+      None
+    }
+  }
+  match external {
+    Some(frame) => {
+      st.last_ms = c_now_ms() - t0
+      st.last_ops = frame.ops
+      st.renders += 1
+      if st.dirty {
+        st.dirty = false
+        match st.emit {
+          Some(emit) =>
+            emit(
+              Custom("rendered", [Num(frame.ops.to_double()), Num(w), Num(h)]),
+            )
+          None => ()
+        }
+      }
+      return
+    }
+    None => ()
+  }
   if !st.panel.ensure(w, h, self.scale) {
     return
   }
-  let t0 = c_now_ms()
   let (ops, n) = winui3_canvas_ops(
     st.batch,
     st.rgba,
@@ -162,7 +192,9 @@ fn WinUI3Surface::make_winui3_canvas_spec(
         }
       }
       states[id] = {
+        id,
         panel,
+        backend: @UiGpu.GPU_BACKEND_NATIVE,
         batch: None,
         rgba: None,
         rgba_w: 0,
@@ -215,6 +247,8 @@ fn WinUI3Surface::make_winui3_canvas_spec(
           st.batch = None
           st.rgba = None
         }
+        CustomProp("backend", Str(s)) =>
+          st.backend = @UiGpu.normalize_gpu_backend(s)
         _ => return
       }
       self.invalidate_d2d_canvas(st)
@@ -234,6 +268,7 @@ fn WinUI3Surface::make_winui3_canvas_spec(
         "rgba_height" => st.rgba_h = 0
         "width" => st.prop_w = 0.0
         "height" => st.prop_h = 0.0
+        "backend" => st.backend = @UiGpu.GPU_BACKEND_NATIVE
         _ => return
       }
       self.invalidate_d2d_canvas(st)
@@ -282,18 +317,23 @@ fn WinUI3Surface::make_winui3_canvas_spec(
         }
         ("stats", _) => {
           let (w, h) = st.size()
-          Ok(
-            Str(
-              @UiCanvas.canvas_stats_json(
-                "winui3-d2d",
-                w,
-                h,
-                self.scale,
-                st.last_ops,
-                st.renders,
-              ),
-            ),
+          let base = @UiCanvas.canvas_stats_json(
+            "winui3-d2d",
+            w,
+            h,
+            self.scale,
+            st.last_ops,
+            st.renders,
           )
+          let json = if base.has_suffix("}") {
+            let body = base
+              .exact_view(start=0, end=base.length() - 1)
+              .to_owned()
+            "\{body},\{@UiGpu.gpu_renderer_json_field(st.panel.renderer_label)},\"backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms}}"
+          } else {
+            base
+          }
+          Ok(Str(json))
         }
         ("render_ms", _) => Ok(Num(st.last_ms))
         _ => Err("unknown canvas command: \{name}")
@@ -305,6 +345,7 @@ fn WinUI3Surface::make_winui3_canvas_spec(
           st.alive = false
           st.emit = None
           states.remove(id)
+          st.panel.release_external(st.id)
           st.panel.free()
           self.destroy_node(id)
         }

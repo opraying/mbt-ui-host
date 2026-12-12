@@ -4,6 +4,7 @@ package "opraying/ui-host/HostWinUI3"
 import {
   "moonbitlang/core/json",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
@@ -21,6 +22,12 @@ pub fn register_gpu_view(WinUI3Surface, @UiHost.UiHostSession[Int32], on_surface
 // Errors
 
 // Types and methods
+pub struct DirectWriteCanvasText {
+  // private fields
+}
+pub fn DirectWriteCanvasText::new() -> Self
+pub impl @UiCanvas.CanvasTextRasterizer for DirectWriteCanvasText
+
 pub struct WinUI3GpuRegistry {
   // private fields
 }
@@ -32,6 +39,9 @@ pub fn WinUI3GpuRegistry::node_count(Self) -> Int32
 pub fn WinUI3GpuRegistry::present_batch(Self, Int32, Bytes) -> Result[Int32, String]
 pub fn WinUI3GpuRegistry::present_rgba(Self, Int32, Bytes) -> Result[Unit, String]
 pub fn WinUI3GpuRegistry::presents_of(Self, Int32) -> Int64
+pub fn WinUI3GpuRegistry::renderer_error_of(Self, Int32) -> String
+pub fn WinUI3GpuRegistry::renderer_of(Self, Int32) -> String?
+pub fn WinUI3GpuRegistry::set_backend(Self, Int32, String) -> Unit
 pub fn WinUI3GpuRegistry::set_surface_callbacks(Self, on_ready? : (WinUI3GpuSurfaceEvent) -> Unit, on_resize? : (WinUI3GpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 pub fn WinUI3GpuRegistry::surface_size_of(Self, Int32) -> (Int32, Int32, Double)?
 

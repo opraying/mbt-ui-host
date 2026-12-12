@@ -29,7 +29,9 @@
 #include <dxgi1_3.h>
 #include <d2d1_1.h>
 #include <dwrite.h>
+#include <dwrite_2.h>
 #include <math.h>
+#include <new>
 #ifdef _MSC_VER
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -54,6 +56,63 @@ template <class T> static void uin_release(T *&p) {
     p = NULL;
   }
 }
+
+/* ISwapChainPanelNative proxy handed to WebGPU (wgpu-native D3D12): forwards
+ * SetSwapChain to the real panel after giving wgpu's swap chain the same
+ * inverse-DPI matrix transform as the Direct2D one, so one swap chain pixel
+ * is one physical pixel at any XAML rasterization scale. */
+struct UinPanelProxy : public UinSwapChainPanelNative {
+  LONG refs;
+  UinSwapChainPanelNative *real;
+  IDXGISwapChain *sc;
+  float inv;
+
+  void apply(void) {
+    if (!sc) return;
+    IDXGISwapChain2 *sc2 = NULL;
+    if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain2), (void **)&sc2)) && sc2) {
+      DXGI_MATRIX_3X2_F m;
+      m._11 = inv;
+      m._12 = 0.0f;
+      m._21 = 0.0f;
+      m._22 = inv;
+      m._31 = 0.0f;
+      m._32 = 0.0f;
+      sc2->SetMatrixTransform(&m);
+      sc2->Release();
+    }
+  }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
+    if (!out) return E_POINTER;
+    if (IsEqualGUID(riid, __uuidof(IUnknown)) ||
+        IsEqualGUID(riid, kIidSwapChainPanelNativeWinUI) ||
+        IsEqualGUID(riid, kIidSwapChainPanelNativeUwp)) {
+      *out = static_cast<UinSwapChainPanelNative *>(this);
+      AddRef();
+      return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef(void) override { return (ULONG)InterlockedIncrement(&refs); }
+  ULONG STDMETHODCALLTYPE Release(void) override {
+    LONG n = InterlockedDecrement(&refs);
+    if (n == 0) {
+      if (sc) sc->Release();
+      if (real) real->Release();
+      this->~UinPanelProxy();
+      free(this);
+    }
+    return (ULONG)n;
+  }
+  HRESULT STDMETHODCALLTYPE SetSwapChain(IDXGISwapChain *swap_chain) override {
+    if (swap_chain) swap_chain->AddRef();
+    if (sc) sc->Release();
+    sc = swap_chain;
+    apply();
+    return real->SetSwapChain(swap_chain);
+  }
+};
 
 static double uin_qpc_ms(void) {
   static LARGE_INTEGER freq = {0};
@@ -107,6 +166,7 @@ typedef struct {
   double last_ms;
   double total_ms;
   HRESULT last_hr;
+  UinPanelProxy *proxy;
 } UinPanel;
 
 static UinPanel *g_cur = NULL;
@@ -294,8 +354,233 @@ MOONBIT_FFI_EXPORT void uin_winui3_d2d_panel_free(uint64_t h) {
   if (!p) return;
   if (g_cur == p) g_cur = NULL;
   uin_panel_drop_chain(p);
+  if (p->proxy) {
+    p->proxy->real->SetSwapChain(NULL);
+    p->proxy->Release();
+    p->proxy = NULL;
+  }
   uin_release(p->native);
   free(p);
+}
+
+/* Give the panel up (drop the Direct2D swap chain) so another renderer
+ * (WebGPU) can bind its own; the next panel_resize takes it back. */
+MOONBIT_FFI_EXPORT void uin_winui3_d2d_panel_detach(uint64_t h) {
+  UinPanel *p = (UinPanel *)(uintptr_t)h;
+  if (!p || g_cur == p) return;
+  uin_panel_drop_chain(p);
+}
+
+/* ISwapChainPanelNative* for WebGPU (SurfaceSourceSwapChainPanel): a proxy
+ * that applies the 1/scale matrix to whatever swap chain is set on it. */
+MOONBIT_FFI_EXPORT uint64_t uin_winui3_d2d_panel_native(uint64_t h, double scale) {
+  UinPanel *p = (UinPanel *)(uintptr_t)h;
+  if (!p || !p->native) return 0;
+  if (!p->proxy) {
+    void *mem = calloc(1, sizeof(UinPanelProxy));
+    if (!mem) return 0;
+    UinPanelProxy *px = new (mem) UinPanelProxy();
+    px->refs = 1;
+    px->real = p->native;
+    px->real->AddRef();
+    px->sc = NULL;
+    px->inv = 1.0f;
+    p->proxy = px;
+  }
+  float inv = (float)(1.0 / (scale > 0.0 ? scale : 1.0));
+  if (p->proxy->inv != inv) {
+    p->proxy->inv = inv;
+    p->proxy->apply();
+  }
+  return (uint64_t)(uintptr_t)static_cast<UinSwapChainPanelNative *>(p->proxy);
+}
+
+/* ---- DirectWrite glyph source for the WebGPU glyph atlas ----------------
+ * Shaping: per code point cmap lookup in Segoe UI (the Direct2D text face)
+ * at the requested weight, falling back to Segoe UI Symbol / Emoji / YaHei;
+ * advances from design metrics. Glyph ids are (face slot << 16) | index.
+ * Rasterization: IDWriteFactory2 grayscale glyph-run analysis
+ * (DWRITE_TEXTURE_ALIASED_1x1 = 8-bit coverage), ClearType 3x1 averaged
+ * when only IDWriteFactory is available. */
+
+#define UIN_GLYPH_FACES 64
+static IDWriteFactory *g_gdw = NULL;
+static IDWriteFactory2 *g_gdw2 = NULL;
+static IDWriteFontFace *g_gfaces[UIN_GLYPH_FACES];
+static int32_t g_gnfaces = 0;
+static struct {
+  int32_t weight;
+  int32_t family;
+  int32_t slot;
+} g_gface_keys[UIN_GLYPH_FACES];
+static int32_t g_gnkeys = 0;
+static uint8_t *g_gmask = NULL;
+static size_t g_gmask_cap = 0;
+static const wchar_t *const kUinGlyphFamilies[] = {L"Segoe UI", L"Segoe UI Symbol",
+                                                   L"Segoe UI Emoji", L"Microsoft YaHei"};
+
+static int uin_glyph_factory(void) {
+  if (g_gdw) return 1;
+  if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                 (IUnknown **)&g_gdw)) ||
+      !g_gdw)
+    return 0;
+  if (FAILED(g_gdw->QueryInterface(__uuidof(IDWriteFactory2), (void **)&g_gdw2))) g_gdw2 = NULL;
+  return 1;
+}
+
+/* Face slot of family index fam at weight; -1 when unavailable. */
+static int32_t uin_glyph_face(int32_t fam, int32_t weight) {
+  for (int32_t i = 0; i < g_gnkeys; i++)
+    if (g_gface_keys[i].family == fam && g_gface_keys[i].weight == weight)
+      return g_gface_keys[i].slot;
+  if (g_gnkeys >= UIN_GLYPH_FACES || g_gnfaces >= UIN_GLYPH_FACES) return -1;
+  int32_t slot = -1;
+  IDWriteFontCollection *coll = NULL;
+  if (SUCCEEDED(g_gdw->GetSystemFontCollection(&coll, FALSE)) && coll) {
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    if (SUCCEEDED(coll->FindFamilyName(kUinGlyphFamilies[fam], &idx, &exists)) && exists) {
+      IDWriteFontFamily *family = NULL;
+      if (SUCCEEDED(coll->GetFontFamily(idx, &family)) && family) {
+        IDWriteFont *font = NULL;
+        if (SUCCEEDED(family->GetFirstMatchingFont((DWRITE_FONT_WEIGHT)weight,
+                                                   DWRITE_FONT_STRETCH_NORMAL,
+                                                   DWRITE_FONT_STYLE_NORMAL, &font)) &&
+            font) {
+          IDWriteFontFace *face = NULL;
+          if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
+            slot = g_gnfaces;
+            g_gfaces[g_gnfaces++] = face;
+          }
+          font->Release();
+        }
+        family->Release();
+      }
+    }
+    coll->Release();
+  }
+  g_gface_keys[g_gnkeys].family = fam;
+  g_gface_keys[g_gnkeys].weight = weight;
+  g_gface_keys[g_gnkeys].slot = slot;
+  g_gnkeys++;
+  return slot;
+}
+
+MOONBIT_FFI_EXPORT int32_t uin_dw_shape(moonbit_string_t text, int32_t len, double size,
+                                        int32_t weight, int32_t *ids, double *xs, double *ys,
+                                        int32_t cap) {
+  if (!text || len <= 0 || cap <= 0 || !uin_glyph_factory()) return 0;
+  if (weight <= 0) weight = 400;
+  if (size <= 0.0) size = 14.0;
+  int32_t base = uin_glyph_face(0, weight);
+  if (base < 0) return 0;
+  int32_t n = 0;
+  double pen = 0.0;
+  for (int32_t i = 0; i < len && n < cap; i++) {
+    UINT32 cp = (UINT32)text[i];
+    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < len && text[i + 1] >= 0xDC00 &&
+        text[i + 1] <= 0xDFFF) {
+      cp = 0x10000 + ((cp - 0xD800) << 10) + ((UINT32)text[i + 1] - 0xDC00);
+      i++;
+    }
+    if (cp == 0xFE0F || cp == 0x200D) continue;
+    int32_t slot = base;
+    UINT16 gi = 0;
+    g_gfaces[base]->GetGlyphIndices(&cp, 1, &gi);
+    for (int32_t f = 1; gi == 0 && f < 4; f++) {
+      int32_t s = uin_glyph_face(f, weight);
+      if (s < 0) continue;
+      UINT16 g2 = 0;
+      g_gfaces[s]->GetGlyphIndices(&cp, 1, &g2);
+      if (g2 != 0) {
+        gi = g2;
+        slot = s;
+      }
+    }
+    IDWriteFontFace *face = g_gfaces[slot];
+    DWRITE_FONT_METRICS fm;
+    face->GetMetrics(&fm);
+    DWRITE_GLYPH_METRICS gm;
+    memset(&gm, 0, sizeof(gm));
+    face->GetDesignGlyphMetrics(&gi, 1, &gm, FALSE);
+    ids[n] = (int32_t)(((uint32_t)slot << 16) | (uint32_t)gi);
+    xs[n] = pen;
+    ys[n] = 0.0;
+    n++;
+    pen += (double)gm.advanceWidth * size / (double)(fm.designUnitsPerEm ? fm.designUnitsPerEm : 2048);
+  }
+  return n;
+}
+
+MOONBIT_FFI_EXPORT int32_t uin_dw_glyph_raster(int32_t id, double px_size, double phase,
+                                               int32_t *meta) {
+  meta[0] = meta[1] = meta[2] = meta[3] = 0;
+  uint32_t uid = (uint32_t)id;
+  int32_t slot = (int32_t)(uid >> 16);
+  UINT16 gi = (UINT16)(uid & 0xffffu);
+  if (!g_gdw || slot < 0 || slot >= g_gnfaces || px_size <= 0.0) return -1;
+  FLOAT adv = 0.0f;
+  DWRITE_GLYPH_OFFSET off = {0.0f, 0.0f};
+  DWRITE_GLYPH_RUN run;
+  memset(&run, 0, sizeof(run));
+  run.fontFace = g_gfaces[slot];
+  run.fontEmSize = (FLOAT)px_size;
+  run.glyphCount = 1;
+  run.glyphIndices = &gi;
+  run.glyphAdvances = &adv;
+  run.glyphOffsets = &off;
+  IDWriteGlyphRunAnalysis *ana = NULL;
+  DWRITE_TEXTURE_TYPE tex = DWRITE_TEXTURE_ALIASED_1x1;
+  HRESULT hr = E_FAIL;
+  if (g_gdw2) {
+    hr = g_gdw2->CreateGlyphRunAnalysis(&run, NULL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                                        DWRITE_MEASURING_MODE_NATURAL,
+                                        DWRITE_GRID_FIT_MODE_DISABLED,
+                                        DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, (FLOAT)phase,
+                                        0.0f, &ana);
+  }
+  if (FAILED(hr) || !ana) {
+    tex = DWRITE_TEXTURE_CLEARTYPE_3x1;
+    hr = g_gdw->CreateGlyphRunAnalysis(&run, 1.0f, NULL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                                       DWRITE_MEASURING_MODE_NATURAL, (FLOAT)phase, 0.0f, &ana);
+  }
+  if (FAILED(hr) || !ana) return -1;
+  RECT rc;
+  hr = ana->GetAlphaTextureBounds(tex, &rc);
+  int32_t w = (int32_t)(rc.right - rc.left);
+  int32_t h = (int32_t)(rc.bottom - rc.top);
+  if (FAILED(hr) || w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+    ana->Release();
+    return 0;
+  }
+  size_t px = (size_t)w * (size_t)h;
+  size_t need = tex == DWRITE_TEXTURE_CLEARTYPE_3x1 ? px * 3 : px;
+  if (need > g_gmask_cap) {
+    uint8_t *nb = (uint8_t *)realloc(g_gmask, need);
+    if (!nb) {
+      ana->Release();
+      return -1;
+    }
+    g_gmask = nb;
+    g_gmask_cap = need;
+  }
+  hr = ana->CreateAlphaTexture(tex, &rc, g_gmask, (UINT32)need);
+  ana->Release();
+  if (FAILED(hr)) return -1;
+  if (tex == DWRITE_TEXTURE_CLEARTYPE_3x1) {
+    for (size_t i = 0; i < px; i++)
+      g_gmask[i] = (uint8_t)(((uint32_t)g_gmask[i * 3] + g_gmask[i * 3 + 1] + g_gmask[i * 3 + 2]) / 3);
+  }
+  meta[0] = w;
+  meta[1] = h;
+  meta[2] = (int32_t)rc.left;
+  meta[3] = (int32_t)(-rc.top);
+  return (int32_t)px;
+}
+
+MOONBIT_FFI_EXPORT void uin_dw_glyph_copy(uint8_t *out, int32_t n) {
+  if (n > 0 && g_gmask && (size_t)n <= g_gmask_cap) memcpy(out, g_gmask, (size_t)n);
 }
 
 /* (Re)size the panel's swap chain to pw x ph physical pixels at 'scale'
@@ -734,6 +1019,23 @@ MOONBIT_FFI_EXPORT uint64_t uin_winui3_d2d_panel_new(uint64_t panel_raw) {
   return 0;
 }
 MOONBIT_FFI_EXPORT void uin_winui3_d2d_panel_free(uint64_t h) { (void)h; }
+MOONBIT_FFI_EXPORT void uin_winui3_d2d_panel_detach(uint64_t h) { (void)h; }
+MOONBIT_FFI_EXPORT uint64_t uin_winui3_d2d_panel_native(uint64_t h, double scale) {
+  (void)h; (void)scale;
+  return 0;
+}
+MOONBIT_FFI_EXPORT int32_t uin_dw_shape(moonbit_string_t text, int32_t len, double size,
+                                        int32_t weight, int32_t *ids, double *xs, double *ys,
+                                        int32_t cap) {
+  (void)text; (void)len; (void)size; (void)weight; (void)ids; (void)xs; (void)ys; (void)cap;
+  return 0;
+}
+MOONBIT_FFI_EXPORT int32_t uin_dw_glyph_raster(int32_t id, double px_size, double phase,
+                                               int32_t *meta) {
+  (void)id; (void)px_size; (void)phase; (void)meta;
+  return -1;
+}
+MOONBIT_FFI_EXPORT void uin_dw_glyph_copy(uint8_t *out, int32_t n) { (void)out; (void)n; }
 MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_panel_resize(uint64_t h, int32_t pw, int32_t ph,
                                                        double scale, int32_t fmt_code) {
   (void)h; (void)pw; (void)ph; (void)scale; (void)fmt_code;

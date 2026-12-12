@@ -28,6 +28,87 @@ priv struct AppKitCanvasState {
   mut last_ops : Int32
   mut renders : Int32
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  /// `backend` prop (`"native"` | `"webgpu"`)
+  mut backend : String
+  /// `CAMetalLayer` sublayer used by an installed batch renderer
+  mut metal_layer : @QuartzCore.CAMetalLayer?
+  mut batch_live : Bool
+  mut renderer_label : String
+  mut last_ms : Double
+  mut batch_error : String
+}
+
+///|
+fn appkit_canvas_release_batch(st : AppKitCanvasState, id : Int32) -> Unit {
+  if st.batch_live {
+    st.batch_live = false
+    match @UiGpu.gpu_batch_renderer_for(@UiGpu.GPU_BACKEND_WEBGPU) {
+      Some(r) => (r.release)(id)
+      None => ()
+    }
+  }
+  match st.metal_layer {
+    Some(ml) =>
+      @QuartzCore.CATransaction::without_actions(fn() {
+        ml.as_calayer().set_hidden(true)
+      })
+    None => ()
+  }
+}
+
+///|
+/// Present `hdb1` through the installed batch renderer on a `CAMetalLayer`
+/// sublayer; `None` when the backend is native or the renderer failed.
+fn appkit_canvas_present_batch(
+  st : AppKitCanvasState,
+  id : Int32,
+  hdb1 : Bytes,
+  w : Double,
+  h : Double,
+  scale : Double,
+) -> Int32? {
+  guard @UiGpu.gpu_batch_renderer_for(st.backend) is Some(r) else {
+    appkit_canvas_release_batch(st, id)
+    return None
+  }
+  guard st.view.ensure_layer() is Some(host) else { return None }
+  let ml = match st.metal_layer {
+    Some(ml) => ml
+    None => {
+      let ml = @QuartzCore.CAMetalLayer::new()
+      ml.set_framebuffer_only(true)
+      ml.as_calayer().set_opaque(false)
+      st.metal_layer = Some(ml)
+      ml
+    }
+  }
+  @QuartzCore.CATransaction::without_actions(fn() {
+    let layer = ml.as_calayer()
+    if layer.superlayer() != Some(host) {
+      host.add_sublayer(layer)
+    }
+    layer.set_hidden(false)
+    layer.set_frame_rect(0.0, 0.0, w.max(0.0), h.max(0.0))
+    layer.set_contents_scale(scale)
+  })
+  appkit_canvas_clear_layer(st)
+  st.batch_live = true
+  let (pw, ph) = @UiGpu.gpu_pixel_size(w, h, scale)
+  let cf = @Objc2Runtime.bridge_to_cf(ml)
+  let raw = @Objc2Runtime.ptr_addr(cf.as_cftype().as_ptr()).reinterpret_as_uint64()
+  match (r.present)(id, MetalLayer(raw), pw, ph, scale, hdb1) {
+    Ok(frame) => {
+      st.renderer_label = (r.label)()
+      st.last_ms = frame.cpu_ms
+      st.batch_error = ""
+      Some(frame.ops)
+    }
+    Err(e) => {
+      st.batch_error = e
+      appkit_canvas_release_batch(st, id)
+      None
+    }
+  }
 }
 
 ///|
@@ -48,6 +129,12 @@ fn AppKitCanvasState::new(view : @AppKit.NSView) -> AppKitCanvasState {
     last_ops: 0,
     renders: 0,
     emit: None,
+    backend: @UiGpu.GPU_BACKEND_NATIVE,
+    metal_layer: None,
+    batch_live: false,
+    renderer_label: "CoreGraphics",
+    last_ms: 0.0,
+    batch_error: "",
   }
 }
 
@@ -100,7 +187,11 @@ fn appkit_canvas_clear_layer(st : AppKitCanvasState) -> Unit {
 }
 
 ///|
-fn appkit_canvas_paint(st : AppKitCanvasState, emit_event : Bool) -> Int32 {
+fn appkit_canvas_paint(
+  st : AppKitCanvasState,
+  id : Int32,
+  emit_event : Bool,
+) -> Int32 {
   let (w, h) = @UiCanvas.canvas_effective_size(
     st.layout_w,
     st.layout_h,
@@ -114,10 +205,20 @@ fn appkit_canvas_paint(st : AppKitCanvasState, emit_event : Bool) -> Int32 {
   let pw = w.round().to_int().max(1)
   let ph = h.round().to_int().max(1)
   let mut ops = 0
-  match st.batch {
-    Some(hdb1) =>
+  let t0 = appkit_now_ms()
+  let via_batch = match st.batch {
+    Some(hdb1) => appkit_canvas_present_batch(st, id, hdb1, w, h, scale)
+    None => {
+      appkit_canvas_release_batch(st, id)
+      None
+    }
+  }
+  match (st.batch, via_batch) {
+    (Some(_), Some(executed)) => ops = executed
+    (Some(hdb1), None) =>
       match render_hdb1_to_cg_image(pw, ph, hdb1, scale~) {
         Some((executed, cg)) => {
+          st.renderer_label = "CoreGraphics"
           ops = executed
           match appkit_canvas_ensure_layer(st, w, h) {
             Some(cl) =>
@@ -132,7 +233,7 @@ fn appkit_canvas_paint(st : AppKitCanvasState, emit_event : Bool) -> Int32 {
         }
         None => appkit_canvas_clear_layer(st)
       }
-    None =>
+    (None, _) =>
       match st.rgba {
         Some(bytes) => {
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
@@ -162,6 +263,9 @@ fn appkit_canvas_paint(st : AppKitCanvasState, emit_event : Bool) -> Int32 {
         }
         None => appkit_canvas_clear_layer(st)
       }
+  }
+  if via_batch is None {
+    st.last_ms = appkit_now_ms() - t0
   }
   st.dirty = false
   st.last_ops = ops
@@ -240,6 +344,10 @@ pub fn register_canvas_view(
             st.scale_override = n
             st.dirty = true
           }
+          CustomProp("backend", Str(s)) => {
+            st.backend = @UiGpu.normalize_gpu_backend(s)
+            st.dirty = true
+          }
           CustomProp("clear", Bool(true)) => {
             st.batch = None
             st.rgba = None
@@ -280,6 +388,10 @@ pub fn register_canvas_view(
             st.scale_override = 0.0
             st.dirty = true
           }
+          "backend" => {
+            st.backend = @UiGpu.GPU_BACKEND_NATIVE
+            st.dirty = true
+          }
           _ => ()
         }
       },
@@ -300,12 +412,12 @@ pub fn register_canvas_view(
             st.batch = Some(bs)
             st.rgba = None
             st.dirty = true
-            let ops = appkit_canvas_paint(st, true)
+            let ops = appkit_canvas_paint(st, id, true)
             Ok(Num(ops.to_double()))
           }
           ("flush", _) => {
             let ops = if st.dirty {
-              appkit_canvas_paint(st, true)
+              appkit_canvas_paint(st, id, true)
             } else {
               st.last_ops
             }
@@ -316,6 +428,7 @@ pub fn register_canvas_view(
             st.rgba = None
             st.last_ops = 0
             st.dirty = false
+            appkit_canvas_release_batch(st, id)
             appkit_canvas_clear_layer(st)
             Ok(Bool(true))
           }
@@ -355,13 +468,16 @@ pub fn register_canvas_view(
             let scale = appkit_canvas_backing_scale(st)
             Ok(
               Str(
-                @UiCanvas.canvas_stats_json(
-                  "appkit-cg",
-                  w,
-                  h,
-                  scale,
-                  st.last_ops,
-                  st.renders,
+                appkit_canvas_stats_with_renderer(
+                  @UiCanvas.canvas_stats_json(
+                    "appkit-cg",
+                    w,
+                    h,
+                    scale,
+                    st.last_ops,
+                    st.renders,
+                  ),
+                  st,
                 ),
               ),
             )
@@ -372,6 +488,11 @@ pub fn register_canvas_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            appkit_canvas_release_batch(st, id)
+            match st.metal_layer {
+              Some(ml) => ml.as_calayer().remove_from_superlayer()
+              None => ()
+            }
             appkit_canvas_clear_layer(st)
             match st.content_layer {
               Some(cl) => {
@@ -389,9 +510,9 @@ pub fn register_canvas_view(
   )
   ignore(
     session.add_after_flush_hook(fn() {
-      for _, st in states {
+      for id, st in states {
         if st.dirty {
-          ignore(appkit_canvas_paint(st, true))
+          ignore(appkit_canvas_paint(st, id, true))
         }
       }
     }),
@@ -409,11 +530,28 @@ pub fn register_canvas_view(
   })
   ignore(
     session.add_dispose_hook(fn() {
-      for _, st in states {
+      for id, st in states {
+        appkit_canvas_release_batch(st, id)
         appkit_canvas_clear_layer(st)
         st.emit = None
       }
       states.clear()
     }),
   )
+}
+
+///|
+/// Append the active renderer (`"CoreGraphics"` / `"WebGPU (Metal)"`),
+/// backend and last frame time to a canvas `stats` JSON object.
+fn appkit_canvas_stats_with_renderer(
+  json : String,
+  st : AppKitCanvasState,
+) -> String {
+  guard json.has_suffix("}") else { return json }
+  let body = json.exact_view(start=0, end=json.length() - 1).to_owned()
+  let err = @UiGpu.gpu_renderer_json_field(st.batch_error).replace(
+    old="\"renderer\"",
+    new="\"error\"",
+  )
+  "\{body},\{@UiGpu.gpu_renderer_json_field(st.renderer_label)},\"backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms},\{err}}"
 }

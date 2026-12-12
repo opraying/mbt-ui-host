@@ -17,6 +17,12 @@ pub fn replay_hdb1_on_cg_context(@CoreGraphics.CGContext, Int32, Array[@UiCanvas
 // Errors
 
 // Types and methods
+pub struct CoreTextCanvasText {
+  smooth : Bool
+  // private fields
+}
+pub fn CoreTextCanvasText::new(smooth? : Bool) -> Self
+pub impl @UiCanvas.CanvasTextRasterizer for CoreTextCanvasText
 
 // Type aliases
 

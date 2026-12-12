@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.58"
+version = "0.1.59"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 
@@ -46,4 +46,5 @@ import {
   "opraying/win32@0.1.19",
   "opraying/js@0.2.2",
   "opraying/host-value@0.2.0",
+  "opraying/webgpu@0.6.6",
 }

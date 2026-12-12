@@ -51,6 +51,8 @@ priv struct WinUI3GpuState {
   mut rgba_presents : Int32
   mut last_batch_ops : Int32
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  /// `backend` prop (`"native"` | `"webgpu"`)
+  mut backend : String
 }
 
 ///|
@@ -90,6 +92,7 @@ fn winui3_json_escape(s : String) -> String {
 ///|
 /// JSON returned by the gpu `stats` command.
 fn winui3_gpu_stats_json(
+  renderer : String,
   node_id : Int32,
   px_w : Int32,
   px_h : Int32,
@@ -105,7 +108,7 @@ fn winui3_gpu_stats_json(
   warp : Bool,
   last_hr : Int32,
 ) -> String {
-  "{\"backend\":\"winui3-d3d11\",\"nodeId\":\{node_id},\"pixelWidth\":\{px_w},\"pixelHeight\":\{px_h},\"scale\":\{scale},\"presents\":\{presents},\"batchPresents\":\{batch_presents},\"rgbaPresents\":\{rgba_presents},\"lastBatchOps\":\{last_batch_ops},\"lastPresentMs\":\{last_ms},\"totalPresentMs\":\{total_ms},\"hasDevice\":\{has_device},\"adapter\":\"\{winui3_json_escape(adapter)}\",\"warp\":\{warp},\"lastHr\":\"\{d2d_hr_hex(last_hr)}\"}"
+  "{\"backend\":\"winui3-d3d11\",\"renderer\":\"\{winui3_json_escape(renderer)}\",\"nodeId\":\{node_id},\"pixelWidth\":\{px_w},\"pixelHeight\":\{px_h},\"scale\":\{scale},\"presents\":\{presents},\"batchPresents\":\{batch_presents},\"rgbaPresents\":\{rgba_presents},\"lastBatchOps\":\{last_batch_ops},\"lastPresentMs\":\{last_ms},\"totalPresentMs\":\{total_ms},\"hasDevice\":\{has_device},\"adapter\":\"\{winui3_json_escape(adapter)}\",\"warp\":\{warp},\"lastHr\":\"\{d2d_hr_hex(last_hr)}\"}"
 }
 
 ///|
@@ -210,6 +213,7 @@ fn winui3_gpu_present_rgba(
   surface : WinUI3Surface,
   bs : Bytes,
 ) -> Result[Unit, String] {
+  st.panel.release_external(st.id)
   match winui3_gpu_ensure(st, surface) {
     Err(e) => Err(e)
     Ok(_) => {
@@ -238,6 +242,18 @@ fn winui3_gpu_present_batch(
   surface : WinUI3Surface,
   hdb1 : Bytes,
 ) -> Result[Int32, String] {
+  let (w, h) = st.size()
+  if w > 0.0 && h > 0.0 {
+    let scale = winui3_gpu_scale(st, surface)
+    match st.panel.present_external(st.id, st.backend, w, h, scale, hdb1) {
+      Some(frame) => {
+        st.batch_presents += 1
+        st.last_batch_ops = frame.ops
+        return Ok(frame.ops)
+      }
+      None => ()
+    }
+  }
   guard @UiCanvas.draw_batch_decode(hdb1) is Some(cmds) else {
     return Err("present_batch: not an HDB1 draw batch")
   }
@@ -315,14 +331,55 @@ pub fn WinUI3GpuRegistry::presents_of(
 }
 
 ///|
-/// CPU time of the last present (record + submit + `Present`), in ms.
+/// CPU time of the last present (record + submit + `Present`), in ms, on
+/// whichever renderer drew it.
 pub fn WinUI3GpuRegistry::last_present_ms_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> Double {
   match self.states.get(host_node_id) {
-    Some(st) => st.panel.last_ms()
+    Some(st) => st.panel.frame_ms()
     None => 0.0
+  }
+}
+
+///|
+/// Renderer that drew a node's last batch (`"Direct2D"`,
+/// `"WebGPU (D3D12)"`).
+pub fn WinUI3GpuRegistry::renderer_of(
+  self : WinUI3GpuRegistry,
+  host_node_id : Int32,
+) -> String? {
+  match self.states.get(host_node_id) {
+    Some(st) => Some(st.panel.renderer_label)
+    None => None
+  }
+}
+
+///|
+/// Why the installed batch renderer last fell back to Direct2D (`""` when
+/// it did not).
+pub fn WinUI3GpuRegistry::renderer_error_of(
+  self : WinUI3GpuRegistry,
+  host_node_id : Int32,
+) -> String {
+  match self.states.get(host_node_id) {
+    Some(st) => st.panel.batch_error
+    None => ""
+  }
+}
+
+///|
+/// Select a node's renderer (`"native"` = Direct2D, `"webgpu"` = the
+/// installed WebGPU batch renderer); same as the `backend` prop.
+pub fn WinUI3GpuRegistry::set_backend(
+  self : WinUI3GpuRegistry,
+  host_node_id : Int32,
+  backend : String,
+) -> Unit {
+  match self.states.get(host_node_id) {
+    Some(st) => st.backend = @UiGpu.normalize_gpu_backend(backend)
+    None => ()
   }
 }
 
@@ -431,6 +488,7 @@ pub fn register_gpu_view(
           rgba_presents: 0,
           last_batch_ops: 0,
           emit: None,
+          backend: @UiGpu.GPU_BACKEND_NATIVE,
         }
         id
       },
@@ -462,6 +520,8 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           CustomProp("handle", Num(n)) => st.handle = n.to_int()
+          CustomProp("backend", Str(s)) =>
+            st.backend = @UiGpu.normalize_gpu_backend(s)
           CustomProp("format", Str(s)) => {
             st.format = @UiGpu.parse_gpu_pixel_format(s)
             st.dirty = true
@@ -489,6 +549,7 @@ pub fn register_gpu_view(
             st.dirty = true
           }
           "handle" => st.handle = -1
+          "backend" => st.backend = @UiGpu.GPU_BACKEND_NATIVE
           "format" => {
             st.format = Bgra8Unorm
             st.dirty = true
@@ -528,6 +589,7 @@ pub fn register_gpu_view(
                   c_d2d_device_ok() == 1,
                   st.handle,
                   st.resizes,
+                  renderer=st.panel.renderer_label,
                 ),
               ),
             )
@@ -553,6 +615,7 @@ pub fn register_gpu_view(
             Ok(
               Str(
                 winui3_gpu_stats_json(
+                  st.panel.renderer_label,
                   st.id,
                   st.panel.px_w,
                   st.panel.px_h,
@@ -561,7 +624,7 @@ pub fn register_gpu_view(
                   st.batch_presents,
                   st.rgba_presents,
                   st.last_batch_ops,
-                  st.panel.last_ms(),
+                  st.panel.frame_ms(),
                   st.panel.total_ms(),
                   ok,
                   adapter,
@@ -571,8 +634,13 @@ pub fn register_gpu_view(
               ),
             )
           }
+          ("set_backend", Str(s)) => {
+            st.backend = @UiGpu.normalize_gpu_backend(s)
+            Ok(Str(st.backend))
+          }
           ("clear", _) => {
             st.handle = -1
+            st.panel.release_external(st.id)
             st.panel.clear()
             Ok(Bool(true))
           }
@@ -588,6 +656,7 @@ pub fn register_gpu_view(
             }
             st.emit = None
             states.remove(id)
+            st.panel.release_external(st.id)
             st.panel.free()
           }
           None => ()
@@ -629,6 +698,7 @@ pub fn register_gpu_view(
           None => ()
         }
         st.emit = None
+        st.panel.release_external(st.id)
         st.panel.free()
       }
       states.clear()
