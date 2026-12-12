@@ -100,6 +100,23 @@ test "gpu view presents through wgpu-native (Metal) on its CAMetalLayer" {
   assert_eq(stats.glyphs, 6)
   // Second+ frames reuse the atlas.
   assert_eq(stats.glyphs_rasterized, 0)
+  // wgpu presents into a dedicated sublayer: a CAMetalLayer whose contents
+  // held CoreGraphics frames never shows presented drawables.
+  let sublayers = fn() {
+    match registry.metal_layer_of(node) {
+      Some(l) =>
+        match l.as_calayer().sublayers() {
+          Some(a) => a.count()
+          None => 0UL
+        }
+      None => 0UL
+    }
+  }
+  assert_eq(sublayers(), 1UL)
+  registry.set_backend(node, "native")
+  assert_eq(registry.present_batch(node, batch) is Ok(_), true)
+  assert_eq(registry.renderer_of(node), Some("CoreGraphics"))
+  assert_eq(sublayers(), 0UL)
   @UiGpu.uninstall_gpu_batch_renderer(@UiGpu.GPU_BACKEND_WEBGPU)
   session.dispose()
   surface.close()

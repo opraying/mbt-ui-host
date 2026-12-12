@@ -46,6 +46,19 @@ fn surface_source(s : @UiGpu.GpuNativeSurface) -> @gpu.GpuSurfaceSource {
 }
 
 ///|
+/// HDB1 colours are sRGB-encoded already and blended in that space (as
+/// CoreGraphics / Direct2D do), so an `*-srgb` preferred surface format
+/// (Metal) is swapped for its UNORM twin; an sRGB target would encode the
+/// colours a second time and wash every frame out.
+fn hub_surface_format(preferred : @gpu.TextureFormat) -> @gpu.TextureFormat {
+  match preferred {
+    BGRA8UnormSrgb => BGRA8Unorm
+    RGBA8UnormSrgb => RGBA8Unorm
+    f => f
+  }
+}
+
+///|
 priv struct HubSlot {
   surface : @UiGpu.GpuNativeSurface
   mut canvas : @gpu.GpuCanvasContext?
@@ -89,6 +102,7 @@ pub struct WebGpuCanvasHub {
   mut last_ms : Double
   /// Stats of the last frame
   mut last_stats : @UiCanvasWebGPU.CanvasRenderStats?
+  priv mut clear : @gpu.Color
 }
 
 ///|
@@ -114,6 +128,7 @@ pub fn WebGpuCanvasHub::new(
     frames: 0,
     last_ms: 0.0,
     last_stats: None,
+    clear: { r: 0.0, g: 0.0, b: 0.0, a: 0.0, },
   }
 }
 
@@ -150,6 +165,18 @@ fn WebGpuCanvasHub::ensure(
   self.device = Some(device)
   self.renderer = Some(r)
   Ok((rt, device, r))
+}
+
+///|
+/// Clear colour of every frame (transparent by default).
+pub fn WebGpuCanvasHub::set_clear_color(
+  self : WebGpuCanvasHub,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+) -> Unit {
+  self.clear = { r, g, b, a, }
 }
 
 ///|
@@ -251,7 +278,7 @@ pub fn WebGpuCanvasHub::present(
         c
       }
       None => {
-        let format = device.preferred_surface_format(node)
+        let format = hub_surface_format(device.preferred_surface_format(node))
         let c = device.get_canvas_context(
           node,
           width=px_w.reinterpret_as_uint(),
@@ -283,6 +310,7 @@ pub fn WebGpuCanvasHub::present(
       px_h,
       scale,
       cmds,
+      clear=Some(self.clear),
     )
     ignore(device.submit([encoder.finish()]))
     rt.end_frame()
@@ -308,6 +336,16 @@ pub fn WebGpuCanvasHub::present(
       self.last_error = e
       Err(e)
     }
+  }
+}
+
+///|
+/// How each live view region reaches its surface
+/// (`WgpuRuntime::region_paths`: `<handle>:node=<id>:<w>x<h>:<path>`).
+pub fn WebGpuCanvasHub::region_paths(self : WebGpuCanvasHub) -> Array[String] {
+  match self.runtime {
+    Some(rt) => rt.region_paths()
+    None => []
   }
 }
 

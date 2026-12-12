@@ -57,6 +57,8 @@ priv struct AppKitGpuState {
   mut backend : String
   /// The layer is currently owned by an installed batch renderer
   mut batch_live : Bool
+  /// Dedicated presentation layer of the installed batch renderer
+  mut batch_layer : @QuartzCore.CAMetalLayer?
   mut renderer_label : String
   mut batch_frames : Int32
   mut batch_ms : Double
@@ -85,6 +87,46 @@ fn appkit_gpu_release_batch(st : AppKitGpuState) -> Unit {
       None => ()
     }
   }
+  match st.batch_layer {
+    Some(bl) => {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        bl.as_calayer().remove_from_superlayer()
+      })
+      st.batch_layer = None
+    }
+    None => ()
+  }
+}
+
+///|
+/// The batch renderer's own `CAMetalLayer`, a full-size sublayer of the
+/// view's layer. A layer whose `contents` CoreGraphics frames were assigned
+/// to does not show presented drawables, so the two paths never share one.
+fn appkit_gpu_batch_layer(
+  st : AppKitGpuState,
+  w : Double,
+  h : Double,
+  scale : Double,
+) -> @QuartzCore.CAMetalLayer {
+  let bl = match st.batch_layer {
+    Some(bl) => bl
+    None => {
+      let bl = @QuartzCore.CAMetalLayer::new()
+      bl.set_device(@Metal.mtl_create_system_default_device())
+      bl.set_framebuffer_only(true)
+      @QuartzCore.CATransaction::without_actions(fn() {
+        st.metal_layer.as_calayer().add_sublayer(bl.as_calayer())
+      })
+      st.batch_layer = Some(bl)
+      bl
+    }
+  }
+  @QuartzCore.CATransaction::without_actions(fn() {
+    let l = bl.as_calayer()
+    l.set_frame_rect(0.0, 0.0, w, h)
+    l.set_contents_scale(scale)
+  })
+  bl
 }
 
 ///|
@@ -114,7 +156,7 @@ fn appkit_gpu_present_batch(
         })
         st.batch_live = true
       }
-      let raw = appkit_gpu_layer_ptr(st.metal_layer)
+      let raw = appkit_gpu_layer_ptr(appkit_gpu_batch_layer(st, w, h, scale))
       match (r.present)(st.id, MetalLayer(raw), pw, ph, scale, hdb1) {
         Ok(frame) => {
           st.renderer_label = (r.label)()
@@ -494,6 +536,7 @@ pub fn register_gpu_view(
           emit: None,
           backend: @UiGpu.GPU_BACKEND_NATIVE,
           batch_live: false,
+          batch_layer: None,
           renderer_label: "CoreGraphics",
           batch_frames: 0,
           batch_ms: 0.0,

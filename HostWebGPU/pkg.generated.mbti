@@ -28,7 +28,9 @@ pub fn WebGpuCanvasHub::has_device(Self) -> Bool
 pub fn WebGpuCanvasHub::label(Self) -> String
 pub fn WebGpuCanvasHub::new(text? : &@UiCanvas.CanvasTextRasterizer, now_ms? : () -> Double, backend? : String) -> Self
 pub fn WebGpuCanvasHub::present(Self, Int32, @UiGpu.GpuNativeSurface, Int32, Int32, Double, Bytes) -> Result[@UiGpu.GpuBatchFrame, String]
+pub fn WebGpuCanvasHub::region_paths(Self) -> Array[String]
 pub fn WebGpuCanvasHub::release(Self, Int32) -> Unit
+pub fn WebGpuCanvasHub::set_clear_color(Self, Double, Double, Double, Double) -> Unit
 
 pub struct WebGpuOffscreen {
   renderer : @UiCanvasWebGPU.CanvasWebGpuRenderer

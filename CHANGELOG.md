@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.60
+
+- Fix (`HostAppKit`): the WebGPU renderer of `ui:custom:gpu` presents into its own full-size `CAMetalLayer` sublayer instead of the view's layer. Once CoreGraphics frames had been assigned to a layer's `contents`, Core Animation never showed the drawables wgpu presented to it, so `backend: "webgpu"` frames rendered and presented without error but the view stayed empty. Switching back to `native` removes the sublayer.
+- Fix (`HostWebGPU`): surfaces are configured with the UNORM twin of an `*-srgb` preferred format (Metal prefers `bgra8unorm-srgb`). HDB1 colours are already sRGB-encoded and blended in that space, as by CoreGraphics / Direct2D; an sRGB target encoded them a second time and washed every frame out (e.g. 240,245,252 became 248,250,254).
+- Feat (`HostWebGPU`): `WebGpuCanvasHub::region_paths` (how each view region reaches its surface: `direct`, `copy`, `readback`, `-occluded`) and `set_clear_color` (frame clear colour, transparent by default).
+
 ## 0.1.59
 
 - Feat (`UiCanvasWebGPU`, new): one portable GPU renderer for `"HDB1"` draw batches on WebGPU (`opraying/webgpu`, native + js). Every `DrawBatchCmd` becomes one 96-byte instance of a single instanced-quad pipeline: rects / strokes / lines (box-filter coverage, lines baked into a rotated affine), round rects / circles / arcs (analytic SDF fill and band coverage), glyphs (R8 atlas) and bitmaps (premultiplied, LRU of 16 textures); `ClearRect` uses a second blend state. Transforms are per-instance affines with analytic AA (`1/sqrt|det|`); clips are an analytic chain (inverse affine + rect + radius + parent) in a storage buffer, pixel-aligned rect clips become scissor only. Draw calls split only on pipeline / texture / scissor changes; instance, clip and uniform buffers and the atlas persist across frames. Text is shaped and rasterized by a host `CanvasTextRasterizer` into a shelf-packed atlas (quarter-pixel phases, dirty rows uploaded once per frame). `rgba_diff` and `canvas_parity_scenes` support pixel parity tests.
