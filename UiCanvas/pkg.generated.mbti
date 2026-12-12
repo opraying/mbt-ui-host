@@ -65,6 +65,8 @@ pub fn canvas_placeholder_spec(backend~ : String, label~ : String, create_label~
 
 pub fn canvas_stats_json(String, Double, Double, Double, Int32, Int32) -> String
 
+pub fn canvas_stats_size(String) -> (Double, Double)?
+
 pub fn draw_batch_decode(Bytes) -> Array[DrawBatchCmd]?
 
 pub fn draw_batch_is_hdb1(Bytes) -> Bool

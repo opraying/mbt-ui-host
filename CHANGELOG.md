@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.63
+
+- Fix (`HostDom`): `ui:custom:canvas` sizes from the CSS box when the session has no layout frame (the browser lays the page out), like the gpu view since 0.1.62. A flex-grown canvas had no size, so it never painted and its `stats` reported `0x0`. A `ResizeObserver` repaints the retained batch at the new size and emits `resize` (logical width, height).
+- Feat (`UiCanvas`): `canvas_stats_size(json)` reads the drawn `(width, height)` back from a canvas `stats` reply, for callers that build a batch for the view's size when it has no `last_frame`.
+- Test: `canvas_stats_size` round trip / zero size / malformed JSON.
+
 ## 0.1.62
 
 - Feat (`HostWebGPUDom`, new, js): the portable `UiCanvasWebGPU` renderer in the browser. `WebGpuDomHub::request(on_ready, on_error)` acquires `navigator.gpu` (one `GPUDevice` for every view), `install()` registers it as the `"webgpu"` `@UiGpu.GpuBatchRenderer`; each DOM gpu / canvas view's `<canvas>` becomes a `getContext("webgpu")` surface (UNORM twin of an `*-srgb` preferred format, premultiplied alpha), reconfigured on resize. `DomCanvasText` shapes with `measureText` and rasterizes glyph coverage with `fillText` on an `OffscreenCanvas`. `webgpu_dom_available()` probes the page.

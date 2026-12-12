@@ -406,6 +406,7 @@ priv struct DomCanvasState {
   mut last_ops : Int32
   mut renders : Int32
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  mut unobserve : () -> Unit
 }
 
 ///|
@@ -429,7 +430,29 @@ fn DomCanvasState::new(el : @Dom.Element, id : Int32) -> DomCanvasState {
     last_ops: 0,
     renders: 0,
     emit: None,
+    unobserve: fn() {  },
   }
+}
+
+///|
+/// Logical size of a canvas view: its UiHost frame, else its width / height
+/// props, else the element's CSS box. Sessions without engine layout (the
+/// browser lays the page out) never give a canvas a frame, so a flex-grown
+/// `ui:custom:canvas` is sized from the CSS box, like the gpu view.
+fn dom_canvas_size(st : DomCanvasState) -> (Double, Double) {
+  let (w, h) = @UiCanvas.canvas_effective_size(
+    st.layout_w,
+    st.layout_h,
+    st.prop_w,
+    st.prop_h,
+  )
+  if w > 0.0 && h > 0.0 {
+    return (w, h)
+  }
+  let css = dom_gpu_css_size_js(st.el.as_any())
+  let cw = dom_gpu_num_at_js(css, 0)
+  let ch = dom_gpu_num_at_js(css, 1)
+  (if w > 0.0 { w } else { cw }, if h > 0.0 { h } else { ch })
 }
 
 ///|
@@ -443,12 +466,7 @@ fn dom_canvas_scale(st : DomCanvasState) -> Double {
 
 ///|
 fn dom_canvas_paint(st : DomCanvasState, emit_event : Bool) -> Int32 {
-  let (w, h) = @UiCanvas.canvas_effective_size(
-    st.layout_w,
-    st.layout_h,
-    st.prop_w,
-    st.prop_h,
-  )
+  let (w, h) = dom_canvas_size(st)
   if w <= 0.0 || h <= 0.0 {
     return 0
   }
@@ -516,7 +534,22 @@ pub fn register_canvas_view(
       create=fn() {
         let el = create_el_or_abort(surface.doc, "canvas")
         let id = surface.register_view(el)
-        states[id] = DomCanvasState::new(el, id)
+        let st = DomCanvasState::new(el, id)
+        states[id] = st
+        // A browser-laid-out canvas changes size without a UiHost frame:
+        // repaint at the new CSS size and tell listeners (`resize` with
+        // the logical width / height) so they can rebuild their batch.
+        st.unobserve = dom_gpu_observe_resize_js(el.as_any(), fn() {
+          let (w, h) = dom_canvas_size(st)
+          if w <= 0.0 || h <= 0.0 {
+            return
+          }
+          ignore(dom_canvas_paint(st, false))
+          match st.emit {
+            Some(emit) => emit(Custom("resize", [Num(w), Num(h)]))
+            None => ()
+          }
+        })
         id
       },
       attach=fn(id, emit) {
@@ -646,12 +679,7 @@ pub fn register_canvas_view(
             Ok(Bool(true))
           }
           ("readback_rgba", _) => {
-            let (w, h) = @UiCanvas.canvas_effective_size(
-              st.layout_w,
-              st.layout_h,
-              st.prop_w,
-              st.prop_h,
-            )
+            let (w, h) = dom_canvas_size(st)
             let scale = dom_canvas_scale(st)
             let pw = (w * scale).round().to_int()
             let ph = (h * scale).round().to_int()
@@ -668,12 +696,7 @@ pub fn register_canvas_view(
             }
           }
           ("stats", _) => {
-            let (w, h) = @UiCanvas.canvas_effective_size(
-              st.layout_w,
-              st.layout_h,
-              st.prop_w,
-              st.prop_h,
-            )
+            let (w, h) = dom_canvas_size(st)
             Ok(
               Str(
                 dom_canvas_stats_with_renderer(
@@ -697,6 +720,7 @@ pub fn register_canvas_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            (st.unobserve)()
             dom_canvas_release_renderer(st.id, st.backend)
             dom_canvas_unregister_key(st.key)
             dom_canvas_clear_js(st.el.as_any())
@@ -730,6 +754,7 @@ pub fn register_canvas_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        (st.unobserve)()
         dom_canvas_release_renderer(st.id, st.backend)
         dom_canvas_unregister_key(st.key)
         dom_canvas_clear_js(st.el.as_any())

@@ -36,3 +36,25 @@ test "canvas_placeholder_spec sizes from props and reports unavailable" {
   (spec.destroy)(id)
   assert_eq(destroyed, [7])
 }
+
+///|
+test "canvas_stats_size reads the drawn size back from stats JSON" {
+  let json = @UiCanvas.canvas_stats_json("dom-2d", 412.5, 180.0, 2.0, 9, 3)
+  assert_eq(@UiCanvas.canvas_stats_size(json), Some((412.5, 180.0)))
+  // Host extras appended after the protocol keys are ignored.
+  assert_eq(
+    @UiCanvas.canvas_stats_size(
+      "{\"backend\":\"x\",\"width\":64,\"height\":32,\"gpu_backend\":\"webgpu\"}",
+    ),
+    Some((64.0, 32.0)),
+  )
+  // Unlaid-out views (0 x 0) and malformed JSON give no size.
+  assert_eq(
+    @UiCanvas.canvas_stats_size(
+      @UiCanvas.canvas_stats_json("dom-2d", 0.0, 0.0, 1.0, 0, 0),
+    ),
+    None,
+  )
+  assert_eq(@UiCanvas.canvas_stats_size("not json"), None)
+  assert_eq(@UiCanvas.canvas_stats_size("{\"width\":10}"), None)
+}

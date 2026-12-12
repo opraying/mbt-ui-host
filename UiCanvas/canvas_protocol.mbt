@@ -23,6 +23,23 @@ pub fn canvas_effective_size(
 }
 
 ///|
+/// `(width, height)` in points from a canvas `"stats"` JSON
+/// (`canvas_stats_json`): the size the host draws the view at. Every host
+/// reports it, including hosts whose views have no UiHost layout frame
+/// (the browser lays out DOM canvases), so callers that build a batch for
+/// the view's size ask `stats` when `last_frame` is missing. `None` when
+/// the JSON has no positive `width` / `height`.
+pub fn canvas_stats_size(json : String) -> (Double, Double)? {
+  let parsed = @json.parse(json) catch { _ => return None }
+  guard parsed is Object(obj) else { return None }
+  match (obj.get("width"), obj.get("height")) {
+    (Some(Number(w, ..)), Some(Number(h, ..))) if w > 0.0 && h > 0.0 =>
+      Some((w, h))
+    _ => None
+  }
+}
+
+///|
 /// Format JSON stats returned by the canvas `"stats"` node command.
 pub fn canvas_stats_json(
   backend : String,
