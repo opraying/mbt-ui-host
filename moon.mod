@@ -3,7 +3,7 @@
 
 name = "opraying/ui-host"
 
-version = "0.1.67"
+version = "0.1.68"
 
 repository = "https://github.com/opraying/mbt-ui-host"
 
@@ -39,11 +39,11 @@ import {
   "opraying/taffy@0.3.16",
   "opraying/tailwind@0.5.12",
   "opraying/fabric@0.5.25",
-  "opraying/motion@0.3.8",
-  "opraying/objc2@0.9.7",
-  "opraying/linux@0.1.12",
-  "opraying/jni@0.1.13",
-  "opraying/win32@0.1.19",
+  "opraying/motion@0.3.9",
+  "opraying/objc2@0.9.8",
+  "opraying/linux@0.1.13",
+  "opraying/jni@0.1.14",
+  "opraying/win32@0.1.20",
   "opraying/js@0.2.2",
   "opraying/host-value@0.3.0",
   "opraying/webgpu@0.6.6",
