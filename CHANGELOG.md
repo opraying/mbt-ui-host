@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+- Fix (`HostGtk`): SF Symbol icons render on any Linux box. `Image` nodes with `ImageSource::Symbol` showed nothing (the source was dropped: `set_paintable(None)`), and `Icon` / button symbols went to the icon theme, where names without a freedesktop mapping (`speedometer`, `recordingtape`, `square.3.layers.3d`, ...) drew GTK's "image-missing" box. Symbols now come from bundled Lucide (ISC) outlines (`icons_symbolic.mbt`, 150 names: the freedesktop table, the HostWin32 Segoe table and the Verx Studio symbols; `scripts/gen-gtk-symbol-icons.mjs` regenerates it), drawn by Cairo in a `GtkDrawingArea` in the widget's CSS `color` at draw time, so tints follow own / inherited classes, selection and dark mode, at the device scale. `Icon` / `Image` nodes are a holder box (theme image or bitmap picture + symbol area). Freedesktop names (`*-symbolic`) still use the icon theme when it has them; anything else draws nothing. `gtk_has_symbol_icon(name)` reports coverage.
+- Feat (`HostGtk`): a colour scheme the app sets on the attached device hub (`set_color_scheme`) sets `gtk-application-prefer-dark-theme`, so theme colours behind `ColorToken` classes (`Primary` = `@theme_fg_color`) and GTK's own widgets follow an app in dark mode (a `Primary`-tinted symbol on a dark Verx tab was dark grey on dark).
+- Test: `HostGtk/icons_wbtest.mbt` (outline table order and coverage, parser, every outline parses inside the grid, Cairo ink / colour, Icon / Image / Button holders under Xvfb), `gtk_device_sync_wbtest.mbt` (hub scheme -> prefer-dark).
+
 ## 0.1.65
 
 - Fix (`HostGtk`): the root `GtkFixed` sits in an `EXTERNAL`-policy scrolled window, so content larger than the window is clipped instead of raising the window's minimum size. Before, the window grew, the layout viewport (the root allocation) grew with it and the next layout overflowed again: on X11 / Xvfb, where nothing caps the window, a Verx Studio window crept from 1440x900 to 1823x1368 in 6 s.

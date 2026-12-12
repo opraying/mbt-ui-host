@@ -13,6 +13,8 @@ import {
 // Values
 pub fn bind_surface_lifecycle(GtkSurface, on_relayout~ : () -> Unit) -> Unit
 
+pub fn gtk_has_symbol_icon(String) -> Bool
+
 pub fn mount_box_session(@Gtk.Box, window? : @Gtk.Window, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (GtkSurface) -> Unit) -> (GtkSurface, @UiHost.UiHostSession[Int32])
 
 pub fn mount_window_session(@Gtk.Window, device_hub? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, setup? : (GtkSurface) -> Unit) -> (GtkSurface, @UiHost.UiHostSession[Int32])

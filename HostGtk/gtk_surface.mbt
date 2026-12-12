@@ -5,8 +5,10 @@ priv enum GtkWidgetKind {
   WSeparator(@Gtk.Separator)
   WPopover(@Gtk.Button, @Gtk.Popover, @Gtk.Fixed)
   WLabel(@Gtk.Label)
-  WImage(@Gtk.Image)
-  WPicture(@Gtk.Picture)
+  /// `Icon`: holder box, theme image, symbol area (`icons_draw.mbt`)
+  WImage(@Gtk.Box, @Gtk.Image, @Gtk.DrawingArea)
+  /// `Image`: holder box, bitmap picture, symbol area
+  WPicture(@Gtk.Box, @Gtk.Picture, @Gtk.DrawingArea)
   WButton(@Gtk.Button)
   WRowButton(@Gtk.Button, @Gtk.Fixed)
   WCheckbox(@Gtk.CheckButton)
@@ -108,6 +110,7 @@ pub struct GtkSurface {
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv resize_subs : Array[@LinuxRuntime.Subscription]
   priv device_subs : Array[@LinuxRuntime.Subscription]
+  priv mut scheme_unsub : (() -> Unit)?
   priv mut closed : Bool
 }
 
@@ -148,8 +151,7 @@ fn GtkNode::outer_widget(self : GtkNode) -> @Gtk.Widget {
     WSeparator(sep) => sep.as_gtk_widget()
     WPopover(btn, _, _) => btn.as_gtk_widget()
     WLabel(lbl) => lbl.as_gtk_widget()
-    WImage(img) => img.as_gtk_widget()
-    WPicture(pic) => pic.as_gtk_widget()
+    WImage(holder, _, _) | WPicture(holder, _, _) => holder.as_gtk_widget()
     WButton(btn) => btn.as_gtk_widget()
     WRowButton(btn, _) => btn.as_gtk_widget()
     WCheckbox(cb) => cb.as_gtk_widget()
@@ -390,21 +392,20 @@ fn sync_button_chrome(
   title : String,
   symbol : String,
 ) -> Unit {
-  let icon_name = sf_symbol_to_icon_name(symbol)
-  if !icon_name.is_empty() && !title.is_empty() {
-    let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
-    row.set_halign(@Gtk.Align::Center)
-    let img = @Gtk.Image::new_from_icon_name(icon_name)
-    let lbl = @Gtk.Label::new(title)
-    row.append(img)
-    row.append(lbl)
-    btn.set_child(Some(row))
-  } else if !icon_name.is_empty() {
-    btn.set_child(None)
-    btn.set_icon_name(icon_name)
-  } else {
-    btn.set_child(None)
-    btn.set_label(title)
+  match gtk_symbol_chrome(btn.as_gtk_widget(), symbol) {
+    Some(icon) if !title.is_empty() => {
+      let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
+      row.set_halign(@Gtk.Align::Center)
+      let lbl = @Gtk.Label::new(title)
+      row.append(icon)
+      row.append(lbl)
+      btn.set_child(Some(row))
+    }
+    Some(icon) => btn.set_child(Some(icon))
+    None => {
+      btn.set_child(None)
+      btn.set_label(title)
+    }
   }
 }
 
@@ -414,21 +415,20 @@ fn sync_menu_button_chrome(
   title : String,
   symbol : String,
 ) -> Unit {
-  let icon_name = sf_symbol_to_icon_name(symbol)
-  if !icon_name.is_empty() && !title.is_empty() {
-    let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
-    let img = @Gtk.Image::new_from_icon_name(icon_name)
-    let lbl = @Gtk.Label::new(title)
-    row.append(img)
-    row.append(lbl)
-    mb.set_child(Some(row))
-  } else if !icon_name.is_empty() {
-    mb.set_child(None)
-    mb.set_icon_name(icon_name)
-  } else {
-    let lbl = @Gtk.Label::new(title)
-    lbl.set_halign(@Gtk.Align::Center)
-    mb.set_child(Some(lbl))
+  match gtk_symbol_chrome(mb.as_gtk_widget(), symbol) {
+    Some(icon) if !title.is_empty() => {
+      let row = @Gtk.Box::new(@Gtk.Orientation::Horizontal, 6)
+      let lbl = @Gtk.Label::new(title)
+      row.append(icon)
+      row.append(lbl)
+      mb.set_child(Some(row))
+    }
+    Some(icon) => mb.set_child(Some(icon))
+    None => {
+      let lbl = @Gtk.Label::new(title)
+      lbl.set_halign(@Gtk.Align::Center)
+      mb.set_child(Some(lbl))
+    }
   }
 }
 
@@ -618,6 +618,7 @@ pub fn GtkSurface::new(
     device_hub: None,
     resize_subs: [],
     device_subs: [],
+    scheme_unsub: None,
     closed: false,
   }
   surface.register_system_views()
@@ -637,6 +638,43 @@ pub fn GtkSurface::attach_device_hub(
   self.device_hub = Some(hub)
   self.sync_device_hub()
   self.bind_device_observers()
+  // A colour scheme the app picks (`hub.set_color_scheme`) styles GTK's own
+  // chrome too, so theme colours (`@theme_fg_color` behind `ColorToken`
+  // classes, symbol tints, entries, scrollbars) match the app's surfaces.
+  match self.scheme_unsub {
+    Some(unsub) => unsub()
+    None => ()
+  }
+  self.scheme_unsub = Some(
+    hub.on_color_scheme(fn(scheme) {
+      if !self.closed {
+        self.apply_color_scheme(scheme)
+      }
+    }),
+  )
+}
+
+///|
+/// Point GTK's `gtk-application-prefer-dark-theme` at `scheme` (no-op when
+/// it already matches; the resulting settings notification feeds the same
+/// scheme back into the hub, which ignores it).
+fn GtkSurface::apply_color_scheme(
+  self : GtkSurface,
+  scheme : @UiHostCore.ColorScheme,
+) -> Unit {
+  let settings = @Gtk.Settings::get_for_display(self.root_box.display())
+  let want = gtk_prefer_dark_for(scheme)
+  if settings.is_dark_mode() != want {
+    @LinuxRuntime.set_property_bool(
+      settings, "gtk-application-prefer-dark-theme", want,
+    )
+  }
+}
+
+///|
+/// `gtk-application-prefer-dark-theme` for an app colour scheme.
+fn gtk_prefer_dark_for(scheme : @UiHostCore.ColorScheme) -> Bool {
+  scheme is Dark
 }
 
 ///|
@@ -847,6 +885,11 @@ pub fn GtkSurface::close(self : GtkSurface) -> Unit {
     return
   }
   self.closed = true
+  match self.scheme_unsub {
+    Some(unsub) => unsub()
+    None => ()
+  }
+  self.scheme_unsub = None
   for sub in self.resize_subs {
     sub.cancel()
   }

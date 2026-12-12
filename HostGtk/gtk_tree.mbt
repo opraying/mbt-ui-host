@@ -39,12 +39,19 @@ fn GtkSurface::create_node(
       lbl.set_wrap_mode(@Pango.WrapMode::WordChar)
       WLabel(lbl)
     }
-    Icon => WImage(@Gtk.Image::new())
+    Icon => {
+      let img = @Gtk.Image::new()
+      let (holder, area) = gtk_symbol_holder(img.as_gtk_widget())
+      area.set_content_width(16)
+      area.set_content_height(16)
+      WImage(holder, img, area)
+    }
     Image => {
       let pic = @Gtk.Picture::new()
       pic.set_can_shrink(true)
       pic.set_content_fit(@Gtk.ContentFit::Contain)
-      WPicture(pic)
+      let (holder, area) = gtk_symbol_holder(pic.as_gtk_widget())
+      WPicture(holder, pic, area)
     }
     RefreshControl => {
       let sp = @Gtk.Spinner::new()

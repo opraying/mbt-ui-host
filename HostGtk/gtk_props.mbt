@@ -198,11 +198,15 @@ fn GtkSurface::apply_prop_to_node(
       )
     FontSize(sz) =>
       match node.widget {
-        WImage(img) =>
+        WImage(_, img, area) =>
           if sz > 0.0 {
             img.set_pixel_size(sz.to_int())
+            area.set_content_width(sz.ceil().to_int())
+            area.set_content_height(sz.ceil().to_int())
           } else {
             img.set_pixel_size(-1)
+            area.set_content_width(16)
+            area.set_content_height(16)
           }
         _ => ()
       }
@@ -357,7 +361,7 @@ fn GtkSurface::apply_prop_to_node(
     Symbol(sym) => {
       node.symbol = sym
       match node.widget {
-        WImage(img) => img.set_from_icon_name(sf_symbol_to_icon_name(sym))
+        WImage(_, img, area) => gtk_image_set_symbol(img, area, sym)
         WButton(btn) | WPopover(btn, _, _) =>
           sync_button_chrome(btn, node.title, node.symbol)
         WMenuButton(mb, _, _) =>
@@ -427,11 +431,14 @@ fn GtkSurface::apply_prop_to_node(
     }
     ImageSource(src) =>
       match node.widget {
-        WPicture(pic) =>
+        WPicture(_, pic, area) =>
           match src {
-            FilePath(p) =>
+            FilePath(p) => {
+              ignore(gtk_holder_show_symbol(pic.as_gtk_widget(), area, ""))
               pic.set_filename(if p.is_empty() { None } else { Some(p) })
+            }
             RawBytes(bytes) => {
+              ignore(gtk_holder_show_symbol(pic.as_gtk_widget(), area, ""))
               let tex : @Gdk.Texture? = Some(
                 @Gdk.Texture::new_from_bytes(bytes),
               ) catch {
@@ -442,17 +449,19 @@ fn GtkSurface::apply_prop_to_node(
                 None => pic.set_paintable(None)
               }
             }
-            Symbol(sym) => {
-              // Fall back to icon name lookup when available via theme.
-              ignore(sym)
-              pic.set_paintable(None)
-            }
+            Symbol(sym) =>
+              gtk_picture_set_symbol(
+                pic,
+                area,
+                sym,
+                node.frame_w.min(node.frame_h),
+              )
           }
         _ => ()
       }
     ImageFit(fit) =>
       match node.widget {
-        WPicture(pic) => {
+        WPicture(_, pic, _) => {
           let cf = match fit {
             Contain => @Gtk.ContentFit::Contain
             Cover => @Gtk.ContentFit::Cover

@@ -59,3 +59,28 @@ test "gtk_layout_direction_for and gtk_app_state_for map GTK state" {
     Background,
   )
 }
+
+///|
+test "an app colour scheme on the hub drives GTK prefer-dark" {
+  assert_true(gtk_prefer_dark_for(Dark))
+  assert_true(!gtk_prefer_dark_for(Light))
+  if !@Gtk.init_check() {
+    return
+  }
+  let win = @Gtk.Window::new()
+  let (surface, _session) = mount_window_session(win)
+  let hub = @UiHostCore.HostDeviceHub::new()
+  surface.attach_device_hub(hub)
+  let settings = @Gtk.Settings::get_for_display(surface.root_box.display())
+  assert_true(!settings.is_dark_mode())
+  hub.set_color_scheme(Dark)
+  assert_true(settings.is_dark_mode())
+  // The settings notification fed the same scheme back: still Dark.
+  assert_eq(hub.state().color_scheme, Dark)
+  hub.set_color_scheme(Light)
+  assert_true(!settings.is_dark_mode())
+  surface.close()
+  // Closed surfaces stop following the hub.
+  hub.set_color_scheme(Dark)
+  assert_true(!settings.is_dark_mode())
+}
