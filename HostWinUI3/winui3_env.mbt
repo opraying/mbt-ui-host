@@ -45,7 +45,13 @@ fn winui3_follow_os_theme(
 fn WinUI3Surface::refresh_scale(self : WinUI3Surface) -> Unit {
   let dpi = c_window_dpi(self.hwnd)
   if dpi > 0U {
-    self.scale = winui3_scale_for_dpi(dpi)
+    let next = winui3_scale_for_dpi(dpi)
+    if next != self.scale {
+      self.scale = next
+      for cb in self.scale_listeners {
+        cb(next)
+      }
+    }
   }
 }
 

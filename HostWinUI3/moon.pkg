@@ -1,10 +1,12 @@
 import {
+  "moonbitlang/core/math",
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/HostWin32",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
   "opraying/win32/Win32Runtime",
   "opraying/win32/Dwmapi",
   "opraying/win32/Shellapi",
@@ -18,8 +20,12 @@ import {
   "opraying/win32/Microsoft_UI_Xaml_Media",
 }
 
+import {
+  "moonbitlang/core/json",
+} for "wbtest"
+
 supported_targets = "native"
 
 options(
-  "native-stub": [ "winui3_brush.c" ],
+  "native-stub": [ "winui3_brush.c", "winui3_d2d.cpp" ],
 )

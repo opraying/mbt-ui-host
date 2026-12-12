@@ -321,6 +321,9 @@ pub struct WinUI3Surface {
   priv mut reduce_motion : Bool
   priv mut high_contrast : Bool
   priv env_listeners : Array[(Bool, Bool) -> Unit]
+  // DPI scale changes (`WM_DPICHANGED`, monitor moves): GPU canvases resize
+  // their swap chains.
+  priv scale_listeners : Array[(Double) -> Unit]
   priv mut on_closed : (() -> Unit)?
   priv testids : Map[String, Int32]
 }
@@ -616,6 +619,7 @@ pub fn WinUI3Surface::new(
     reduce_motion: @Win32Runtime.is_reduce_motion_enabled(),
     high_contrast: c_high_contrast() != 0,
     env_listeners: [],
+    scale_listeners: [],
     on_closed: None,
     testids: Map([]),
   }
@@ -843,6 +847,7 @@ pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   }
   self.window_cb_ids.clear()
   self.env_listeners.clear()
+  self.scale_listeners.clear()
   self.on_closed = None
   self.relayout_cb = None
   self.device_hub = None

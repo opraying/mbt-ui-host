@@ -109,15 +109,29 @@ emits `rendered(ops, w, h)` after a dirty repaint.
 | Dom | `register_canvas_view` | Canvas 2D |
 | HostTesting | `register_canvas_view` | headless recorder |
 | Gtk | host system view (`HostGtk/gtk_canvas.mbt`) | `GtkDrawingArea` + Cairo; text with PangoCairo (`y` is the baseline); `DrawBitmapRgba` and `rgba` with `cairo_image_surface`. `readback_rgba` is not supported |
-| WinUI 3, Win32 | `UiCanvas.canvas_placeholder_spec` | none yet: a label reading "Canvas unavailable on …" with the canvas's `width`/`height` as its size. Commands are accepted and report 0 ops; `stats` reports `backend: "<name>-unavailable"` |
+| WinUI 3 | host system view (`HostWinUI3/winui3_canvas.mbt`) | Direct2D 1.1 + DirectWrite into a `SwapChainPanel` (D3D11 device, DXGI composition swap chain sized in physical pixels with a `1/scale` matrix transform, so HiDPI is sharp and resize / DPI changes re-render). Text `y` is the alphabetic baseline. `stats` reports `backend: "winui3-d2d"`; `render_ms` returns the last frame's CPU time. Falls back per node to the placeholder when there is no D3D device. `readback_rgba` is not supported |
+| Win32 | `UiCanvas.canvas_placeholder_spec` | none yet: a label reading "Canvas unavailable on …" with the canvas's `width`/`height` as its size. Commands are accepted and report 0 ops; `stats` reports `backend: "<name>-unavailable"` |
 
 A session `define_view("canvas", …)` overrides the host view on every
 backend.
 
-Plan for a real Windows canvas: one Direct2D device context per canvas. On
-WinUI 3 it draws into a `SwapChainPanel` (DXGI swap chain through
-`ISwapChainPanelNative`). On Win32 it draws into a child HWND render target.
-HDB1 replay maps 1:1 to D2D (`FillRoundedRectangle`, `DrawEllipse`, arc
-segments via `ID2D1PathGeometry`, DirectWrite text, `CreateBitmap` for RGBA),
-and `readback_rgba` uses a CPU-readable bitmap copy. The `opraying/win32`
-`D2d1`/`Dwrite` bindings exist; the WinRT `SwapChainPanel` interop does not.
+WinUI 3 replays HDB1 in two steps: `plan_d2d_ops` (pure MoonBit, unit
+tested off Windows) flattens Save / Restore, transforms, alpha and clips into
+absolute-transform D2D ops; `winui3_d2d.cpp` draws them on one shared D2D
+device context into each panel's swap-chain back buffer (`PushLayer` clips,
+`PRIMITIVE_BLEND_COPY` for `ClearRect`, arcs as path geometry, bitmaps
+swizzled to premultiplied BGRA) and presents. Win32 (child HWND render target)
+is still the placeholder.
+
+## GPU surface (`ui:custom:gpu`)
+
+`UiGpu` defines the protocol (`surface_info`, `configure`, `present_rgba`,
+`clear`, `ready` / `resize` events, op `gpu:info`). AppKit / UIKit back it
+with a `CAMetalLayer`, Dom with a canvas. On WinUI 3
+`HostWinUI3.register_gpu_view(surface, session, on_surface_ready?,
+on_surface_resize?, on_surface_destroy?)` backs it with a `SwapChainPanel` +
+D3D11 swap chain: `present_rgba` uploads pixels straight into the back buffer,
+`present_batch` draws an HDB1 batch with Direct2D on the GPU, and `stats`
+reports `backend: "winui3-d3d11"`, the adapter, WARP, presents and present
+times. Surface callbacks fire when the physical pixel size changes (layout,
+window resize or DPI change).

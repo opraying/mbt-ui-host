@@ -1143,7 +1143,11 @@ fn WinUI3Surface::apply_visuals(
       (
         visuals.text.font_size,
         visuals.text.font_weight,
-        if visuals.text.color_explicit {
+        // Own (explicit) or inherited (`text-*` on an ancestor, alpha > 0)
+        // colour, exactly like AppKit: a label inside a `bg-primary
+        // text-primary-foreground` chip must not fall back to the theme
+        // foreground (dark text on the accent fill).
+        if visuals.text.color_explicit || visuals.text.color.a() > 0 {
           Some(visuals.text.color)
         } else {
           None

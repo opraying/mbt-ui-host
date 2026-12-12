@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.58
+
+- Feat (`HostWinUI3`): `ui:custom:canvas` is a real Direct2D canvas. Each canvas node is a `SwapChainPanel` with a DXGI composition swap chain (FLIP_SEQUENTIAL, premultiplied alpha, sized in physical pixels with a `1/scale` matrix transform) and one shared D3D11 (WARP fallback) + D2D 1.1 device context; HDB1 is planned in MoonBit (`plan_d2d_ops`: Save / Restore, transforms, alpha, rect / round-rect clips) and drawn in `winui3_d2d.cpp` (rects, round rects, lines, circles, arcs, DirectWrite text on the baseline, RGBA bitmaps, `ClearRect`). Resize and DPI changes re-render; `stats` reports `backend: "winui3-d2d"`, `render_ms` the last frame's CPU time. It replaces the 0.1.54 "Canvas unavailable" placeholder, which stays as the per-node fallback without a D3D device.
+- Feat (`HostWinUI3`): `register_gpu_view` backs the `UiGpu` `ui:custom:gpu` view with the same swap chain: `surface_info` / `configure` / `present_rgba` / `clear` / `stats`, `ready` / `resize` events and `gpu:info`, as on AppKit and Dom, plus `present_batch` (HDB1 drawn by Direct2D). `WinUI3GpuRegistry` exposes device / adapter / WARP and per-node present counts and times.
+- Fix (`HostWinUI3`): labels take an inherited text colour (`text-*` on an ancestor), like AppKit. A label in a `bg-primary text-primary-foreground` chip or button fell back to the theme foreground and drew dark text on the accent fill.
+- Feat (`HostWinUI3`): `WinUI3Surface` notifies scale listeners when the window DPI changes.
+
 ## 0.1.57
 
 - Feat (`HostMotionWinUI3`, new): WinUI 3 motion bridge. `WinUI3Motion::attach(surface)` registers `HostMotionOps[Int32]` on a `WinUI3Surface` (call it from the `setup` hook, before `host_ops()` is captured). Frame (FLIP), visual, presence enter / exit (retire) and matched-geometry transitions are sampled by `@MotionUi.SamplerBackend` (the same `MotionCurve` springs and timing curves as the Core Animation hosts) on the WinUI frame clock (`CompositionTarget.Rendering`, only while something animates) and written to XAML each frame: `Opacity`, `Position` + `AffineTransform` through the composition-backed `UIElement.TransformMatrix` facade (no layout pass), `Bounds` as `Width`/`Height`, and background / corner radius / border paint. Settled channels restore the model value, retiring nodes stop hit testing, and reduce motion (Windows "Animation effects" off) snaps. `stats()` reports animation counts plus `frames`, `samples`, `active` and `peak_active`; `set_speed` slows playback for inspection. Without it every `with_motion` / `with_presence` / `with_matched_geometry` transition snapped on Windows.
