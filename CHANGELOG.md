@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.56
+
+- Feat (`HostWinUI3`): `NativeKind::Image` is a real WinUI 3 `Image`. `ImageSource::RawBytes` (PNG / JPEG) and `FilePath` decode into a `Microsoft.UI.Xaml.Media.Imaging.BitmapImage` (`IBitmapSource::SetSource` over `CreateRandomAccessStreamOverStream`), `ImageSource::Symbol` renders the Segoe Fluent Icons glyph (tinted like `Icon`, sized to the frame), and `ImageFit` maps to `Image.Stretch`. Images fell into the generic empty `Border`, so `@UiNative.image` (e.g. Verx Studio's Live PNG preview and toolbar icons) rendered nothing on Windows.
+- Fix (`HostWin32`): the SF Symbol -> Segoe table maps `keyboard`, `network`, `rotate.3d`, `speedometer`, `recordingtape`, `checkmark.shield`, `waveform.path.ecg`, and `square.3.layers.3d`; an unmapped name on a WinUI 3 `Image` now draws nothing instead of the raw name as tofu in the icon font.
+
 ## 0.1.55
 
 - Fix (`HostUIKit`): scroll inertia, touch responsiveness, and deferred scroll parity with `HostAppKit`. `UIScrollView` is configured with `delaysContentTouches=false`, `canCancelContentTouches=true`, `directionalLockEnabled=true`, and `keyboardDismissMode=.interactive`; `didScroll` emissions are deduplicated; programmatic offsets queue in `pending_scrolls` and are re-applied in `commit()`; and layout flushes never overwrite `contentOffset` while the user is `tracking || dragging || decelerating`, so 2 Hz live snapshots and virtual lists no longer kill inertia and rubber-band bounce.

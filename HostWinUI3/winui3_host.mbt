@@ -280,6 +280,7 @@ fn WinUI3Surface::create_node(
           ),
         )
       }
+      Image => Ok(self.make_image_widget())
       Progress => {
         let raw = @Roapi.ro_activate_instance(
           "Microsoft.UI.Xaml.Controls.ProgressBar",
@@ -959,6 +960,13 @@ fn WinUI3Surface::set_prop(
         self.testids[tid] = id
       }
     }
+    ImageSource(src) => self.set_image_source(node, src)
+    ImageFit(fit) =>
+      match node.widget {
+        WImage(_, image, _) =>
+          ignore(c_image_set_stretch(image.raw(), winui3_image_stretch(fit)))
+        _ => ()
+      }
     CustomProp(key, val) =>
       match winui3_secure_prop(key, val) {
         Some(secure) => self.set_field_secure(id, node, secure)
@@ -1165,7 +1173,8 @@ fn WinUI3Surface::apply_visuals(
         | WScroll(b, _, _, _)
         | WLabel(_, b)
         | WSegmented(b, _, _)
-        | WEmpty(b) => {
+        | WEmpty(b)
+        | WImage(b, _, _) => {
           if had_radii &&
             node.styled_radii is None &&
             node.corner_radius is None &&
@@ -1330,7 +1339,7 @@ fn WinUI3Surface::apply_visual_text(
         self.apply_semantic_color(node)
       }
     }
-    WIcon(_) =>
+    WIcon(_) | WImage(_, _, _) =>
       if node.visual_fg != color {
         node.visual_fg = color
         self.apply_semantic_color(node)
@@ -1544,9 +1553,13 @@ fn WinUI3Surface::set_frame(
       WContainer(b, _)
       | WScroll(b, _, _, _)
       | WSegmented(b, _, _)
-      | WLabel(_, b) => self.apply_clamped_corner_radius(node, b)
+      | WLabel(_, b)
+      | WImage(b, _, _) => self.apply_clamped_corner_radius(node, b)
       _ => ()
     }
+  }
+  if node.widget is WImage(_, _, _) {
+    self.sync_image_glyph_size(node)
   }
 }
 

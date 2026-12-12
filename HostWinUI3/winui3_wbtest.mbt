@@ -29,3 +29,34 @@ test "WinUI3Surface::define_view and host_ops custom_views signature type-checks
   }
   ignore(register_and_extract)
 }
+
+///|
+test "winui3 image: ImageFit -> Image.Stretch and symbol vs bitmap sources" {
+  assert_eq(winui3_image_stretch(Contain), 2)
+  assert_eq(winui3_image_stretch(Cover), 3)
+  assert_eq(winui3_image_stretch(Fill), 1)
+  assert_eq(winui3_image_stretch(Center), 0)
+  let png = Bytes::from_array([b'\x89', b'P', b'N', b'G'])
+  assert_eq(winui3_image_glyph(RawBytes(png), true), None)
+  assert_eq(winui3_image_glyph(FilePath("C:/shot.png"), true), None)
+  let (glyph, fallback) = @HostWin32.sf_symbol_to_segoe_pair("gearshape")
+  assert_eq(winui3_image_glyph(Symbol("gearshape"), true), Some(glyph))
+  assert_eq(winui3_image_glyph(Symbol("gearshape"), false), Some(fallback))
+  // Studio workspace / panel symbols are mapped (no tofu on the tab bar).
+  for sym in ["speedometer", "recordingtape", "square.3.layers.3d", "network"] {
+    let (g, _) = @HostWin32.sf_symbol_to_segoe_pair(sym)
+    assert_true(g != sym)
+    assert_eq(winui3_image_glyph(Symbol(sym), true), Some(g))
+  }
+  assert_eq(winui3_image_glyph(Symbol("no.such.symbol"), true), Some(""))
+}
+
+///|
+test "winui3 image c stubs are host-safe off Windows (E_NOTIMPL)" {
+  let png = Bytes::from_array([b'\x89', b'P', b'N', b'G'])
+  let hr = c_image_set_bytes(0UL, 0UL, png, png.length())
+  assert_true(hr < 0)
+  assert_true(c_image_set_file(0UL, 0UL, "C:/x.png", 8) < 0)
+  assert_true(c_image_clear(0UL) < 0)
+  assert_true(c_image_set_stretch(0UL, 2) < 0)
+}

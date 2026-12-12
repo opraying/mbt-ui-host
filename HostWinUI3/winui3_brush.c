@@ -10,6 +10,7 @@
  *   - Window environment hook: a comctl32 subclass on the WinUI HWND forwards
  *     WM_SETTINGCHANGE / WM_THEMECHANGED / WM_SYSCOLORCHANGE / WM_DPICHANGED
  *   - GetDpiForWindow, SPI_GETHIGHCONTRAST and local-date FILETIME helpers
+ *   - Image: BitmapImage.SetSource from PNG/JPEG bytes or a file stream, Stretch
  */
 #include <moonbit.h>
 #include <stdint.h>
@@ -358,6 +359,108 @@ int32_t uin_winui3_ticks_local_ymd(int64_t ticks) {
   if (!SystemTimeToTzSpecificLocalTime(NULL, &ut, &lt)) lt = ut;
   return (int32_t)lt.wYear * 10000 + (int32_t)lt.wMonth * 100 + (int32_t)lt.wDay;
 }
+
+/* ---- Image: Microsoft.UI.Xaml.Controls.Image + Media.Imaging.BitmapImage ----
+ * PNG/JPEG bytes (SHCreateMemStream) or a file (SHCreateStreamOnFileEx) are
+ * wrapped as a Windows.Storage.Streams.IRandomAccessStream
+ * (CreateRandomAccessStreamOverStream) and decoded by
+ * IBitmapSource::SetSource, then assigned through IImage::put_Source.
+ * IIDs / vtable slots are WinMD-verified (Microsoft.UI.Xaml.winmd). */
+#include <objbase.h>
+#include <shlwapi.h>
+#include <shcore.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "shcore.lib")
+#endif
+
+static const GUID kIidWinUiIImage = {0x220D3D8D, 0x66DE, 0x53A1, {0xA2,0x15,0xBA,0x9C,0x16,0x55,0x65,0xAB}};
+static const GUID kIidWinUiIBitmapSource = {0x8424269D, 0x9B82, 0x534F, {0x8F,0xEA,0xAF,0x5B,0x5E,0xF9,0x6B,0xF2}};
+static const GUID kIidWinUiIImageSource = {0x6C2038F6, 0xD6D5, 0x55E9, {0x9B,0x9E,0x08,0x2F,0x12,0xDB,0xFF,0x60}};
+static const GUID kIidIRandomAccessStream = {0x905A0FE1, 0xBC53, 0x11DF, {0x8C,0x49,0x00,0x1E,0x4F,0xC6,0x86,0xDA}};
+
+typedef HRESULT (STDMETHODCALLTYPE *winui3_pfn_qi)(void *, const GUID *, void **);
+typedef ULONG (STDMETHODCALLTYPE *winui3_pfn_release)(void *);
+typedef HRESULT (STDMETHODCALLTYPE *winui3_pfn_ptr_arg)(void *, void *);
+typedef HRESULT (STDMETHODCALLTYPE *winui3_pfn_i32_arg)(void *, int32_t);
+
+static HRESULT winui3_com_qi(void *obj, const GUID *iid, void **out) {
+  *out = NULL;
+  if (!obj) return E_POINTER;
+  return ((winui3_pfn_qi)(*(void ***)obj)[0])(obj, iid, out);
+}
+
+static void winui3_com_release(void *obj) {
+  if (obj) ((winui3_pfn_release)(*(void ***)obj)[2])(obj);
+}
+
+/* IImage::put_Source (slot 7) with `source` (an IImageSource or NULL). */
+static HRESULT winui3_image_put_source(void *image, void *source) {
+  void *img = NULL;
+  HRESULT hr = winui3_com_qi(image, &kIidWinUiIImage, &img);
+  if (SUCCEEDED(hr)) hr = ((winui3_pfn_ptr_arg)(*(void ***)img)[7])(img, source);
+  winui3_com_release(img);
+  return hr;
+}
+
+static HRESULT winui3_image_set_from_istream(void *image, void *bitmap, IStream *stm) {
+  void *ras = NULL, *bs = NULL, *isrc = NULL;
+  HRESULT hr = CreateRandomAccessStreamOverStream(stm, BSOS_DEFAULT, &kIidIRandomAccessStream, &ras);
+  if (SUCCEEDED(hr)) hr = winui3_com_qi(bitmap, &kIidWinUiIBitmapSource, &bs);
+  /* IBitmapSource::SetSource(IRandomAccessStream) is slot 8. */
+  if (SUCCEEDED(hr)) hr = ((winui3_pfn_ptr_arg)(*(void ***)bs)[8])(bs, ras);
+  if (SUCCEEDED(hr)) hr = winui3_com_qi(bitmap, &kIidWinUiIImageSource, &isrc);
+  if (SUCCEEDED(hr)) hr = winui3_image_put_source(image, isrc);
+  winui3_com_release(isrc);
+  winui3_com_release(bs);
+  winui3_com_release(ras);
+  return hr;
+}
+
+int32_t uin_winui3_image_set_bytes(uint64_t image_raw, uint64_t bitmap_raw,
+                                   moonbit_bytes_t data, int32_t len) {
+  void *image = (void *)(uintptr_t)image_raw;
+  void *bitmap = (void *)(uintptr_t)bitmap_raw;
+  if (!image || !bitmap || !data || len <= 0) return (int32_t)E_INVALIDARG;
+  IStream *stm = SHCreateMemStream((const BYTE *)data, (UINT)len);
+  if (!stm) return (int32_t)E_OUTOFMEMORY;
+  HRESULT hr = winui3_image_set_from_istream(image, bitmap, stm);
+  stm->lpVtbl->Release(stm);
+  return (int32_t)hr;
+}
+
+int32_t uin_winui3_image_set_file(uint64_t image_raw, uint64_t bitmap_raw,
+                                  moonbit_string_t path, int32_t len) {
+  void *image = (void *)(uintptr_t)image_raw;
+  void *bitmap = (void *)(uintptr_t)bitmap_raw;
+  if (!image || !bitmap || !path || len <= 0 || len > 32767) return (int32_t)E_INVALIDARG;
+  wchar_t *wpath = (wchar_t *)malloc(((size_t)len + 1) * sizeof(wchar_t));
+  if (!wpath) return (int32_t)E_OUTOFMEMORY;
+  memcpy(wpath, path, (size_t)len * sizeof(wchar_t));
+  wpath[len] = 0;
+  IStream *stm = NULL;
+  HRESULT hr = SHCreateStreamOnFileEx(wpath, STGM_READ | STGM_SHARE_DENY_WRITE,
+                                      FILE_ATTRIBUTE_NORMAL, FALSE, NULL, &stm);
+  free(wpath);
+  if (FAILED(hr)) return (int32_t)hr;
+  hr = winui3_image_set_from_istream(image, bitmap, stm);
+  stm->lpVtbl->Release(stm);
+  return (int32_t)hr;
+}
+
+int32_t uin_winui3_image_clear(uint64_t image_raw) {
+  return (int32_t)winui3_image_put_source((void *)(uintptr_t)image_raw, NULL);
+}
+
+/* IImage::put_Stretch (slot 9): None 0, Fill 1, Uniform 2, UniformToFill 3. */
+int32_t uin_winui3_image_set_stretch(uint64_t image_raw, int32_t stretch) {
+  void *img = NULL;
+  HRESULT hr = winui3_com_qi((void *)(uintptr_t)image_raw, &kIidWinUiIImage, &img);
+  if (SUCCEEDED(hr)) hr = ((winui3_pfn_i32_arg)(*(void ***)img)[9])(img, stretch);
+  winui3_com_release(img);
+  return (int32_t)hr;
+}
+
 #else
 void uin_winui3_scb_set_color(uint64_t scb_raw, uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
   (void)scb_raw; (void)a; (void)r; (void)g; (void)b;
@@ -395,4 +498,21 @@ int64_t uin_winui3_local_noon_ticks(int32_t y, int32_t m, int32_t d) {
   (void)y; (void)m; (void)d; return 0;
 }
 int32_t uin_winui3_ticks_local_ymd(int64_t ticks) { (void)ticks; return 0; }
+/* Image: no XAML off Windows (E_NOTIMPL). */
+int32_t uin_winui3_image_set_bytes(uint64_t image_raw, uint64_t bitmap_raw,
+                                   moonbit_bytes_t data, int32_t len) {
+  (void)image_raw; (void)bitmap_raw; (void)data; (void)len;
+  return (int32_t)0x80004001;
+}
+int32_t uin_winui3_image_set_file(uint64_t image_raw, uint64_t bitmap_raw,
+                                  moonbit_string_t path, int32_t len) {
+  (void)image_raw; (void)bitmap_raw; (void)path; (void)len;
+  return (int32_t)0x80004001;
+}
+int32_t uin_winui3_image_clear(uint64_t image_raw) { (void)image_raw; return (int32_t)0x80004001; }
+int32_t uin_winui3_image_set_stretch(uint64_t image_raw, int32_t stretch) {
+  (void)image_raw; (void)stretch;
+  return (int32_t)0x80004001;
+}
+
 #endif

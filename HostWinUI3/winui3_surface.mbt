@@ -179,6 +179,11 @@ priv enum WinUI3Widget {
   WSlider(@Microsoft_UI_Xaml_Controls_Primitives.IRangeBase)
   WProgress(@Microsoft_UI_Xaml_Controls_Primitives.IRangeBase)
   WEmpty(@Microsoft_UI_Xaml_Controls.IBorder)
+  WImage(
+    @Microsoft_UI_Xaml_Controls.IBorder,
+    @Win32Runtime.ComPtr,
+    @Microsoft_UI_Xaml_Controls.ITextBlock,
+  ) // outer Border hosting the XAML Image (bitmap sources) or a Segoe glyph TextBlock (Symbol)
   WNative(@Win32Runtime.ComPtr) // native system view control (outer element)
 }
 
@@ -920,7 +925,7 @@ fn WinUI3Surface::apply_semantic_surface(
 ) -> Unit {
   let border_opt : @Microsoft_UI_Xaml_Controls.IBorder? = match node.widget {
     WContainer(b, _) | WScroll(b, _, _, _) | WSegmented(b, _, _) => Some(b)
-    WDivider(b) | WEmpty(b) | WLabel(_, b) => Some(b)
+    WDivider(b) | WEmpty(b) | WLabel(_, b) | WImage(b, _, _) => Some(b)
     _ => None
   }
   guard border_opt is Some(border) else { return }
@@ -1011,7 +1016,7 @@ fn WinUI3Surface::apply_semantic_color(
   node : WinUI3Node,
 ) -> Unit {
   let tb_opt : @Microsoft_UI_Xaml_Controls.ITextBlock? = match node.widget {
-    WLabel(tb, _) | WIcon(tb) => Some(tb)
+    WLabel(tb, _) | WIcon(tb) | WImage(_, _, tb) => Some(tb)
     _ => None
   }
   guard tb_opt is Some(tb) else { return }
