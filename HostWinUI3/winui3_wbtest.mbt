@@ -52,6 +52,17 @@ test "winui3 image: ImageFit -> Image.Stretch and symbol vs bitmap sources" {
 }
 
 ///|
+test "winui3 motion presentation helpers are host-safe off Windows" {
+  // TransformMatrix facade: null element -> failure HRESULT, never a crash.
+  assert_true(c_set_transform_matrix(0UL, 1.0, 0.0, 0.0, 1.0, 5.0, 6.0) < 0)
+  assert_eq(winui3_unit_byte(0.0), b'\x00')
+  assert_eq(winui3_unit_byte(1.0), b'\xFF')
+  assert_eq(winui3_unit_byte(0.5), b'\x80')
+  assert_eq(winui3_unit_byte(-3.0), b'\x00')
+  assert_eq(winui3_unit_byte(7.0), b'\xFF')
+}
+
+///|
 test "winui3 image c stubs are host-safe off Windows (E_NOTIMPL)" {
   let png = Bytes::from_array([b'\x89', b'P', b'N', b'G'])
   let hr = c_image_set_bytes(0UL, 0UL, png, png.length())

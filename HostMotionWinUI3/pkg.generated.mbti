@@ -1,0 +1,62 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostMotionWinUI3"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/motion/MotionCurve",
+  "opraying/motion/MotionUi",
+  "opraying/ui-host/HostWinUI3",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+pub fn curve_of_transition(@UiHostCore.AnimTransition) -> @MotionCurve.Curve
+
+pub fn surface_target(@HostWinUI3.WinUI3Surface) -> WinUI3MotionTarget
+
+// Errors
+
+// Types and methods
+pub struct WinUI3Motion {
+  surface : @HostWinUI3.WinUI3Surface?
+  backend : @MotionUi.SamplerBackend
+  // private fields
+}
+pub fn WinUI3Motion::active_keyframe_animation(Self, Int32) -> String?
+pub fn WinUI3Motion::advance(Self, Double) -> Bool
+pub fn WinUI3Motion::attach(@HostWinUI3.WinUI3Surface) -> Self
+pub fn WinUI3Motion::has_active(Self) -> Bool
+pub fn WinUI3Motion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
+pub fn WinUI3Motion::new(WinUI3MotionTarget) -> Self
+pub fn WinUI3Motion::set_speed(Self, Double) -> Unit
+pub fn WinUI3Motion::speed(Self) -> Double
+pub fn WinUI3Motion::stats(Self) -> WinUI3MotionStats
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WinUI3MotionStats {
+  frame_anims : Int32
+  visual_anims : Int32
+  enter_anims : Int32
+  retire_anims : Int32
+  frames : Int32
+  samples : Int32
+  active : Int32
+  peak_active : Int32
+}
+pub impl Show for WinUI3MotionStats
+
+pub(all) struct WinUI3MotionTarget {
+  model_frame : (Int32) -> (Double, Double, Double, Double)?
+  set_opacity : (Int32, Double?) -> Unit
+  set_transform : (Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
+  set_size : (Int32, (Double, Double)?) -> Unit
+  set_paint : (Int32, (Double, Double, Double, Double)?, Double?, Double?, (Double, Double, Double, Double)?) -> Unit
+  reset_paint : (Int32) -> Unit
+  set_interactive : (Int32, Bool) -> Unit
+  request_frame : ((Double) -> Unit) -> Unit
+  reduce_motion : () -> Bool
+}
+
+// Type aliases
+
+// Traits

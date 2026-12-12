@@ -1128,7 +1128,8 @@ fn WinUI3Surface::apply_visuals(
   ) catch {
     _ => ()
   }
-  node.outer.set_opacity(visuals.view.opacity.max(0.0).min(1.0)) catch {
+  node.visual_opacity = visuals.view.opacity.max(0.0).min(1.0)
+  node.outer.set_opacity(node.visual_opacity) catch {
     _ => ()
   }
   // Text: size / weight for every text-bearing node, colour when explicit

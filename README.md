@@ -11,7 +11,7 @@ No dependency on `opraying/ui`, `opraying/ui-kit`, or a JS VM. Shared by `oprayi
 | `UiHostCore/` | Framework-neutral `HostOps`, `HostMotionOps`, `HostDeviceHub`, gestures, `AnimValue` (`native+js`) |
 | `UiHost/` | `UiHostSession[Node]` combining retained tree, `@FabricStyle.StyleEngine`, `@Taffy.LayoutTree`, input, and `FrameProfiler` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | 7 platform backends |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/` | Compositor motion bridges over `opraying/motion` |
+| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/` | Compositor motion bridges over `opraying/motion` |
 | `UiGuest/` | Engine-neutral guest UI contract (`GuestUi`, `HostGuestUi`, `ComponentHost`) over `opraying/host-value` (`native+js`) |
 | `HostTesting/` | Headless in-memory host (`native+js`) |
 

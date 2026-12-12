@@ -11,6 +11,7 @@
  *     WM_SETTINGCHANGE / WM_THEMECHANGED / WM_SYSCOLORCHANGE / WM_DPICHANGED
  *   - GetDpiForWindow, SPI_GETHIGHCONTRAST and local-date FILETIME helpers
  *   - Image: BitmapImage.SetSource from PNG/JPEG bytes or a file stream, Stretch
+ *   - Motion presentation: UIElement.TransformMatrix (Matrix4x4) facade
  */
 #include <moonbit.h>
 #include <stdint.h>
@@ -461,6 +462,28 @@ int32_t uin_winui3_image_set_stretch(uint64_t image_raw, int32_t stretch) {
   return (int32_t)hr;
 }
 
+/* ---- Motion presentation: UIElement.TransformMatrix facade ----
+ * IUIElement::put_TransformMatrix is WinMD-verified vtable slot 102
+ * (Windows.Foundation.Numerics.Matrix4x4, row-vector convention). The 2D
+ * affine x' = a x + c y + e, y' = b x + d y + f maps to M11 = a, M12 = b,
+ * M21 = c, M22 = d, M41 = e, M42 = f. Composition-backed: no layout pass. */
+typedef struct { float m[16]; } WinUiMatrix4x4;
+
+int32_t uin_winui3_set_transform_matrix(uint64_t el_raw, double a, double b, double c,
+                                        double d, double e, double f) {
+  void *el = (void *)(uintptr_t)el_raw;
+  if (!el) return (int32_t)E_POINTER;
+  WinUiMatrix4x4 mx;
+  memset(&mx, 0, sizeof(mx));
+  mx.m[0] = (float)a;  mx.m[1] = (float)b;
+  mx.m[4] = (float)c;  mx.m[5] = (float)d;
+  mx.m[10] = 1.0f;
+  mx.m[12] = (float)e; mx.m[13] = (float)f;
+  mx.m[15] = 1.0f;
+  typedef HRESULT (STDMETHODCALLTYPE *pfn_put_matrix)(void *, WinUiMatrix4x4);
+  return (int32_t)((pfn_put_matrix)(*(void ***)el)[102])(el, mx);
+}
+
 #else
 void uin_winui3_scb_set_color(uint64_t scb_raw, uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
   (void)scb_raw; (void)a; (void)r; (void)g; (void)b;
@@ -510,6 +533,11 @@ int32_t uin_winui3_image_set_file(uint64_t image_raw, uint64_t bitmap_raw,
   return (int32_t)0x80004001;
 }
 int32_t uin_winui3_image_clear(uint64_t image_raw) { (void)image_raw; return (int32_t)0x80004001; }
+int32_t uin_winui3_set_transform_matrix(uint64_t el_raw, double a, double b, double c,
+                                        double d, double e, double f) {
+  (void)el_raw; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+  return (int32_t)0x80004001;
+}
 int32_t uin_winui3_image_set_stretch(uint64_t image_raw, int32_t stretch) {
   (void)image_raw; (void)stretch;
   return (int32_t)0x80004001;

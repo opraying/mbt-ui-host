@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.57
+
+- Feat (`HostMotionWinUI3`, new): WinUI 3 motion bridge. `WinUI3Motion::attach(surface)` registers `HostMotionOps[Int32]` on a `WinUI3Surface` (call it from the `setup` hook, before `host_ops()` is captured). Frame (FLIP), visual, presence enter / exit (retire) and matched-geometry transitions are sampled by `@MotionUi.SamplerBackend` (the same `MotionCurve` springs and timing curves as the Core Animation hosts) on the WinUI frame clock (`CompositionTarget.Rendering`, only while something animates) and written to XAML each frame: `Opacity`, `Position` + `AffineTransform` through the composition-backed `UIElement.TransformMatrix` facade (no layout pass), `Bounds` as `Width`/`Height`, and background / corner radius / border paint. Settled channels restore the model value, retiring nodes stop hit testing, and reduce motion (Windows "Animation effects" off) snaps. `stats()` reports animation counts plus `frames`, `samples`, `active` and `peak_active`; `set_speed` slows playback for inspection. Without it every `with_motion` / `with_presence` / `with_matched_geometry` transition snapped on Windows.
+- Feat (`HostWinUI3`): presentation API for motion backends: `model_frame_of`, `reduce_motion`, `set_presentation_opacity` / `_transform` / `_size` / `_paint` / `_interactive` and `reset_presentation_paint`. `apply_visuals` keeps the model opacity so a presence fade restores it instead of forcing `1.0`.
+
 ## 0.1.56
 
 - Feat (`HostWinUI3`): `NativeKind::Image` is a real WinUI 3 `Image`. `ImageSource::RawBytes` (PNG / JPEG) and `FilePath` decode into a `Microsoft.UI.Xaml.Media.Imaging.BitmapImage` (`IBitmapSource::SetSource` over `CreateRandomAccessStreamOverStream`), `ImageSource::Symbol` renders the Segoe Fluent Icons glyph (tinted like `Icon`, sized to the frame), and `ImageFit` maps to `Image.Stretch`. Images fell into the generic empty `Border`, so `@UiNative.image` (e.g. Verx Studio's Live PNG preview and toolbar icons) rendered nothing on Windows.

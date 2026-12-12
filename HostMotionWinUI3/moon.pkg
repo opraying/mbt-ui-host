@@ -1,0 +1,17 @@
+import {
+  "opraying/motion/MotionCore",
+  "opraying/motion/MotionCurve",
+  "opraying/motion/MotionLower",
+  "opraying/motion/MotionUi",
+  "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostMotionCommon",
+  "opraying/ui-host/HostWinUI3",
+  "opraying/taffy/Taffy",
+}
+
+import {
+  "opraying/ui-host/UiHost",
+  "opraying/ui-host/HostTesting",
+} for "test"
+
+supported_targets = "native"

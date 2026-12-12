@@ -227,6 +227,8 @@ priv struct WinUI3Node {
   mut secure : Bool
   mut secure_box : @Win32Runtime.ComPtr? // IPasswordBox
   mut testid : String
+  // Model opacity from the last `apply_visuals` (motion presentation restores it).
+  mut visual_opacity : Double
 }
 
 ///|
@@ -285,6 +287,7 @@ fn new_winui3_node(
     secure: false,
     secure_box: None,
     testid: "",
+    visual_opacity: 1.0,
   }
 }
 

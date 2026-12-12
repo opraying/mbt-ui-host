@@ -29,12 +29,20 @@ pub fn WinUI3Surface::dpi_scale(Self) -> Double
 pub fn WinUI3Surface::frame_clock(Self) -> String
 pub fn WinUI3Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn WinUI3Surface::is_dark_mode(Self) -> Bool
+pub fn WinUI3Surface::model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
 pub fn WinUI3Surface::new(@Microsoft_UI_Xaml.IWindow, width? : Double, height? : Double, dark? : Bool) -> Self raise @Win32Runtime.Win32Failure
 pub fn WinUI3Surface::node_by_testid(Self, String) -> Int32?
+pub fn WinUI3Surface::reduce_motion(Self) -> Bool
 pub fn WinUI3Surface::request_frame(Self, (Double) -> Unit) -> Unit
+pub fn WinUI3Surface::reset_presentation_paint(Self, Int32) -> Unit
 pub fn WinUI3Surface::set_dark_theme(Self, Bool) -> Unit
 pub fn WinUI3Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn WinUI3Surface::set_on_closed(Self, (() -> Unit)?) -> Unit
+pub fn WinUI3Surface::set_presentation_interactive(Self, Int32, Bool) -> Unit
+pub fn WinUI3Surface::set_presentation_opacity(Self, Int32, Double?) -> Unit
+pub fn WinUI3Surface::set_presentation_paint(Self, Int32, background? : (Double, Double, Double, Double), corner_radius? : Double, border_width? : Double, border_color? : (Double, Double, Double, Double)) -> Unit
+pub fn WinUI3Surface::set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
+pub fn WinUI3Surface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn WinUI3Surface::set_relayout_callback(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn WinUI3Surface::snapshot_json(Self) -> @json.Json
