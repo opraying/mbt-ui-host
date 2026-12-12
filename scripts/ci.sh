@@ -46,6 +46,6 @@ echo "==> [test] native debug"
 MBT_TARGET=macos moon test --target native "${native_pkgs[@]}"
 
 echo "==> [test] js debug"
-MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest HostTesting HostDom HostMotionCommon HostMotionDom HostMotionSampler
+MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest HostTesting HostDom HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler
 
 echo "ui-host ci: PASS"

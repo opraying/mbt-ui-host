@@ -19,8 +19,10 @@ extern "js" fn dom_canvas_prepare_2d_js(
   #|  if (!el || typeof el.getContext !== "function") return null;
   #|  el.width = pw;
   #|  el.height = ph;
+  #|  if (el.__uhCtx === "webgpu") return null;
   #|  const ctx = el.getContext("2d");
   #|  if (!ctx) return null;
+  #|  el.__uhCtx = "2d";
   #|  if (typeof ctx.setTransform === "function") ctx.setTransform(scale, 0, 0, scale, 0, 0);
   #|  if (typeof ctx.clearRect === "function") ctx.clearRect(0, 0, pw, ph);
   #|  return ctx;
@@ -29,7 +31,7 @@ extern "js" fn dom_canvas_prepare_2d_js(
 ///|
 extern "js" fn dom_canvas_clear_js(el : @JsRuntime.Any) -> Unit =
   #|(el) => {
-  #|  if (!el || typeof el.getContext !== "function") return;
+  #|  if (!el || typeof el.getContext !== "function" || el.__uhCtx !== "2d") return;
   #|  const ctx = el.getContext("2d");
   #|  if (ctx && typeof ctx.clearRect === "function") {
   #|    if (typeof ctx.setTransform === "function") ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -248,31 +250,6 @@ extern "js" fn dom_canvas_put_rgba_js(
   #|}
 
 ///|
-extern "js" fn dom_canvas_readback_rgba_js(
-  el : @JsRuntime.Any,
-  pw : Int32,
-  ph : Int32,
-) -> @JsRuntime.Any =
-  #|(el, pw, ph) => {
-  #|  if (!el || typeof el.getContext !== "function") return null;
-  #|  const ctx = el.getContext("2d");
-  #|  if (!ctx || typeof ctx.getImageData !== "function") return null;
-  #|  const img = ctx.getImageData(0, 0, pw, ph);
-  #|  return img && img.data ? img.data : null;
-  #|}
-
-///|
-extern "js" fn dom_canvas_array_len_js(arr : @JsRuntime.Any) -> Int32 =
-  #|(arr) => (arr && typeof arr.length === "number" ? arr.length : 0)
-
-///|
-extern "js" fn dom_canvas_array_at_js(
-  arr : @JsRuntime.Any,
-  idx : Int32,
-) -> Int32 =
-  #|(arr, idx) => (arr[idx] | 0)
-
-///|
 fn replay_hdb1_on_dom_2d(
   ctx : @JsRuntime.Any,
   cmds : Array[@UiCanvas.DrawBatchCmd],
@@ -412,6 +389,10 @@ fn replay_hdb1_on_dom_2d(
 ///|
 priv struct DomCanvasState {
   el : @Dom.Element
+  id : Int32
+  key : Int32
+  mut backend : String
+  stats : DomBatchStats
   mut batch : Bytes?
   mut rgba : Bytes?
   mut rgba_w : Int32
@@ -428,9 +409,13 @@ priv struct DomCanvasState {
 }
 
 ///|
-fn DomCanvasState::new(el : @Dom.Element) -> DomCanvasState {
+fn DomCanvasState::new(el : @Dom.Element, id : Int32) -> DomCanvasState {
   {
     el,
+    id,
+    key: dom_canvas_register_key(el),
+    backend: @UiGpu.GPU_BACKEND_NATIVE,
+    stats: DomBatchStats::new(),
     batch: None,
     rgba: None,
     rgba_w: 0,
@@ -470,18 +455,29 @@ fn dom_canvas_paint(st : DomCanvasState, emit_event : Bool) -> Int32 {
   let scale = dom_canvas_scale(st)
   let pw = (w * scale).round().to_int().max(1)
   let ph = (h * scale).round().to_int().max(1)
-  let ctx = dom_canvas_prepare_2d_js(st.el.as_any(), pw, ph, scale)
-  if @JsRuntime.is_nullish(ctx) {
-    return 0
-  }
   let mut ops = 0
   match st.batch {
     Some(hdb1) =>
-      match @UiCanvas.draw_batch_decode(hdb1) {
-        Some(cmds) => ops = replay_hdb1_on_dom_2d(ctx, cmds)
-        None => ()
+      match
+        dom_present_hdb1(
+          st.el,
+          st.key,
+          st.id,
+          st.backend,
+          w,
+          h,
+          scale,
+          hdb1,
+          st.stats,
+        ) {
+        Ok(frame) => ops = frame.ops
+        Err(_) => return 0
       }
-    None =>
+    None => {
+      let ctx = dom_canvas_prepare_2d_js(st.el.as_any(), pw, ph, scale)
+      if @JsRuntime.is_nullish(ctx) {
+        return 0
+      }
       match st.rgba {
         Some(bs) => {
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
@@ -491,6 +487,7 @@ fn dom_canvas_paint(st : DomCanvasState, emit_event : Bool) -> Int32 {
         }
         None => dom_canvas_clear_js(st.el.as_any())
       }
+    }
   }
   st.dirty = false
   st.last_ops = ops
@@ -519,7 +516,7 @@ pub fn register_canvas_view(
       create=fn() {
         let el = create_el_or_abort(surface.doc, "canvas")
         let id = surface.register_view(el)
-        states[id] = DomCanvasState::new(el)
+        states[id] = DomCanvasState::new(el, id)
         id
       },
       attach=fn(id, emit) {
@@ -573,6 +570,13 @@ pub fn register_canvas_view(
             st.last_ops = 0
             st.dirty = true
           }
+          CustomProp("backend", Str(s)) => {
+            let b = @UiGpu.normalize_gpu_backend(s)
+            if b != st.backend {
+              st.backend = b
+              st.dirty = true
+            }
+          }
           _ => ()
         }
       },
@@ -597,6 +601,10 @@ pub fn register_canvas_view(
           }
           "scale" => {
             st.scale_override = 0.0
+            st.dirty = true
+          }
+          "backend" => {
+            st.backend = @UiGpu.GPU_BACKEND_NATIVE
             st.dirty = true
           }
           _ => ()
@@ -650,18 +658,13 @@ pub fn register_canvas_view(
             if pw <= 0 || ph <= 0 {
               return Err("canvas has zero dimensions")
             }
-            let arr = dom_canvas_readback_rgba_js(st.el.as_any(), pw, ph)
-            if !@JsRuntime.is_nullish(arr) {
-              let len = dom_canvas_array_len_js(arr)
-              let bs = Bytes::makei(len, fn(i) {
-                (dom_canvas_array_at_js(arr, i) & 0xFF).to_byte()
-              })
-              Ok(Bytes(bs))
-            } else {
-              match st.rgba {
-                Some(bs) => Ok(Bytes(bs))
-                None => Err("DOM 2D context readback_rgba unavailable")
-              }
+            match dom_canvas_snapshot_rgba(st.el) {
+              Some((bs, _, _)) => Ok(Bytes(bs))
+              None =>
+                match st.rgba {
+                  Some(bs) => Ok(Bytes(bs))
+                  None => Err("DOM 2D context readback_rgba unavailable")
+                }
             }
           }
           ("stats", _) => {
@@ -673,13 +676,17 @@ pub fn register_canvas_view(
             )
             Ok(
               Str(
-                @UiCanvas.canvas_stats_json(
-                  "dom-2d",
-                  w,
-                  h,
-                  dom_canvas_scale(st),
-                  st.last_ops,
-                  st.renders,
+                dom_canvas_stats_with_renderer(
+                  @UiCanvas.canvas_stats_json(
+                    "dom-2d",
+                    w,
+                    h,
+                    dom_canvas_scale(st),
+                    st.last_ops,
+                    st.renders,
+                  ),
+                  st.backend,
+                  st.stats,
                 ),
               ),
             )
@@ -690,6 +697,8 @@ pub fn register_canvas_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            dom_canvas_release_renderer(st.id, st.backend)
+            dom_canvas_unregister_key(st.key)
             dom_canvas_clear_js(st.el.as_any())
             states.remove(id)
           }
@@ -721,6 +730,8 @@ pub fn register_canvas_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        dom_canvas_release_renderer(st.id, st.backend)
+        dom_canvas_unregister_key(st.key)
         dom_canvas_clear_js(st.el.as_any())
         st.emit = None
       }

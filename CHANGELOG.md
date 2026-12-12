@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.62
+
+- Feat (`HostWebGPUDom`, new, js): the portable `UiCanvasWebGPU` renderer in the browser. `WebGpuDomHub::request(on_ready, on_error)` acquires `navigator.gpu` (one `GPUDevice` for every view), `install()` registers it as the `"webgpu"` `@UiGpu.GpuBatchRenderer`; each DOM gpu / canvas view's `<canvas>` becomes a `getContext("webgpu")` surface (UNORM twin of an `*-srgb` preferred format, premultiplied alpha), reconfigured on resize. `DomCanvasText` shapes with `measureText` and rasterizes glyph coverage with `fillText` on an `OffscreenCanvas`. `webgpu_dom_available()` probes the page.
+- Feat (`UiGpu`): `GpuNativeSurface::DomCanvas(key)`, a HostDom canvas by its registry key.
+- Feat (`HostDom`): gpu and canvas views honour the `backend` prop like AppKit / WinUI 3. `ui:custom:gpu` gains `present_batch` (replies the op count), a retained `batch` prop re-presented on resize, `set_backend`, `stats` (`renderer`, `frames`, `last_ms`, `error`) and `readback_rgba`; `ui:custom:canvas` `stats` adds `gpu_backend` / `renderer`. Native draws with Canvas 2D, which is also the fallback while the WebGPU renderer has not taken the canvas (a `<canvas>` keeps its first context, so a canvas bound to WebGPU never mixes in Canvas 2D). `dom_canvas_register_element` / `dom_canvas_present_hdb1` / `dom_canvas_snapshot_rgba` present HDB1 into any canvas (offscreen parity / benchmarks).
+- Fix (`HostDom`): gpu views size from the CSS box (`ResizeObserver`) when the session has no layout frame. With DOM layout every gpu view reported `0x0` and `surface_info` / presents fell back to the props or nothing.
+- Test: `HostDom/dom_gpu_backend_wbtest.mbt` (backend routing, fallback, context lock, key registry), `HostWebGPUDom/webgpu_dom_hub_wbtest.mbt`; `scripts/ci.sh` runs the `HostWebGPUDom` js tests.
+
 ## 0.1.61
 
 - Fix (`HostAppKit`, `HostWinUI3`): canvas `stats` JSON reports the selected renderer backend as `gpu_backend`. 0.1.59 appended a second `backend` key, so the object held `"backend":"winui3-d2d"` and `"backend":"webgpu"` at once; `backend` is again only the host canvas implementation.

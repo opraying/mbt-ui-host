@@ -65,6 +65,7 @@ pub(all) enum GpuNativeSurface {
   SwapChainPanel(UInt64)
   WindowsHwnd(UInt64, UInt64)
   Readback
+  DomCanvas(Int32)
 }
 
 #derive(Eq, @debug.Debug)

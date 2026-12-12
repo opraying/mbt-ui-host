@@ -33,6 +33,10 @@ pub(all) enum GpuNativeSurface {
   WindowsHwnd(UInt64, UInt64)
   /// The renderer returns pixels instead of presenting
   Readback
+  /// A browser `<canvas>` of a DOM host view, by its HostDom canvas key
+  /// (`@HostDom.dom_canvas_element`); the renderer draws into it through
+  /// `getContext("webgpu")`
+  DomCanvas(Int32)
 }
 
 ///|
