@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.61
+
+- Fix (`HostAppKit`, `HostWinUI3`): canvas `stats` JSON reports the selected renderer backend as `gpu_backend`. 0.1.59 appended a second `backend` key, so the object held `"backend":"winui3-d2d"` and `"backend":"webgpu"` at once; `backend` is again only the host canvas implementation.
+
 ## 0.1.60
 
 - Fix (`HostAppKit`): the WebGPU renderer of `ui:custom:gpu` presents into its own full-size `CAMetalLayer` sublayer instead of the view's layer. Once CoreGraphics frames had been assigned to a layer's `contents`, Core Animation never showed the drawables wgpu presented to it, so `backend: "webgpu"` frames rendered and presented without error but the view stayed empty. Switching back to `native` removes the sublayer.

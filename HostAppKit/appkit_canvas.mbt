@@ -553,5 +553,5 @@ fn appkit_canvas_stats_with_renderer(
     old="\"renderer\"",
     new="\"error\"",
   )
-  "\{body},\{@UiGpu.gpu_renderer_json_field(st.renderer_label)},\"backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms},\{err}}"
+  "\{body},\{@UiGpu.gpu_renderer_json_field(st.renderer_label)},\"gpu_backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms},\{err}}"
 }

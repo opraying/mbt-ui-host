@@ -329,7 +329,7 @@ fn WinUI3Surface::make_winui3_canvas_spec(
             let body = base
               .exact_view(start=0, end=base.length() - 1)
               .to_owned()
-            "\{body},\{@UiGpu.gpu_renderer_json_field(st.panel.renderer_label)},\"backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms}}"
+            "\{body},\{@UiGpu.gpu_renderer_json_field(st.panel.renderer_label)},\"gpu_backend\":\"\{st.backend}\",\"last_ms\":\{st.last_ms}}"
           } else {
             base
           }

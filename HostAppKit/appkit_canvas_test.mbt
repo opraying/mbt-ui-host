@@ -62,6 +62,10 @@ test "HostAppKit 2D Canvas plugin renders HDB1 onto CALayer and supports readbac
   }
   assert_true(stats.contains("appkit-cg"))
   assert_true(stats.contains("\"renders\":1"))
+  // One `backend` key (the host canvas); the selected renderer backend is
+  // `gpu_backend`.
+  assert_eq(stats.split("\"backend\":").count(), 2)
+  assert_true(stats.contains("\"gpu_backend\":\"native\""))
 
   let rgba = match session.run_op("readback_rgba", target_id=canvas) {
     Ok(Bytes(bs)) => bs
