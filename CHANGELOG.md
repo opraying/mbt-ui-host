@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## 0.1.64
+
+- Feat (`HostGtk`): GTK 4 `ui:custom:gpu` view (`register_gpu_view` -> `GtkGpuRegistry`), the AppKit / WinUI 3 / DOM gpu protocol: `surface_info`, `configure`, `present_rgba`, `present_batch`, `readback_rgba`, `stats`, `set_backend`, `clear`, `ready` / `resize` events and surface callbacks. A `GtkDrawingArea` shows the last frame, a Cairo image surface at the device-pixel size. `backend: "native"` rasterizes HDB1 with Cairo + PangoCairo; `"webgpu"` hands the batch to the installed `GpuBatchRenderer` on a `Readback` surface and paints the frame it delivers (GTK 4 widgets have no native child windows, so a wgpu surface would cover the whole toplevel). Falls back to Cairo with the error in `stats` / `renderer_error_of`.
+- Feat (`HostGtk`): `PangoCanvasText`, the Pango `CanvasTextRasterizer` for the WebGPU renderer (per-character pens from `pango_layout_index_to_pos`, A8 PangoCairo coverage masks).
+- Feat (`HostGtk`): presentation layer for motion (`model_frame_of`, `set_presentation_opacity` / `_transform` (GtkFixed child transform) / `_size` / `_paint` (per-node CSS) / `_interactive`, `request_frame` on the GTK frame clock, `reduce_motion` = `GTK_REDUCE_MOTION=1`) and `click_testid` (activates buttons through GTK) for automation.
+- Feat (`HostMotionGtk`, new): `GtkMotion`, the sampler-driven `HostMotionOps` bridge for GTK 4 (frame / visual / presence / retire animations on the GTK frame clock), like `HostMotionWinUI3`. Attach in `UiGtk.mount_window(setup=...)`.
+- Feat (`UiGpu`): `set_gpu_readback_sink` / `deliver_gpu_readback`, how `Readback` frames reach the view that asked for them.
+- Fix (`HostWebGPU`): `Readback` surfaces are created with `COPY_SRC` usage (wgpu rejected the readback copy and aborted) and `present_readback` forwards frames to `deliver_gpu_readback` (it dropped them).
+- Test: `HostGtk/gtk_gpu_wbtest.mbt` (Cairo, readback renderer, fallback, `present_rgba`, Pango masks; runs under Xvfb), `HostMotionGtk` tests, `HostWebGPU` readback-sink GPU test, `UiGpu` sink test. `scripts/ci.sh` runs `HostMotionGtk` on Linux.
+
 ## 0.1.63
 
 - Fix (`HostDom`): `ui:custom:canvas` sizes from the CSS box when the session has no layout frame (the browser lays the page out), like the gpu view since 0.1.62. A flex-grown canvas had no size, so it never painted and its `stats` reported `0x0`. A `ResizeObserver` repaints the retained batch at the new size and emits `resize` (logical width, height).

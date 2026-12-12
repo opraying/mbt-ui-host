@@ -31,7 +31,9 @@ pub(all) enum GpuNativeSurface {
   SwapChainPanel(UInt64)
   /// `HINSTANCE`, `HWND`
   WindowsHwnd(UInt64, UInt64)
-  /// The renderer returns pixels instead of presenting
+  /// The renderer returns pixels instead of presenting: they reach the
+  /// view through `deliver_gpu_readback` (hosts without native GPU child
+  /// surfaces, such as GTK 4, paint them themselves)
   Readback
   /// A browser `<canvas>` of a DOM host view, by its HostDom canvas key
   /// (`@HostDom.dom_canvas_element`); the renderer draws into it through
@@ -142,4 +144,42 @@ pub fn gpu_batch_stats_json(
     new="\"error\"",
   )
   "{\{gpu_renderer_json_field(renderer)},\"backend\":\"\{normalize_gpu_backend(backend)}\",\"frames\":\{frames},\"last_ms\":\{last_ms},\{err}}"
+}
+
+///|
+let gpu_readback_sinks : Map[Int32, (Int32, Int32, Bytes) -> Unit] = Map([])
+
+///|
+/// Register (`Some`) or drop (`None`) the pixel sink of view `node` for
+/// `GpuNativeSurface::Readback` presents. A renderer that drew view `node`
+/// offscreen calls `deliver_gpu_readback` with the frame, and the host
+/// paints it (for example through Cairo). `node` is the id the host passes
+/// to `GpuBatchRenderer::present`.
+pub fn set_gpu_readback_sink(
+  node : Int32,
+  sink : ((Int32, Int32, Bytes) -> Unit)?,
+) -> Unit {
+  match sink {
+    Some(f) => gpu_readback_sinks[node] = f
+    None => gpu_readback_sinks.remove(node)
+  }
+}
+
+///|
+/// Hand a `Readback` frame of view `node` (`width` x `height`
+/// premultiplied RGBA8, rows top to bottom) to its sink. `false` when no
+/// sink is registered for `node`.
+pub fn deliver_gpu_readback(
+  node : Int32,
+  width : Int32,
+  height : Int32,
+  rgba : Bytes,
+) -> Bool {
+  match gpu_readback_sinks.get(node) {
+    Some(f) => {
+      f(width, height, rgba)
+      true
+    }
+    None => false
+  }
 }

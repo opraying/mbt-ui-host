@@ -10,7 +10,7 @@
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
 | `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | Platform backends |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/` | Compositor bridges over `opraying/motion` |
+| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/` | Compositor bridges over `opraying/motion` |
 | `HostTesting/` | Headless host (`native+js`) |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |
 | `docs/system-views.md` | System extended views (`ui:custom:radio`, …) per-backend support matrix and fallback contract |

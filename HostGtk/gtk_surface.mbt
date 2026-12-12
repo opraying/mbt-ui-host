@@ -78,6 +78,13 @@ priv struct GtkNode {
   drag_subs : Array[@LinuxRuntime.Subscription]
   variant_classes : Array[String]
   mut testid : String
+  // Motion presentation layer (`gtk_presentation.mbt`): sampled values
+  // drawn over the model without touching it.
+  mut model_opacity : Double
+  mut pres_opacity : Double?
+  mut pres_affine : (Double, Double, Double, Double, Double, Double)?
+  mut pres_size : (Double, Double)?
+  mut pres_css_provider : @Gtk.CssProvider?
 }
 
 ///|
@@ -231,6 +238,11 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     drag_subs: [],
     variant_classes: [],
     testid: "",
+    model_opacity: 1.0,
+    pres_opacity: None,
+    pres_affine: None,
+    pres_size: None,
+    pres_css_provider: None,
   }
 }
 
@@ -789,6 +801,28 @@ pub fn GtkSurface::widget_of(self : GtkSurface, id : Int32) -> @Gtk.Widget? {
 /// Look up a live node handle by its `testid` prop.
 pub fn GtkSurface::node_by_testid(self : GtkSurface, testid : String) -> Int32? {
   self.testids.get(testid)
+}
+
+///|
+/// Click the node with `testid` the way a user would: buttons are
+/// activated through GTK (`gtk_widget_activate` -> `clicked`), other
+/// pressables get `PressIn` / `Press` / `PressOut`. `false` when no node
+/// has that test id. For smoke tests and automation.
+pub fn GtkSurface::click_testid(self : GtkSurface, testid : String) -> Bool {
+  guard self.testids.get(testid) is Some(id) else { return false }
+  guard self.nodes.get(id) is Some(node) else { return false }
+  match node.widget {
+    WButton(btn) | WRowButton(btn, _) | WPopover(btn, _, _) =>
+      if !btn.activate() {
+        node.emit(Press)
+      }
+    _ => {
+      node.emit(PressIn)
+      node.emit(Press)
+      node.emit(PressOut)
+    }
+  }
+  true
 }
 
 ///|

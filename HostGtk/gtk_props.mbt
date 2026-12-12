@@ -403,7 +403,12 @@ fn GtkSurface::apply_prop_to_node(
     }
     Tooltip(tip) =>
       outer.set_tooltip_text(if tip.is_empty() { None } else { Some(tip) })
-    Opacity(op) => outer.set_opacity(clamp_double(op, 0.0, 1.0))
+    Opacity(op) => {
+      node.model_opacity = clamp_double(op, 0.0, 1.0)
+      if node.pres_opacity is None {
+        outer.set_opacity(node.model_opacity)
+      }
+    }
     TranslateX(tx) => {
       node.translate_x = tx
       self.apply_node_frame(node)
@@ -805,7 +810,10 @@ fn GtkSurface::apply_visuals_to_node(
   } else {
     visuals.view.opacity
   }
-  w.set_opacity(op)
+  node.model_opacity = op
+  if node.pres_opacity is None {
+    w.set_opacity(op)
+  }
   let tr = visuals.view.transform
   if node.translate_x != tr.tx ||
     node.translate_y != tr.ty ||

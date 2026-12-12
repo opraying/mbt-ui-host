@@ -64,3 +64,19 @@ test "gpu backend selection protocol" {
   @UiGpu.uninstall_gpu_batch_renderer("webgpu")
   assert_true(@UiGpu.gpu_batch_renderer_for("webgpu") is None)
 }
+
+///|
+test "readback sinks receive the frames delivered for their view" {
+  let got : Array[(Int32, Int32, Int32)] = []
+  @UiGpu.set_gpu_readback_sink(
+    41,
+    Some(fn(w, h, px) { got.push((w, h, px.length())) }),
+  )
+  assert_true(
+    @UiGpu.deliver_gpu_readback(41, 2, 1, b"\x01\x02\x03\x04\x05\x06\x07\x08"),
+  )
+  assert_false(@UiGpu.deliver_gpu_readback(42, 1, 1, b"\x00\x00\x00\x00"))
+  @UiGpu.set_gpu_readback_sink(41, None)
+  assert_false(@UiGpu.deliver_gpu_readback(41, 1, 1, b"\x00\x00\x00\x00"))
+  assert_eq(got, [(2, 1, 8)])
+}

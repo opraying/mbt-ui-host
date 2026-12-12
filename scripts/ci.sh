@@ -39,7 +39,7 @@ native_pkgs=(
 if [[ "$(uname -s)" == "Darwin" ]]; then
   native_pkgs+=(HostAppKit HostMotionAppKit HostMotionUIKit)
 else
-  native_pkgs+=(HostGtk)
+  native_pkgs+=(HostGtk HostMotionGtk)
 fi
 
 echo "==> [test] native debug"

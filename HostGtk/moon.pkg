@@ -1,7 +1,9 @@
 import {
+  "moonbitlang/core/env",
   "opraying/linux/Cairo",
   "opraying/linux/Gdk",
   "opraying/linux/GLib",
+  "opraying/linux/Gsk",
   "opraying/linux/Gtk",
   "opraying/linux/LinuxRuntime",
   "opraying/linux/Pango",
@@ -11,6 +13,7 @@ import {
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
 }
 
 supported_targets = "native"

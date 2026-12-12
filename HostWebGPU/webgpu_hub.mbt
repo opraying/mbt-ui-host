@@ -27,12 +27,14 @@ impl @gpu.GpuSurfaceHost for HubSurfaces with fn gpu_surface_size(self, id) {
 ///|
 impl @gpu.GpuSurfaceHost for HubSurfaces with fn present_readback(
   _self,
-  _id,
-  _w,
-  _h,
-  _rgba,
+  id,
+  w,
+  h,
+  rgba,
 ) {
-  ()
+  // `Readback` views (GTK 4: no native child surface) paint the frame
+  // themselves; the host registered a sink for the view.
+  ignore(@UiGpu.deliver_gpu_readback(id, w, h, rgba))
 }
 
 ///|
@@ -262,6 +264,12 @@ pub fn WebGpuCanvasHub::present(
   }
   self.surfaces.sources[node] = surface_source(surface)
   self.surfaces.sizes[node] = (px_w, px_h)
+  // A Readback view's frame is copied out of the region texture.
+  let usage = if surface is Readback {
+    @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT | @gpu.TEXTURE_USAGE_COPY_SRC
+  } else {
+    @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT
+  }
   let result = try {
     let canvas = match slot.canvas {
       Some(c) => {
@@ -270,7 +278,7 @@ pub fn WebGpuCanvasHub::present(
             width=px_w.reinterpret_as_uint(),
             height=px_h.reinterpret_as_uint(),
             format=c.format(),
-            usage=@gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+            usage~,
           )
           slot.px_w = px_w
           slot.px_h = px_h
@@ -284,7 +292,7 @@ pub fn WebGpuCanvasHub::present(
           width=px_w.reinterpret_as_uint(),
           height=px_h.reinterpret_as_uint(),
           format~,
-          usage=@gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+          usage~,
         )
         c.set_preserve_drawing_buffer(false)
         c.set_alpha_opaque(false)
@@ -292,7 +300,7 @@ pub fn WebGpuCanvasHub::present(
           width=px_w.reinterpret_as_uint(),
           height=px_h.reinterpret_as_uint(),
           format~,
-          usage=@gpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+          usage~,
         )
         slot.canvas = Some(c)
         slot.px_w = px_w

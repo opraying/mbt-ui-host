@@ -86,10 +86,15 @@ fn GtkSurface::measure_leaf(
 fn GtkSurface::apply_node_frame(self : GtkSurface, node : GtkNode) -> Unit {
   let sx = if node.scale_x > 0.0 { node.scale_x } else { 1.0 }
   let sy = if node.scale_y > 0.0 { node.scale_y } else { 1.0 }
-  let w = node.frame_w * sx
-  let h = node.frame_h * sy
-  let x = node.frame_x + node.translate_x + (node.frame_w - w) * 0.5
-  let y = node.frame_y + node.translate_y + (node.frame_h - h) * 0.5
+  // A motion presentation size replaces the model size while it animates.
+  let (bw, bh) = match node.pres_size {
+    Some(s) => s
+    None => (node.frame_w, node.frame_h)
+  }
+  let w = bw * sx
+  let h = bh * sy
+  let x = node.frame_x + node.translate_x + (bw - w) * 0.5
+  let y = node.frame_y + node.translate_y + (bh - h) * 0.5
   let wi = w.round().to_int().max(0)
   let hi = h.round().to_int().max(0)
   let outer = node.outer_widget()
@@ -105,7 +110,17 @@ fn GtkSurface::apply_node_frame(self : GtkSurface, node : GtkNode) -> Unit {
           match GtkSurface::container_fixed_of(parent) {
             Some(fixed) =>
               match outer.parent() {
-                Some(_) => fixed.move_(outer, x, y)
+                Some(_) =>
+                  match node.pres_affine {
+                    // Motion affine (node-local, top-left origin) on top of
+                    // the model position: a render transform, no relayout.
+                    Some(m) =>
+                      fixed.set_child_transform(
+                        outer,
+                        transform?=gtk_presentation_transform(x, y, m),
+                      )
+                    None => fixed.move_(outer, x, y)
+                  }
                 None => ()
               }
             None => ()
