@@ -166,6 +166,7 @@ pub fn[Node] UiHostSession::has_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::host_node_of(Self[Node], Int32) -> Node?
 pub fn[Node] UiHostSession::insert_before(Self[Node], Int32, Int32, before_id? : Int32) -> Unit
 pub fn[Node] UiHostSession::insert_before_nodes(Self[Node], HostNode[Node], HostNode[Node], HostNode[Node]?) -> Unit
+pub fn[Node] UiHostSession::is_controlled_prop(Self[Node], @UiHostCore.NativeKind, String) -> Bool
 pub fn[Node] UiHostSession::is_dark_mode(Self[Node]) -> Bool
 pub fn[Node] UiHostSession::is_fallback_view(Self[Node], String) -> Bool
 pub fn[Node] UiHostSession::layout_pass_count(Self[Node]) -> Int32

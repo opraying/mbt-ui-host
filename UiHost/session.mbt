@@ -155,6 +155,54 @@ pub fn is_controlled_prop_key(
 }
 
 ///|
+fn strip_custom_prop_prefix(key : String) -> String {
+  if key.has_prefix("custom:") {
+    key.unsafe_substring(start=7, end=key.length())
+  } else {
+    key
+  }
+}
+
+///|
+/// Whether `key` is a controlled property for `kind` on `self`, checking both
+/// built-in widget rules and `HostCustomViewSpec::controlled_props` (accepting
+/// either bare `"checked"` or `"custom:checked"`).
+pub fn[Node] UiHostSession::is_controlled_prop(
+  self : UiHostSession[Node],
+  kind : @UiHostCore.NativeKind,
+  key : String,
+) -> Bool {
+  if is_controlled_prop_key(kind, key) {
+    return true
+  }
+  match kind {
+    Custom(name) =>
+      match self.host.custom_views.get(name) {
+        Some(spec) => {
+          let bare = strip_custom_prop_prefix(key)
+          spec.controlled_props.contains(key) ||
+          spec.controlled_props.contains(bare)
+        }
+        None => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn[Node] UiHostSession::has_any_controlled_prop(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Bool {
+  for k, _ in live.props {
+    if self.is_controlled_prop(live.kind, k) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn build_pan_config(
   props : Map[String, @UiHostCore.HostProp],
 ) -> @UiHostCore.PanConfig {
@@ -1270,7 +1318,7 @@ fn[Node] UiHostSession::ensure_node_listener(
     has_pan ||
     has_custom_on_event ||
     live.tracked_states != 0U ||
-    (live.kind.is_controlled() && live.has_controlled_prop) ||
+    live.has_controlled_prop ||
     live.kind == Scroll
   if live.listening == need_listener {
     return
@@ -2912,7 +2960,7 @@ pub fn[Node] UiHostSession::set_prop_on_node(
         self.style_state.dirty = true
       }
   }
-  if is_controlled_prop_key(live.kind, key) {
+  if self.is_controlled_prop(live.kind, key) {
     live.has_controlled_prop = true
     match prop {
       Value(s) => live.last_edit_val = Some(s)
@@ -3071,8 +3119,8 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
     mark_node_style_dirty(live)
     self.style_state.dirty = true
   }
-  if is_controlled_prop_key(live.kind, key) {
-    live.has_controlled_prop = false
+  if self.is_controlled_prop(live.kind, key) {
+    live.has_controlled_prop = self.has_any_controlled_prop(live)
     self.ensure_node_listener(live)
   }
   if key == "pan_enabled" ||
@@ -3602,6 +3650,8 @@ pub fn[Node] UiHostSession::define_view(
   spec : @UiHostCore.HostCustomViewSpec[Node],
 ) -> Unit {
   self.host.custom_views[name] = spec
+  self.fallback_views.remove(name)
+  self.warned_custom_views.remove(name)
 }
 
 ///|

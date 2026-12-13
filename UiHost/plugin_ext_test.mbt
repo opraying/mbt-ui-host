@@ -207,3 +207,52 @@ test "NativeViewHost trait and UiHost::define_native_component keep host and ses
   assert_true(session.has_native_view("dual_probe"))
   session.dispose()
 }
+
+///|
+test "UiHostSession::is_controlled_prop honors controlled_props and define_view clears fallback_views" {
+  let mock = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  // Touch "date_picker" system fallback and unknown "late_ctrl" first.
+  let dp = session.create_node(Custom("date_picker"))
+  let late = session.create_node(Custom("late_ctrl"))
+  let root = session.create_node(VStack)
+  session.insert_before(root, dp)
+  session.insert_before(root, late)
+  session.flush()
+  assert_true(session.is_fallback_view("date_picker"))
+
+  // Register native implementations -> clears fallback_views entry cleanly.
+  session.define_view(
+    "date_picker",
+    @UiHostCore.HostCustomViewSpec::make(create=fn() {
+      mock.alloc_custom_node("date_picker")
+    }),
+  )
+  assert_false(session.is_fallback_view("date_picker"))
+  assert_true(session.has_native_view("date_picker"))
+
+  // Register a custom controlled widget with multiple controlled props.
+  session.define_view(
+    "multi_ctrl",
+    @UiHostCore.HostCustomViewSpec::make(
+      create=fn() { mock.alloc_custom_node("multi_ctrl") },
+      controlled_props=["checked", "value"],
+    ),
+  )
+  assert_true(session.is_controlled_prop(Custom("multi_ctrl"), "checked"))
+  assert_true(
+    session.is_controlled_prop(Custom("multi_ctrl"), "custom:checked"),
+  )
+  assert_true(session.is_controlled_prop(Custom("multi_ctrl"), "value"))
+  assert_false(session.is_controlled_prop(Custom("multi_ctrl"), "text"))
+
+  let node = session.create_node(Custom("multi_ctrl"))
+  session.insert_before(session.root_id(), node)
+  session.set_prop(node, CustomProp("checked", Bool(true)))
+  session.set_prop(node, CustomProp("value", Str("a")))
+  session.flush()
+  // Removing one controlled prop keeps has_controlled_prop active because "value" remains.
+  session.remove_prop(node, "custom:checked")
+  assert_true(session.is_controlled_prop(Custom("multi_ctrl"), "value"))
+  session.dispose()
+}
