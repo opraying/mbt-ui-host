@@ -340,6 +340,7 @@ pub struct UiHostSession[Node] {
       ],
     ),
   ]
+  priv before_flush_hooks : Array[(Int32, () -> Unit)]
   priv after_flush_hooks : Array[(Int32, () -> Unit)]
   priv mut next_hook_id : Int32
   priv dispose_hooks : Array[() -> Unit]
@@ -548,6 +549,7 @@ pub fn[Node] UiHostSession::new(
     next_global_sink_id: 1,
     op_handlers: Map([]),
     op_prefix_handlers: [],
+    before_flush_hooks: [],
     after_flush_hooks: [],
     next_hook_id: 1,
     dispose_hooks: [],
@@ -1721,6 +1723,11 @@ fn[Node] UiHostSession::run_single_commit_pass(
   self : UiHostSession[Node],
   do_commit : Bool,
 ) -> Unit {
+  if !self.before_flush_hooks.is_empty() {
+    for entry in self.before_flush_hooks.copy() {
+      (entry.1)()
+    }
+  }
   let inp_us = if self.in_advance_frame.val { 0L } else { self.take_input_us() }
   let start_us = match self.flush_start_us.val {
     Some(t) => {
@@ -4009,26 +4016,45 @@ pub fn[Node] UiHostSession::registered_ops(
 }
 
 ///|
+fn[Node] UiHostSession::register_flush_hook(
+  self : UiHostSession[Node],
+  hooks : Array[(Int32, () -> Unit)],
+  cb : () -> Unit,
+) -> () -> Unit {
+  let hid = self.next_hook_id
+  self.next_hook_id += 1
+  hooks.push((hid, cb))
+  fn() {
+    let kept : Array[(Int32, () -> Unit)] = []
+    for entry in hooks {
+      if entry.0 != hid {
+        kept.push(entry)
+      }
+    }
+    hooks.clear()
+    for entry in kept {
+      hooks.push(entry)
+    }
+  }
+}
+
+///|
+/// Register a pre-pass flush hook invoked before style/layout/commit.
+/// Returns an idempotent unsubscribe closure.
+pub fn[Node] UiHostSession::add_before_flush_hook(
+  self : UiHostSession[Node],
+  cb : () -> Unit,
+) -> () -> Unit {
+  self.register_flush_hook(self.before_flush_hooks, cb)
+}
+
+///|
 /// Register a post-commit flush hook. Returns an idempotent unsubscribe closure.
 pub fn[Node] UiHostSession::add_after_flush_hook(
   self : UiHostSession[Node],
   cb : () -> Unit,
 ) -> () -> Unit {
-  let hid = self.next_hook_id
-  self.next_hook_id += 1
-  self.after_flush_hooks.push((hid, cb))
-  fn() {
-    let kept : Array[(Int32, () -> Unit)] = []
-    for entry in self.after_flush_hooks {
-      if entry.0 != hid {
-        kept.push(entry)
-      }
-    }
-    self.after_flush_hooks.clear()
-    for entry in kept {
-      self.after_flush_hooks.push(entry)
-    }
-  }
+  self.register_flush_hook(self.after_flush_hooks, cb)
 }
 
 ///|
@@ -4439,6 +4465,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     cb()
   }
   self.dispose_hooks.clear()
+  self.before_flush_hooks.clear()
   self.after_flush_hooks.clear()
   self.op_handlers.clear()
   self.op_prefix_handlers.clear()

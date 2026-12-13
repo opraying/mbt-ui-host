@@ -123,6 +123,7 @@ pub struct UiHostSession[Node] {
 }
 pub fn[Node] UiHostSession::accept_window_event(Self[Node], @UiHostCore.WindowKey) -> Bool
 pub fn[Node] UiHostSession::add_after_flush_hook(Self[Node], () -> Unit) -> () -> Unit
+pub fn[Node] UiHostSession::add_before_flush_hook(Self[Node], () -> Unit) -> () -> Unit
 pub fn[Node] UiHostSession::add_dispose_hook(Self[Node], () -> Unit) -> Unit
 pub fn[Node] UiHostSession::add_global_event_sink(Self[Node], (Int32, @UiHostCore.HostEvent) -> Unit) -> () -> Unit
 pub fn[Node] UiHostSession::advance_frame_ms(Self[Node], Double) -> Bool

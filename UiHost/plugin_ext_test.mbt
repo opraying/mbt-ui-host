@@ -411,3 +411,46 @@ test "portal_boundary survives presence-exit retire, ancestor destroy_node, and 
   assert_true(mock.children_of(sh_os).contains(leaf_os))
   session.dispose()
 }
+
+///|
+test "add_before_flush_hook runs before style/layout/commit and unsubscribe is idempotent" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let box_id = session.create_node(VStack)
+  let lbl_id = session.create_node(Label)
+  session.set_prop(lbl_id, Text("initial"))
+  session.insert_before(session.root_id(), box_id)
+  session.insert_before(box_id, lbl_id)
+
+  let events : Array[String] = []
+  let before_runs = Ref(0)
+  let unsub_before = session.add_before_flush_hook(fn() {
+    before_runs.val += 1
+    events.push("before")
+    if before_runs.val == 1 {
+      session.set_class(box_id, "p-4")
+      session.set_prop(lbl_id, Text("updated-in-before-flush"))
+    }
+  })
+  let unsub_after = session.add_after_flush_hook(fn() { events.push("after") })
+
+  session.flush()
+  assert_eq(events, ["before", "after"])
+  let lbl_os = session.get_node(lbl_id).unwrap().node
+  assert_eq(mock.text_of(lbl_os), "updated-in-before-flush")
+  let lbl_frame = session.frame_of_id(lbl_id).unwrap()
+  assert_eq(lbl_frame.x, 16.0)
+  assert_eq(lbl_frame.y, 16.0)
+
+  unsub_before()
+  unsub_before()
+  unsub_after()
+  unsub_after()
+  events.clear()
+  session.flush()
+  assert_eq(events, [])
+  session.dispose()
+}
