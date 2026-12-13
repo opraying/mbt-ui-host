@@ -254,5 +254,39 @@ test "UiHostSession::is_controlled_prop honors controlled_props and define_view 
   // Removing one controlled prop keeps has_controlled_prop active because "value" remains.
   session.remove_prop(node, "custom:checked")
   assert_true(session.is_controlled_prop(Custom("multi_ctrl"), "value"))
+  assert_eq(session.controlled_props_for(Custom("multi_ctrl")), [
+    "checked", "value",
+  ])
+  assert_eq(session.controlled_props_for(Button), [])
+
+  // Custom view with unset_prop must receive unset_prop (not default_reset_prop Checked(false))
+  // when removing a built-in controlled key like "checked", and removing "value" clears last_edit_val.
+  let unset_log : Array[String] = []
+  session.define_view(
+    "switch_unset",
+    @UiHostCore.HostCustomViewSpec::make(
+      create=fn() { mock.alloc_custom_node("switch_unset") },
+      controlled_props=["checked", "value"],
+      set_prop=fn(_, p) {
+        match p {
+          Checked(b) => unset_log.push("set:checked:\{b}")
+          CustomProp(k, Bool(b)) => unset_log.push("set:\{k}:\{b}")
+          _ => ()
+        }
+      },
+      unset_prop=fn(_, key) { unset_log.push("unset:\{key}") },
+    ),
+  )
+  let sw = session.create_node(Custom("switch_unset"))
+  session.insert_before(session.root_id(), sw)
+  session.set_prop(sw, Checked(true))
+  session.set_prop(sw, Value("hello"))
+  session.flush()
+  assert_eq(session.get_node(sw).unwrap().last_edit_val, Some("hello"))
+  session.remove_prop(sw, "checked")
+  session.remove_prop(sw, "value")
+  assert_eq(session.get_node(sw).unwrap().last_edit_val, None)
+  assert_true(unset_log.contains("unset:checked"))
+  assert_false(unset_log.contains("set:checked:false"))
   session.dispose()
 }

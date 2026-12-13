@@ -138,6 +138,7 @@ pub fn[Node] UiHostSession::class_lists(Self[Node]) -> Array[String]
 pub fn[Node] UiHostSession::compute_fresh_layout_rects(Self[Node]) -> Map[Int32, @Taffy.Rect]
 pub fn[Node] UiHostSession::configure_next_animation(Self[Node], @UiHostCore.AnimTransition) -> Unit
 pub fn[Node] UiHostSession::configure_next_layout_animation(Self[Node], @UiHostCore.LayoutAnimationConfig) -> Unit
+pub fn[Node] UiHostSession::controlled_props_for(Self[Node], @UiHostCore.NativeKind) -> Array[String]
 pub fn[Node] UiHostSession::create_host_node(Self[Node], @UiHostCore.NativeKind) -> HostNode[Node]
 pub fn[Node] UiHostSession::create_node(Self[Node], @UiHostCore.NativeKind) -> Int32
 pub fn[Node] UiHostSession::define_view(Self[Node], String, @UiHostCore.HostCustomViewSpec[Node]) -> Unit

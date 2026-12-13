@@ -190,6 +190,23 @@ pub fn[Node] UiHostSession::is_controlled_prop(
 }
 
 ///|
+/// Returns declared `controlled_props` for `Custom(name)` views, or `[]` for
+/// built-in widget kinds / unregistered custom views.
+pub fn[Node] UiHostSession::controlled_props_for(
+  self : UiHostSession[Node],
+  kind : @UiHostCore.NativeKind,
+) -> Array[String] {
+  match kind {
+    Custom(name) =>
+      match self.host.custom_views.get(name) {
+        Some(spec) => spec.controlled_props
+        None => []
+      }
+    _ => []
+  }
+}
+
+///|
 fn[Node] UiHostSession::has_any_controlled_prop(
   self : UiHostSession[Node],
   live : HostNode[Node],
@@ -3094,6 +3111,9 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
     live.props.remove("custom:" + key)
     key
   }
+  if raw_key == "value" {
+    live.last_edit_val = None
+  }
   let cleared_anim = self.clear_animated_override(live, key)
   if key == "class" {
     live.class_name = ""
@@ -3138,7 +3158,11 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
         match live.kind {
           Custom(name) =>
             match self.host.custom_views.get(name) {
-              Some(spec) => (spec.set_prop)(live.node, reset_prop)
+              Some(spec) =>
+                match spec.unset_prop {
+                  Some(u) => u(live.node, raw_key)
+                  None => (spec.set_prop)(live.node, reset_prop)
+                }
               None => ()
             }
           _ => ()
