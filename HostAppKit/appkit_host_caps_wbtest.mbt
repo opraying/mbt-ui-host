@@ -280,3 +280,29 @@ test "PHASE10-IOSURFACE: AppKitIOSurfacePublisher window & RGBA publish, lookup,
   session.dispose()
   surface.close()
 }
+
+///|
+test "AppKitSurface::capture_frame_rgba and capture_frame_png return valid pixel & PNG frames" {
+  let surface = AppKitSurface::new_headless(width=120.0, height=80.0)
+  match surface.capture_frame_rgba() {
+    Ok((w, h, scale, rgba)) => {
+      assert_true(w > 0 && h > 0)
+      assert_true(scale >= 1.0)
+      assert_eq(rgba.length(), w * h * 4)
+    }
+    Err(e) => fail("capture_frame_rgba failed: \{e}")
+  }
+  match surface.capture_frame_png() {
+    Ok((w, h, scale, png)) => {
+      assert_true(w > 0 && h > 0)
+      assert_true(scale >= 1.0)
+      assert_true(png.length() > 8)
+      assert_eq(png[0], b'\x89')
+      assert_eq(png[1], b'P')
+      assert_eq(png[2], b'N')
+      assert_eq(png[3], b'G')
+    }
+    Err(e) => fail("capture_frame_png failed: \{e}")
+  }
+  surface.close()
+}

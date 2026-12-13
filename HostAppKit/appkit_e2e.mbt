@@ -695,6 +695,83 @@ pub fn AppKitSurface::capture_window_png(
 }
 
 ///|
+fn AppKitSurface::capture_bitmap_rep(
+  self : AppKitSurface,
+) -> Result[(@AppKit.NSBitmapImageRep, Int32, Int32, Double), String] {
+  let content = match self.window {
+    Some(win) =>
+      match win.content_view() {
+        Some(cv) => cv
+        None => self.root_view
+      }
+    None => self.root_view
+  }
+  content.layout_subtree_if_needed()
+  let bounds = content.bounds()
+  if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
+    return Err("empty AppKit content bounds")
+  }
+  guard content.bitmap_image_rep_for_caching_display_in_rect(bounds)
+    is Some(rep) else {
+    return Err("bitmap_image_rep_for_caching_display_in_rect failed")
+  }
+  content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
+  let img_rep = rep.as_nsimagerep()
+  let pw = img_rep.pixels_wide().to_int()
+  let ph = img_rep.pixels_high().to_int()
+  let px_w = if pw > 0 { pw } else { bounds.size.width.to_int().max(1) }
+  let px_h = if ph > 0 { ph } else { bounds.size.height.to_int().max(1) }
+  let scale = (px_w.to_double() / bounds.size.width).max(1.0)
+  Ok((rep, px_w, px_h, scale))
+}
+
+///|
+/// Capture the surface's live content view as `(width, height, scale, rgba8_bytes)`.
+pub fn AppKitSurface::capture_frame_rgba(
+  self : AppKitSurface,
+) -> Result[(Int32, Int32, Double, Bytes), String] {
+  let (rep, _px_w, _px_h, scale) = match self.capture_bitmap_rep() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  match rep.to_rgba_bytes() {
+    Some((rw, rh, rgba)) => {
+      let bw = self.root_view.bounds().size.width
+      let eff_scale = match self.window {
+        Some(win) =>
+          match win.content_view() {
+            Some(cv) if cv.bounds().size.width > 0.0 =>
+              (rw.to_double() / cv.bounds().size.width).max(1.0)
+            _ => scale
+          }
+        None => if bw > 0.0 { (rw.to_double() / bw).max(1.0) } else { scale }
+      }
+      Ok((rw, rh, eff_scale, rgba))
+    }
+    None => Err("to_rgba_bytes failed")
+  }
+}
+
+///|
+/// Capture the surface's live content view as `(width, height, scale, png_bytes)`.
+pub fn AppKitSurface::capture_frame_png(
+  self : AppKitSurface,
+) -> Result[(Int32, Int32, Double, Bytes), String] {
+  let (rep, px_w, px_h, scale) = match self.capture_bitmap_rep() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  guard rep.representation_using_type(
+      @AppKit.NSBitmapImageFileType::png(),
+      properties=@Foundation.NSDictionary::new(),
+    )
+    is Some(png_data) else {
+    return Err("png representation failed")
+  }
+  Ok((px_w, px_h, scale, png_data.to_bytes()))
+}
+
+///|
 /// Snapshot the live window content view into `publisher`'s global BGRA8
 /// `IOSurface` for zero-copy cross-process mirroring.
 pub fn AppKitSurface::publish_window_iosurface(
