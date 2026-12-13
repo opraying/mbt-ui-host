@@ -1,28 +1,58 @@
 # opraying/ui-host
 
-Framework-agnostic retained UI host and seven platform backends (`AppKit`, `UIKit`, `Android`, `GTK4`, `Win32`, `WinUI3`, `DOM`), plus headless `HostTesting` and compositor motion bridges (`HostMotion*`). `supported_targets = "native+js"`.
+Framework-agnostic retained UI host engine (`UiHostSession`) and platform backends for AppKit, UIKit, Android, GTK4, Win32, WinUI 3, and Web DOM, plus headless `HostTesting`, compositor motion bridges (`HostMotion*`), and the engine-neutral `UiGuest` contract.
 
-No dependency on `opraying/ui`, `opraying/ui-kit`, or a JS VM. Shared by `opraying/ui-native` (and downstream `opraying/design-studio`) and Holt Mode-3 (`holt/runtime/native` + `platforms/apple-macos/app_runner`).
+- **Supported targets**: `native+js` (portable core + headless host; platform backends target their OS or `js`)
 
-## Package Layout
+## Packages
 
-| Path | Role |
-| :--- | :--- |
-| `UiHostCore/` | Framework-neutral `HostOps`, `HostMotionOps`, `HostDeviceHub`, gestures, `AnimValue` (`native+js`) |
-| `UiHost/` | `UiHostSession[Node]` combining retained tree, `@FabricStyle.StyleEngine`, `@Taffy.LayoutTree`, input, and `FrameProfiler` (`native+js`) |
-| `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | 7 platform backends |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/` | Compositor motion bridges over `opraying/motion` |
-| `UiGuest/` | Engine-neutral guest UI contract (`GuestUi`, `HostGuestUi`, `ComponentHost`) over `opraying/host-value` (`native+js`) |
-| `HostTesting/` | Headless in-memory host (`native+js`) |
+| Package | Target | Role |
+| --- | --- | --- |
+| `opraying/ui-host/UiHostCore` | `native+js` | `HostOps`, `HostMotionOps`, `HostDeviceHub`, gestures, `AnimTransition`, `AnimValue`, frame pacing |
+| `opraying/ui-host/UiHost` | `native+js` | `UiHostSession[Node]`: retained tree, `@FabricStyle.StyleEngine`, `@Taffy.LayoutTree`, input, `FrameProfiler` |
+| `opraying/ui-host/UiGuest` | `native+js` | Engine-neutral guest UI contract (`GuestUi`, `HostGuestUi`, `ComponentHost`) over `opraying/host-value` |
+| `opraying/ui-host/HostTesting` | `native+js` | `MockNativeHost`, `TestDevice`, `InputTape`, `FilmRecorder`, UI craft & contrast audits |
+| `opraying/ui-host/HostAppKit`, `HostAppleCg`, `HostUIKit`, `HostAndroid`, `HostGtk`, `HostWin32`, `HostWinUI3` | `native` | Native OS backends |
+| `opraying/ui-host/HostDom` | `js` | Browser DOM backend |
+| `opraying/ui-host/HostMotionCommon`, `HostMotionSampler` | `native+js` | Shared motion types and frame sampler over `opraying/motion` |
+| `opraying/ui-host/HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostMotionDom` | platform | Compositor motion bridges (`HostMotionDom` is `js`-only) |
+| `opraying/ui-host/UiCanvas`, `UiCanvasWebGPU`, `UiGpu`, `UiVideo`, `UiWebView` | `native+js` | HDB1 2D canvas batch protocol and extended view contracts |
+| `opraying/ui-host/HostWebGPU`, `HostWebGPUDom` | `native` / `js` | WebGPU surface backends |
 
-## Scripts
+## Usage
 
-`./scripts/ci.sh` is the full gate. Commands and invariants are in [`AGENTS.md`](AGENTS.md).
+Add to `moon.mod`:
 
-## Changelog
+```json
+"import": {
+  "opraying/ui-host": "0.1.69"
+}
+```
 
-See [`CHANGELOG.md`](CHANGELOG.md).
+Drive a headless retained session and run UI craft audits:
 
-## License
+```moonbit
+let mock = @HostTesting.MockNativeHost::new(viewport_w=360.0, viewport_h=280.0)
+let session = @UiHost.UiHostSession::new(mock.host_ops())
+session.begin_batch()
+let col = session.create_node(VStack)
+session.set_class(col, "flex flex-col w-full h-full p-2 gap-2")
+let btn = session.create_node(Button)
+session.set_prop(btn, Title("Save"))
+session.set_prop(btn, TestId("save-btn"))
+session.insert_before(session.root_id(), col)
+session.insert_before(col, btn)
+session.end_batch()
+let _ = @HostTesting.assert_ui_craft(session)
+session.dispose()
+```
 
-Apache-2.0 (see [LICENSE](LICENSE)).
+## Runtime Caveats
+
+- `opraying/ui-host` has zero dependency on `opraying/ui`, `opraying/ui-kit`, or any JS VM.
+- `HostMotionOps` is optional: when omitted, animated updates apply their terminal value immediately.
+- Browser-only packages (`HostDom`, `HostMotionDom`, `HostWebGPUDom`) only compile on `--target js`.
+
+## Changelog & License
+
+See [CHANGELOG.md](CHANGELOG.md) and [LICENSE](LICENSE) (Apache-2.0).
