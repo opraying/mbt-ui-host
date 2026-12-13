@@ -23,11 +23,13 @@ priv struct GtkSystemViewState {
   )?
   color : @Gtk.ColorDialogButton?
   glass : @Gtk.Fixed?
+  sw : @Gtk.Switch?
   subs : Array[@LinuxRuntime.Subscription]
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut disabled : Bool
   mut applying : Bool
   mut checked : Bool
+  mut controlled : Bool
   mut text : String
   mut num : Double
   mut min : Double
@@ -50,6 +52,7 @@ fn new_gtk_system_view_state(
   ),
   color? : @Gtk.ColorDialogButton,
   glass? : @Gtk.Fixed,
+  sw? : @Gtk.Switch,
 ) -> GtkSystemViewState {
   {
     text_view,
@@ -58,11 +61,13 @@ fn new_gtk_system_view_state(
     date,
     color,
     glass,
+    sw,
     subs: [],
     emit: None,
     disabled: false,
     applying: false,
     checked: false,
+    controlled: false,
     text: "",
     num: 0.0,
     min: 0.0,
@@ -146,6 +151,11 @@ fn GtkSurface::gtk_system_view_spec(
   build : () -> (Int32, GtkSystemViewState),
   apply : (GtkSystemViewState, @UiHostCore.HostProp) -> Unit,
   measure? : (Double?, Double?) -> (Double, Double),
+  run_command? : (GtkSystemViewState, String, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+  controlled_props~ : Array[String] = [],
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   let states : Map[Int32, GtkSystemViewState] = Map([])
   @UiHostCore.HostCustomViewSpec::make(
@@ -173,6 +183,14 @@ fn GtkSurface::gtk_system_view_spec(
         None => self.measure_leaf(id, aw, ah)
       }
     },
+    run_command?=run_command.map(fn(cmd_fn) {
+      fn(id, name, arg) {
+        match states.get(id) {
+          Some(st) => cmd_fn(st, name, arg)
+          None => Err("system_view: unknown view id \{id}")
+        }
+      }
+    }),
     destroy=fn(id) {
       guard states.get(id) is Some(st) else { return }
       for sub in st.subs {
@@ -183,6 +201,7 @@ fn GtkSurface::gtk_system_view_spec(
       states.remove(id)
     },
     should_recycle=fn(_id) { false },
+    controlled_props~,
   )
 }
 
@@ -556,9 +575,114 @@ fn GtkSurface::make_gtk_glass_view_spec(
 }
 
 ///|
-/// Register the GTK4-native system extended views on `self` (called by
-/// `GtkSurface::new`). Names already defined are left untouched, so a host
-/// `define_view` (before or after) always wins.
+fn GtkSurface::make_gtk_switch_spec(
+  self : GtkSurface,
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  let sync_gtk_switch = fn(
+    st : GtkSystemViewState,
+    sw : @Gtk.Switch,
+    b : Bool,
+  ) {
+    let prev = st.applying
+    st.applying = true
+    st.checked = b
+    if sw.active() != b {
+      sw.set_active(b)
+    }
+    if sw.state() != b {
+      sw.set_state(b)
+    }
+    st.applying = prev
+  }
+  self.gtk_system_view_spec(
+    fn() {
+      let sw = @Gtk.Switch::new()
+      let id = self.register_widget(sw.as_gtk_widget())
+      let st = new_gtk_system_view_state(sw~)
+      let sub = sw
+        .connect_state_set(fn(_s, state) {
+          if st.applying || st.disabled {
+            let prev = st.applying
+            st.applying = true
+            if sw.active() != st.checked {
+              sw.set_active(st.checked)
+            }
+            if sw.state() != st.checked {
+              sw.set_state(st.checked)
+            }
+            st.applying = prev
+            return true
+          }
+          if st.controlled {
+            let prev = st.applying
+            st.applying = true
+            if sw.active() != st.checked {
+              sw.set_active(st.checked)
+            }
+            if sw.state() != st.checked {
+              sw.set_state(st.checked)
+            }
+            st.applying = prev
+            st.fire(ChangeBool(state))
+            return true
+          }
+          st.checked = state
+          st.fire(ChangeBool(state))
+          false
+        })
+        .to_subscription(sw)
+      st.subs.push(sub)
+      (id, st)
+    },
+    fn(st, prop) {
+      guard st.sw is Some(sw) else { return }
+      match prop {
+        Checked(b) => {
+          st.controlled = true
+          sync_gtk_switch(st, sw, b)
+        }
+        Disabled(b) => {
+          st.disabled = b
+          sw.as_gtk_widget().set_sensitive(!b)
+        }
+        Title(t) =>
+          sw
+          .as_gtk_widget()
+          .set_tooltip_text(if t.is_empty() { None } else { Some(t) })
+        _ => ()
+      }
+    },
+    run_command=fn(st, name, arg) {
+      guard st.sw is Some(sw) else {
+        return Err("switch: missing GtkSwitch widget")
+      }
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            sync_gtk_switch(st, sw, b)
+          }
+          st.fire(ChangeBool(b))
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    controlled_props=["checked"],
+  )
+}
+
+///|
+/// Register the GTK4-native system extended views (plus `ui:custom:switch`) on
+/// `self` (called by `GtkSurface::new`). Names already defined are left untouched,
+/// so a host `define_view` (before or after) always wins.
 fn GtkSurface::register_system_views(self : GtkSurface) -> Unit {
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_gtk_text_area_spec() }),
@@ -567,6 +691,7 @@ fn GtkSurface::register_system_views(self : GtkSurface) -> Unit {
     ("date_picker", fn() { self.make_gtk_date_picker_spec() }),
     ("color_well", fn() { self.make_gtk_color_well_spec() }),
     ("glass_view", fn() { self.make_gtk_glass_view_spec() }),
+    ("switch", fn() { self.make_gtk_switch_spec() }),
     (@UiCanvas.CANVAS_VIEW_NAME, fn() { self.make_gtk_canvas_spec() }),
   ]
   for entry in specs {

@@ -24,6 +24,9 @@ const W32_WM_NOTIFY : UInt32 = 0x004EU
 const W32_BS_PUSHBUTTON : UInt32 = 0x0000U
 
 ///|
+const W32_BS_CHECKBOX : UInt32 = 0x0002U
+
+///|
 const W32_BS_RADIOBUTTON : UInt32 = 0x0004U
 
 ///|
@@ -88,6 +91,8 @@ priv struct Win32SystemViewState {
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut disabled : Bool
   mut applying : Bool
+  mut checked : Bool
+  mut controlled : Bool
   mut text : String
   mut title : String
   mut num : Double
@@ -106,6 +111,8 @@ fn new_win32_system_view_state() -> Win32SystemViewState {
     emit: None,
     disabled: false,
     applying: false,
+    checked: false,
+    controlled: false,
     text: "",
     title: "",
     num: 0.0,
@@ -210,6 +217,11 @@ fn Win32Surface::win32_system_view_spec(
   apply : (Win32SystemViewState, @UiHostCore.HostProp) -> Unit,
   measure : (Win32SystemViewState, Double?, Double?) -> (Double, Double),
   set_frame? : (Win32SystemViewState) -> Unit,
+  run_command? : (Win32SystemViewState, String, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+  controlled_props~ : Array[String] = [],
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   ignore(self)
   let states : Map[Int32, Win32SystemViewState] = Map([])
@@ -244,6 +256,14 @@ fn Win32Surface::win32_system_view_spec(
         _ => ()
       }
     },
+    run_command?=run_command.map(fn(cmd_fn) {
+      fn(id, name, arg) {
+        match states.get(id) {
+          Some(st) => cmd_fn(st, name, arg)
+          None => Err("system_view: unknown view id \{id}")
+        }
+      }
+    }),
     destroy=fn(id) {
       guard states.get(id) is Some(st) else { return }
       handlers.remove(st.hwnd)
@@ -256,6 +276,7 @@ fn Win32Surface::win32_system_view_spec(
       states.remove(id)
     },
     should_recycle=fn(_id) { false },
+    controlled_props~,
   )
 }
 
@@ -766,6 +787,121 @@ fn Win32Surface::make_win32_color_well_spec(
 }
 
 ///|
+fn Win32Surface::make_win32_switch_spec(
+  self : Win32Surface,
+  handlers : Map[UInt64, (UInt32, UInt32, UInt64) -> Bool],
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  let set_check = fn(st : Win32SystemViewState, b : Bool) {
+    st.checked = b
+    ignore(
+      win32_send_msg(
+        st.hwnd,
+        W32_BM_SETCHECK,
+        if b {
+          W32_BST_CHECKED
+        } else {
+          W32_BST_UNCHECKED
+        },
+        0L,
+      ),
+    )
+  }
+  self.win32_system_view_spec(
+    handlers,
+    fn(st) {
+      let cmd_id = self.alloc_cmd_id()
+      let h = win32_create_child_hwnd(
+        0U,
+        "BUTTON",
+        "",
+        @Winuser.WS_CHILD |
+        @Winuser.WS_VISIBLE |
+        @Winuser.WS_TABSTOP |
+        W32_BS_CHECKBOX,
+        0,
+        0,
+        80,
+        24,
+        self.window.hwnd(),
+        cmd_id,
+      )
+      st.hwnd = h
+      st.id = self.register_system_node("switch", WSystem(h, cmd_id))
+      handlers[h] = fn(msg, code, _lp) {
+        if msg == @Winuser.WM_COMMAND &&
+          code.reinterpret_as_int() == W32_BN_CLICKED {
+          if st.disabled {
+            return true
+          }
+          let next = !st.checked
+          if !st.controlled {
+            set_check(st, next)
+          }
+          st.fire(ChangeBool(next))
+          true
+        } else {
+          false
+        }
+      }
+    },
+    fn(st, prop) {
+      match prop {
+        Title(t) => {
+          st.title = t
+          @Winuser.set_window_text(st.hwnd, t) catch {
+            _ => ()
+          }
+        }
+        Checked(b) => {
+          st.controlled = true
+          set_check(st, b)
+        }
+        Disabled(b) => {
+          st.disabled = b
+          win32_enable_hwnd(st.hwnd, !b)
+        }
+        _ => ()
+      }
+    },
+    fn(st, _aw, _ah) {
+      let (tw, th) = self.measure_text_gdi_or_fallback(
+        st.title,
+        13.0,
+        Regular,
+        None,
+        false,
+      )
+      if st.title.is_empty() {
+        (44.0, 24.0)
+      } else {
+        (tw + 26.0, th.max(24.0))
+      }
+    },
+    run_command=fn(st, name, arg) {
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            set_check(st, b)
+          }
+          st.fire(ChangeBool(b))
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    controlled_props=["checked"],
+  )
+}
+
+///|
 /// Register the Win32-native system extended views on `self` (called by
 /// `Win32Surface::new` after the window hooks). Names already defined are
 /// left untouched, so a host `define_view` (before or after) always wins.
@@ -813,6 +949,7 @@ fn Win32Surface::register_system_views(self : Win32Surface) -> Unit {
     ("stepper", fn() { self.make_win32_stepper_spec(handlers) }),
     ("date_picker", fn() { self.make_win32_date_picker_spec(handlers) }),
     ("color_well", fn() { self.make_win32_color_well_spec(handlers) }),
+    ("switch", fn() { self.make_win32_switch_spec(handlers) }),
     // No Win32 2D canvas renderer yet: a sized "unavailable" label.
     (
       @UiCanvas.CANVAS_VIEW_NAME,

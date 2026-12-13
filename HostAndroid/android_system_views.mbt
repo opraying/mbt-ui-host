@@ -20,11 +20,13 @@ priv struct AndroidSystemViewState {
   picker : @AndroidWidget.NumberPicker?
   button : @AndroidWidget.Button?
   frame : @AndroidWidget.FrameLayout?
+  switch_ : @AndroidWidget.Switch?
   mut watcher : @AndroidText.TextWatcher?
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut disabled : Bool
   mut applying : Bool
   mut checked : Bool
+  mut controlled : Bool
   mut text : String
   mut num : Double
   mut min : Double
@@ -42,6 +44,7 @@ fn new_android_system_view_state(
   picker? : @AndroidWidget.NumberPicker,
   button? : @AndroidWidget.Button,
   frame? : @AndroidWidget.FrameLayout,
+  switch_? : @AndroidWidget.Switch,
 ) -> AndroidSystemViewState {
   {
     edit,
@@ -49,11 +52,13 @@ fn new_android_system_view_state(
     picker,
     button,
     frame,
+    switch_,
     watcher: None,
     emit: None,
     disabled: false,
     applying: false,
     checked: false,
+    controlled: false,
     text: "",
     num: 0.0,
     min: 0.0,
@@ -140,6 +145,11 @@ fn AndroidSurface::android_system_view_spec(
     Double,
   ),
   set_frame? : (AndroidSystemViewState) -> Unit,
+  run_command? : (AndroidSystemViewState, String, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+  controlled_props~ : Array[String] = [],
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   let states : Map[Int32, AndroidSystemViewState] = Map([])
   @UiHostCore.HostCustomViewSpec::make(
@@ -172,6 +182,14 @@ fn AndroidSurface::android_system_view_spec(
         _ => ()
       }
     },
+    run_command?=run_command.map(fn(cmd_fn) {
+      fn(id, name, arg) {
+        match states.get(id) {
+          Some(st) => cmd_fn(st, name, arg)
+          None => Err("system_view: unknown view id \{id}")
+        }
+      }
+    }),
     destroy=fn(id) {
       guard states.get(id) is Some(st) else { return }
       st.emit = None
@@ -189,11 +207,19 @@ fn AndroidSurface::android_system_view_spec(
             )
           None => ()
         }
+        match st.switch_ {
+          Some(sw) => {
+            let null_chk : @AndroidWidget.CompoundButton_OnCheckedChangeListener? = None
+            sw.set_on_checked_change_listener(null_chk)
+          }
+          None => ()
+        }
       })
       st.watcher = None
       states.remove(id)
     },
     should_recycle=fn(_id) { false },
+    controlled_props~,
   )
 }
 
@@ -595,10 +621,98 @@ fn AndroidSurface::make_android_glass_view_spec(
 }
 
 ///|
-/// Register the Android-native system extended views on `self` (called by
-/// `AndroidSurface::new`). Names already defined are left untouched, so a
-/// host `define_view` (before or after) always wins. `color_well` is left
-/// to the portable `UiHostSession` fallback.
+fn AndroidSurface::make_android_switch_spec(
+  self : AndroidSurface,
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  self.android_system_view_spec(
+    fn() {
+      let sw = @AndroidWidget.Switch::new(self.activity)
+      sw.set_text_color(color_argb(Primary, dark=self.dark_mode))
+      let id = self.register_view(sw.as_view())
+      let st = new_android_system_view_state(switch_=sw)
+      try {
+        let l = @AndroidWidget.CompoundButton_OnCheckedChangeListener::implement(fn(
+            _b,
+            checked,
+          ) {
+            if st.applying {
+              return
+            }
+            if st.disabled {
+              st.applying = true
+              sw.set_checked(st.checked)
+              st.applying = false
+              return
+            }
+            if st.controlled {
+              st.applying = true
+              sw.set_checked(st.checked)
+              st.applying = false
+            } else {
+              st.checked = checked
+            }
+            st.fire(ChangeBool(checked))
+          },
+        )
+        sw.set_on_checked_change_listener(Some(l))
+      } catch {
+        _ => ()
+      }
+      (id, st)
+    },
+    fn(st, prop) {
+      guard st.switch_ is Some(sw) else { return }
+      match prop {
+        Title(t) => sw.set_text(t)
+        Checked(b) => {
+          st.controlled = true
+          st.checked = b
+          sw.set_checked(b)
+        }
+        Disabled(b) => {
+          st.disabled = b
+          sw.set_enabled(!b)
+        }
+        _ => ()
+      }
+    },
+    run_command=fn(st, name, arg) {
+      guard st.switch_ is Some(sw) else {
+        return Err("switch: missing Android Switch widget")
+      }
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            with_jni_frame(fn() {
+              st.applying = true
+              st.checked = b
+              sw.set_checked(b)
+              st.applying = false
+            })
+          }
+          st.fire(ChangeBool(b))
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    controlled_props=["checked"],
+  )
+}
+
+///|
+/// Register the Android-native system extended views (plus `ui:custom:switch`) on
+/// `self` (called by `AndroidSurface::new`). Names already defined are left
+/// untouched, so a host `define_view` (before or after) always wins. `color_well`
+/// is left to the portable `UiHostSession` fallback.
 fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_android_text_area_spec() }),
@@ -606,6 +720,7 @@ fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
     ("stepper", fn() { self.make_android_stepper_spec() }),
     ("date_picker", fn() { self.make_android_date_picker_spec() }),
     ("glass_view", fn() { self.make_android_glass_view_spec() }),
+    ("switch", fn() { self.make_android_switch_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

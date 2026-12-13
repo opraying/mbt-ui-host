@@ -330,3 +330,57 @@ test "Dom secure_field: __secure toggles input type=password" {
   session.dispose()
   surface.close()
 }
+
+///|
+test "Dom switch: input[role=switch], controlled_props=checked, controlled click revert, and commands" {
+  let (surface, session, events) = sysview_fixture()
+  assert_true(session.has_native_view("switch"))
+  let (id, label) = sysview_mount(surface, session, "switch", [
+    ("title", Str("Notifications")),
+    ("checked", Bool(false)),
+  ])
+  assert_true(session.is_controlled_prop(Custom("switch"), "checked"))
+  let input = label.get_prop("children").get_index(0)
+  let span = label.get_prop("children").get_index(1)
+  assert_eq(
+    js_str(input.call("getAttribute", [@JsRuntime.any("type")])),
+    "checkbox",
+  )
+  assert_eq(
+    js_str(input.call("getAttribute", [@JsRuntime.any("role")])),
+    "switch",
+  )
+  assert_eq(js_str(span.get_prop("textContent")), "Notifications")
+  assert_eq(session.run_op("get_checked", target_id=id), Ok(Bool(false)))
+
+  // Controlled click proposes ChangeBool(true) while keeping native checkbox unchecked.
+  sysview_fire_js(input, "click", "checked", @JsRuntime.any(true))
+  assert_eq(events, [(id, ChangeBool(true))])
+  let checked1 : Bool = @JsRuntime.from_any(input.get_prop("checked"))
+  assert_false(checked1)
+
+  // Command set_checked behaves consistently with controlled guard, then parent applies Checked(true).
+  assert_eq(
+    session.run_op("set_checked", target_id=id, arg=Bool(true)),
+    Ok(Bool(false)),
+  )
+  session.set_raw_prop(id, "checked", Bool(true))
+  session.flush()
+  let checked2 : Bool = @JsRuntime.from_any(input.get_prop("checked"))
+  assert_true(checked2)
+  assert_eq(session.run_op("get_checked", target_id=id), Ok(Bool(true)))
+
+  // Disabled switch ignores clicks & commands.
+  session.set_raw_prop(id, "disabled", Bool(true))
+  session.flush()
+  sysview_fire_js(input, "click", "checked", @JsRuntime.any(false))
+  let checked3 : Bool = @JsRuntime.from_any(input.get_prop("checked"))
+  assert_true(checked3)
+  assert_eq(
+    session.run_op("set_checked", target_id=id, arg=Bool(false)),
+    Ok(Bool(true)),
+  )
+  assert_eq(events.length(), 2)
+  session.dispose()
+  surface.close()
+}

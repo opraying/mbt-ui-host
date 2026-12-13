@@ -39,6 +39,8 @@ pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) ->
 
 pub fn register_gpu_view(MockNativeHost, @UiHost.UiHostSession[Int32], on_surface_ready? : (MockGpuSurfaceEvent) -> Unit, on_surface_resize? : (MockGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> Unit
 
+pub fn register_switch_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
+
 pub fn register_video_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit

@@ -13,6 +13,7 @@ priv struct DomSystemView {
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut disabled : Bool
   mut checked : Bool
+  mut controlled : Bool
   mut num : Double
   mut min : Double
   mut max : Double
@@ -31,6 +32,7 @@ fn new_dom_system_view(
     emit: None,
     disabled: false,
     checked: false,
+    controlled: false,
     num: 0.0,
     min: -1.0e300,
     max: 1.0e300,
@@ -110,6 +112,11 @@ fn DomNativeSurface::system_view_spec(
   build : () -> (@Dom.Element, DomSystemView),
   listen : (DomSystemView) -> Array[@JsRuntime.Subscription],
   apply : (DomSystemView, @UiHostCore.HostProp) -> Unit,
+  run_command? : (DomSystemView, String, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+  controlled_props~ : Array[String] = [],
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   let states : Map[Int32, DomSystemView] = Map([])
   @UiHostCore.HostCustomViewSpec::make(
@@ -136,6 +143,14 @@ fn DomNativeSurface::system_view_spec(
         _ => apply(st, prop)
       }
     },
+    run_command?=run_command.map(fn(cmd_fn) {
+      fn(id, name, arg) {
+        match states.get(id) {
+          Some(st) => cmd_fn(st, name, arg)
+          None => Err("system_view: unknown view id \{id}")
+        }
+      }
+    }),
     destroy=fn(id) {
       match states.get(id) {
         Some(st) => {
@@ -145,6 +160,7 @@ fn DomNativeSurface::system_view_spec(
         None => ()
       }
     },
+    controlled_props~,
   )
 }
 
@@ -405,8 +421,96 @@ fn DomNativeSurface::make_dom_glass_view_spec(
 }
 
 ///|
-/// Register the 6 system extended views on `self` (called by
-/// `DomNativeSurface::new`). Names already defined are left untouched.
+fn DomNativeSurface::make_dom_switch_spec(
+  self : DomNativeSurface,
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  let apply_checked = fn(st : DomSystemView, b : Bool) {
+    st.checked = b
+    st.input.as_any().set_prop("checked", @JsRuntime.any(b))
+    set_attr_safe(st.input, "aria-checked", if b { "true" } else { "false" })
+  }
+  self.system_view_spec(
+    fn() {
+      let lbl = create_el_or_abort(self.doc, "label")
+      lbl.set_class_name("uin-switch")
+      let inp = create_el_or_abort(self.doc, "input")
+      set_attr_safe(inp, "type", "checkbox")
+      set_attr_safe(inp, "role", "switch")
+      set_attr_safe(inp, "aria-checked", "false")
+      let text = create_el_or_abort(self.doc, "span")
+      ignore(lbl.append_child(inp.as_node())) catch {
+        _ => ()
+      }
+      ignore(lbl.append_child(text.as_node())) catch {
+        _ => ()
+      }
+      (lbl, new_dom_system_view(inp, label=text))
+    },
+    fn(st) {
+      [
+        st.input.on("click", fn(_ev) {
+          if st.disabled {
+            st.input.as_any().set_prop("checked", @JsRuntime.any(st.checked))
+            return
+          }
+          let next = !st.checked
+          if st.controlled {
+            // Controlled: revert any browser toggle until the app updates `checked`.
+            st.input.as_any().set_prop("checked", @JsRuntime.any(st.checked))
+          } else {
+            apply_checked(st, next)
+          }
+          st.fire(ChangeBool(next))
+        }),
+      ]
+    },
+    fn(st, prop) {
+      match prop {
+        Checked(b) => {
+          st.controlled = true
+          apply_checked(st, b)
+        }
+        Title(t) => {
+          match st.label {
+            Some(span) => span.set_text_content(t)
+            None => ()
+          }
+          if t.is_empty() {
+            remove_attr_safe(st.input, "aria-label")
+          } else {
+            set_attr_safe(st.input, "aria-label", t)
+          }
+        }
+        _ => ()
+      }
+    },
+    run_command=fn(st, name, arg) {
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            apply_checked(st, b)
+          }
+          st.fire(ChangeBool(b))
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    controlled_props=["checked"],
+  )
+}
+
+///|
+/// Register the system extended views (plus `ui:custom:switch`) on `self`
+/// (called by `DomNativeSurface::new`). Names already defined are left untouched.
 pub fn DomNativeSurface::register_system_views(self : DomNativeSurface) -> Unit {
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_dom_text_area_spec() }),
@@ -415,6 +519,7 @@ pub fn DomNativeSurface::register_system_views(self : DomNativeSurface) -> Unit 
     ("date_picker", fn() { self.make_dom_date_picker_spec() }),
     ("color_well", fn() { self.make_dom_color_well_spec() }),
     ("glass_view", fn() { self.make_dom_glass_view_spec() }),
+    ("switch", fn() { self.make_dom_switch_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

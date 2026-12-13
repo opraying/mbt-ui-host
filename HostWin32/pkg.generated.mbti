@@ -29,6 +29,8 @@ pub fn parse_image_dimensions(Bytes) -> (Int32, Int32)?
 
 pub fn px_to_dp(Int32, Double) -> Double
 
+pub fn register_default_plugins(Win32Surface, @UiHost.UiHostSession[Int32]) -> Unit
+
 pub fn sf_symbol_to_segoe_glyph(String) -> String
 
 pub fn sf_symbol_to_segoe_pair(String) -> (String, String)

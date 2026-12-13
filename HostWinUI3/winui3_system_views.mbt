@@ -691,6 +691,162 @@ fn WinUI3Surface::make_winui3_color_well_spec(
 }
 
 ///|
+priv struct WinUI3SwitchState {
+  ts : @Microsoft_UI_Xaml_Controls.IToggleSwitch
+  mut checked : Bool
+  mut controlled : Bool
+  mut disabled : Bool
+  mut applying : Bool
+  mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+}
+
+///|
+fn WinUI3Surface::make_winui3_switch_spec(
+  self : WinUI3Surface,
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  let states : Map[Int32, WinUI3SwitchState] = Map([])
+  @UiHostCore.HostCustomViewSpec::make(
+    create=fn() {
+      let id = self.next_id
+      self.next_id = id + 1
+      try {
+        let raw = @Roapi.ro_activate_instance(
+          "Microsoft.UI.Xaml.Controls.ToggleSwitch",
+        )
+        let ts = @Microsoft_UI_Xaml_Controls.IToggleSwitch::query(raw)
+        match self.box_str("") {
+          Some(empty) => {
+            ts.set_on_content(empty) catch {
+              _ => ()
+            }
+            ts.set_off_content(empty) catch {
+              _ => ()
+            }
+          }
+          None => ()
+        }
+        let st : WinUI3SwitchState = {
+          ts,
+          checked: false,
+          controlled: false,
+          disabled: false,
+          applying: false,
+          emit: None,
+        }
+        states[id] = st
+        self.insert_built_node(
+          id,
+          Custom("switch"),
+          WSwitch(ts),
+          @Microsoft_UI_Xaml.IUIElement::query(raw),
+          @Microsoft_UI_Xaml.IFrameworkElement::query(raw),
+        )
+        let cb_id = register_event_cb(fn() {
+          if st.applying {
+            return
+          }
+          if st.disabled {
+            st.applying = true
+            ts.set_is_on(st.checked) catch {
+              _ => ()
+            }
+            st.applying = false
+            return
+          }
+          let v = ts.is_on() catch { _ => st.checked }
+          if st.controlled {
+            st.applying = true
+            ts.set_is_on(st.checked) catch {
+              _ => ()
+            }
+            st.applying = false
+          } else {
+            st.checked = v
+          }
+          match st.emit {
+            Some(f) => f(ChangeBool(v))
+            None => ()
+          }
+        })
+        ignore(c_subscribe_event(ts.as_com().raw(), 21, cb_id))
+        match self.nodes.get(id) {
+          Some(node) => node.event_cb_ids.push(cb_id)
+          None => ()
+        }
+      } catch {
+        _ => ()
+      }
+      id
+    },
+    attach=fn(id, emit) {
+      match states.get(id) {
+        Some(st) => st.emit = Some(emit)
+        None => ()
+      }
+    },
+    set_prop=fn(id, prop) {
+      guard states.get(id) is Some(st) else { return }
+      st.applying = true
+      match prop {
+        Checked(b) => {
+          st.controlled = true
+          st.checked = b
+          st.ts.set_is_on(b) catch {
+            _ => ()
+          }
+        }
+        Disabled(b) => st.disabled = b
+        _ => ()
+      }
+      st.applying = false
+    },
+    measure_leaf=fn(id, aw, ah) { self.measure_leaf(id, aw, ah) },
+    run_command=fn(id, name, arg) {
+      guard states.get(id) is Some(st) else {
+        return Err("switch: unknown view id \{id}")
+      }
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            st.applying = true
+            st.checked = b
+            st.ts.set_is_on(b) catch {
+              _ => ()
+            }
+            st.applying = false
+          }
+          match st.emit {
+            Some(f) => f(ChangeBool(b))
+            None => ()
+          }
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    destroy=fn(id) {
+      match states.get(id) {
+        Some(st) => {
+          st.emit = None
+          states.remove(id)
+        }
+        None => ()
+      }
+    },
+    should_recycle=fn(_id) { false },
+    controlled_props=["checked"],
+  )
+}
+
+///|
 /// Register the WinUI 3 system extended views on `self` (called by
 /// `WinUI3Surface::new`). Names already defined are left untouched, so a
 /// host `define_view` (before or after) always wins; a view whose XAML
@@ -715,6 +871,10 @@ fn WinUI3Surface::register_system_views(self : WinUI3Surface) -> Unit {
     winui3_class_available("Microsoft.UI.Xaml.Controls.ColorPicker") &&
     winui3_class_available("Microsoft.UI.Xaml.Controls.Flyout") {
     self.custom_views["color_well"] = self.make_winui3_color_well_spec()
+  }
+  if !self.custom_views.contains("switch") &&
+    winui3_class_available("Microsoft.UI.Xaml.Controls.ToggleSwitch") {
+    self.custom_views["switch"] = self.make_winui3_switch_spec()
   }
   // Direct2D on a SwapChainPanel (winui3_canvas.mbt); falls back to the
   // "unavailable" label per node when the panel / device cannot be created.

@@ -40,6 +40,8 @@ pub fn parse_share_payload(String) -> (String, String)
 
 pub fn px_to_dp(Int32, Double) -> Double
 
+pub fn register_default_plugins(AndroidSurface, @UiHost.UiHostSession[Int32]) -> Unit
+
 pub fn sanitize_density(Double) -> Double
 
 pub fn sf_symbol_to_glyph(StringView) -> String

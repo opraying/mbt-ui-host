@@ -15,10 +15,13 @@ priv struct UIKitSystemViewState {
   picker : @UIKit.UIDatePicker?
   well : @UIKit.UIColorWell?
   effect_view : @UIKit.UIVisualEffectView?
+  switch_ : @UIKit.UISwitch?
   subs : Array[@Objc2Runtime.Subscription]
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut disabled : Bool
   mut applying : Bool
+  mut checked : Bool
+  mut controlled : Bool
   mut target_value : Double?
   mut pad_w : Double
   mut pad_h : Double
@@ -32,6 +35,7 @@ fn new_uikit_system_view_state(
   picker? : @UIKit.UIDatePicker,
   well? : @UIKit.UIColorWell,
   effect_view? : @UIKit.UIVisualEffectView,
+  switch_? : @UIKit.UISwitch,
 ) -> UIKitSystemViewState {
   {
     view,
@@ -40,10 +44,13 @@ fn new_uikit_system_view_state(
     picker,
     well,
     effect_view,
+    switch_,
     subs: [],
     emit: None,
     disabled: false,
     applying: false,
+    checked: false,
+    controlled: false,
     target_value: None,
     pad_w: 32.0,
     pad_h: 32.0,
@@ -189,6 +196,11 @@ fn UIKitSurface::system_view_spec(
   build : () -> (Int32, UIKitSystemViewState),
   apply : (UIKitSystemViewState, @UiHostCore.HostProp) -> Unit,
   measure : (UIKitSystemViewState, Double?, Double?) -> (Double, Double),
+  run_command? : (UIKitSystemViewState, String, @UiHostCore.HostPropValue) -> Result[
+    @UiHostCore.HostPropValue,
+    String,
+  ],
+  controlled_props~ : Array[String] = [],
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   ignore(self)
   let states : Map[Int32, UIKitSystemViewState] = Map([])
@@ -216,6 +228,14 @@ fn UIKitSurface::system_view_spec(
         None => (0.0, 0.0)
       }
     },
+    run_command?=run_command.map(fn(cmd_fn) {
+      fn(id, name, arg) {
+        match states.get(id) {
+          Some(st) => cmd_fn(st, name, arg)
+          None => Err("system_view: unknown view id \{id}")
+        }
+      }
+    }),
     destroy=fn(id) {
       match states.get(id) {
         Some(st) => {
@@ -229,6 +249,7 @@ fn UIKitSurface::system_view_spec(
         None => ()
       }
     },
+    controlled_props~,
   )
 }
 
@@ -479,10 +500,99 @@ fn UIKitSurface::make_uikit_glass_view_spec(
 }
 
 ///|
-/// Register the UIKit-native system extended views on `self` (called by
-/// `UIKitSurface::new`). Names already defined are left untouched, so a
-/// host `define_view` (before or after) always wins. `radio` is left to the
-/// portable `UiHostSession` fallback.
+fn UIKitSurface::make_uikit_switch_spec(
+  self : UIKitSurface,
+) -> @UiHostCore.HostCustomViewSpec[Int32] {
+  self.system_view_spec(
+    fn() {
+      let sw = @UIKit.UISwitch::new_with_frame(
+        @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
+      )
+      let id = self.register_view(sw.as_uiview())
+      let st = new_uikit_system_view_state(sw.as_uiview(), switch_=sw)
+      if is_uikit_available() {
+        st.subs.push(
+          sw
+          .as_uicontrol()
+          .on_event(@UIKit.UIControlEvents::value_changed(), fn(_) {
+            if st.applying {
+              return
+            }
+            if st.disabled {
+              st.applying = true
+              sw.set_on(st.checked)
+              st.applying = false
+              return
+            }
+            let on = sw.is_on()
+            if st.controlled {
+              st.applying = true
+              sw.set_on(st.checked)
+              st.applying = false
+            } else {
+              st.checked = on
+            }
+            st.fire(ChangeBool(on))
+          }),
+        )
+      }
+      (id, st)
+    },
+    fn(st, prop) {
+      guard st.switch_ is Some(sw) else { return }
+      match prop {
+        Checked(b) => {
+          st.controlled = true
+          st.checked = b
+          sw.set_on(b)
+        }
+        Disabled(b) => {
+          st.disabled = b
+          sw.as_uicontrol().set_enabled(!b)
+        }
+        Title(t) =>
+          sw
+          .as_uiview()
+          .set_accessibility_label(if t.is_empty() { None } else { Some(t) })
+        _ => ()
+      }
+    },
+    fn(st, _aw, _ah) { uikit_fitting_size(st.view, 51.0, 31.0) },
+    run_command=fn(st, name, arg) {
+      guard st.switch_ is Some(sw) else {
+        return Err("switch: missing UISwitch handle")
+      }
+      match name {
+        "get_checked" => Ok(Bool(st.checked))
+        "set_checked" => {
+          let b = match arg {
+            Bool(v) => v
+            _ => return Err("switch: set_checked expects a Bool argument")
+          }
+          if st.disabled {
+            return Ok(Bool(st.checked))
+          }
+          if !st.controlled {
+            st.applying = true
+            st.checked = b
+            sw.set_on(b)
+            st.applying = false
+          }
+          st.fire(ChangeBool(b))
+          Ok(Bool(st.checked))
+        }
+        _ => Err("switch: unknown command \{name}")
+      }
+    },
+    controlled_props=["checked"],
+  )
+}
+
+///|
+/// Register the UIKit-native system extended views (plus `ui:custom:switch`) on
+/// `self` (called by `UIKitSurface::new`). Names already defined are left
+/// untouched, so a host `define_view` (before or after) always wins. `radio` is
+/// left to the portable `UiHostSession` fallback.
 pub fn UIKitSurface::register_system_views(self : UIKitSurface) -> Unit {
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_uikit_text_area_spec() }),
@@ -490,6 +600,7 @@ pub fn UIKitSurface::register_system_views(self : UIKitSurface) -> Unit {
     ("date_picker", fn() { self.make_uikit_date_picker_spec() }),
     ("color_well", fn() { self.make_uikit_color_well_spec() }),
     ("glass_view", fn() { self.make_uikit_glass_view_spec() }),
+    ("switch", fn() { self.make_uikit_switch_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {
