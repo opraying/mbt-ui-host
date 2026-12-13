@@ -27,6 +27,19 @@ pub fn is_system_view(name : String) -> Bool {
 }
 
 ///|
+/// Names of the 4 default media/graphics plugin custom views (`ui:custom:<name>`).
+pub fn default_plugin_view_names() -> Array[String] {
+  ["canvas", "gpu", "webview", "video"]
+}
+
+///|
+/// Names of the custom native views backing `UiKitAuthoring` `Realization::System`
+/// components across host backends (`ui:custom:<name>`).
+pub fn authoring_system_view_names() -> Array[String] {
+  ["switch"]
+}
+
+///|
 /// Map the `date_picker` `dateModeCode` wire number to its `dateMode` name
 /// (`1` = `"time"`, `2` = `"datetime"`, anything else = `"date"`).
 pub fn date_mode_from_code(code : Double) -> String {

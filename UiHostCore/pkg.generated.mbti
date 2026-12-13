@@ -26,6 +26,8 @@ pub fn anim_spring_with_velocity(stiffness? : Double, damping? : Double, mass? :
 
 pub fn anim_timing(duration_ms? : Double, easing? : Easing, delay_ms? : Double) -> AnimTransition
 
+pub fn authoring_system_view_names() -> Array[String]
+
 pub fn date_from_wire_fields(Int32, Int32, Int32, Int32, Int32) -> Double?
 
 pub fn date_mode_from_code(Double) -> String
@@ -45,6 +47,8 @@ pub fn decode_items(String) -> Array[(String, String)]
 pub fn decode_resolved_rich_runs(String) -> Array[ResolvedRichRun]
 
 pub fn decode_rich_runs(String) -> Array[TextRun]
+
+pub fn default_plugin_view_names() -> Array[String]
 
 pub fn default_reset_prop(String) -> HostProp?
 
@@ -371,10 +375,11 @@ pub struct HostCustomViewSpec[Node] {
   on_event : ((Node, HostEvent) -> Unit)?
   run_command : ((Node, String, HostPropValue) -> Result[HostPropValue, String])?
   destroy : (Node) -> Unit
+  controlled_props : Array[String]
   should_recycle : ((Node) -> Bool)?
   prepare_for_recycle : ((Node) -> Unit)?
 }
-pub fn[Node] HostCustomViewSpec::make(create~ : () -> Node, attach? : (Node, (HostEvent) -> Unit) -> Unit, set_prop? : (Node, HostProp) -> Unit, unset_prop? : (Node, String) -> Unit, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), set_frame? : (Node, Double, Double, Double, Double) -> Unit, on_event? : (Node, HostEvent) -> Unit, run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String], destroy? : (Node) -> Unit, should_recycle? : (Node) -> Bool, prepare_for_recycle? : (Node) -> Unit) -> Self[Node]
+pub fn[Node] HostCustomViewSpec::make(create~ : () -> Node, attach? : (Node, (HostEvent) -> Unit) -> Unit, set_prop? : (Node, HostProp) -> Unit, unset_prop? : (Node, String) -> Unit, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), set_frame? : (Node, Double, Double, Double, Double) -> Unit, on_event? : (Node, HostEvent) -> Unit, run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String], destroy? : (Node) -> Unit, controlled_props? : Array[String], should_recycle? : (Node) -> Bool, prepare_for_recycle? : (Node) -> Unit) -> Self[Node]
 
 pub struct HostDeviceHub {
   // private fields
@@ -913,3 +918,8 @@ pub impl Show for ZoomSource
 // Type aliases
 
 // Traits
+pub(open) trait NativeViewHost {
+  fn define_view(Self, String, HostCustomViewSpec[Int32]) -> Unit
+  fn has_custom_view(Self, String) -> Bool
+  fn custom_view_names(Self) -> Array[String]
+}

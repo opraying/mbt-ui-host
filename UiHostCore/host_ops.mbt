@@ -749,6 +749,7 @@ pub struct HostCustomViewSpec[Node] {
   on_event : ((Node, HostEvent) -> Unit)?
   run_command : ((Node, String, HostPropValue) -> Result[HostPropValue, String])?
   destroy : (Node) -> Unit
+  controlled_props : Array[String]
   should_recycle : ((Node) -> Bool)?
   prepare_for_recycle : ((Node) -> Unit)?
 }
@@ -765,6 +766,7 @@ pub fn[Node] HostCustomViewSpec::make(
   on_event? : (Node, HostEvent) -> Unit,
   run_command? : (Node, String, HostPropValue) -> Result[HostPropValue, String],
   destroy? : (Node) -> Unit,
+  controlled_props? : Array[String],
   should_recycle? : (Node) -> Bool,
   prepare_for_recycle? : (Node) -> Unit,
 ) -> HostCustomViewSpec[Node] {
@@ -778,9 +780,19 @@ pub fn[Node] HostCustomViewSpec::make(
     on_event,
     run_command,
     destroy: destroy.unwrap_or(fn(_n) { () }),
+    controlled_props: controlled_props.unwrap_or([]),
     should_recycle,
     prepare_for_recycle,
   }
+}
+
+///|
+/// Capability trait implemented by native host surfaces (`Int32` node handles)
+/// that support registering and querying custom views.
+pub(open) trait NativeViewHost {
+  fn define_view(Self, String, HostCustomViewSpec[Int32]) -> Unit
+  fn has_custom_view(Self, String) -> Bool
+  fn custom_view_names(Self) -> Array[String]
 }
 
 ///|
