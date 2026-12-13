@@ -66,6 +66,7 @@ pub struct HostNode[Node] {
   priv mut host_view_alive : Bool
   priv mut last_style_epoch : UInt64
   priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
+  priv mut portal_boundary : Bool
   priv leaf_measure_cache : Array[(Double, Double, Double, Double)]
   priv mut leaf_baseline_cache : Double??
 }
@@ -478,6 +479,7 @@ pub fn[Node] UiHostSession::new(
     host_view_alive: true,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
+    portal_boundary: false,
     leaf_measure_cache: [],
     leaf_baseline_cache: None,
   }
@@ -2145,6 +2147,7 @@ pub fn[Node] UiHostSession::create_host_node(
     host_view_alive: materialize,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
+    portal_boundary: false,
     leaf_measure_cache: [],
     leaf_baseline_cache: None,
   }
@@ -2232,6 +2235,11 @@ pub fn[Node] UiHostSession::insert_before_nodes(
   }
   if child.kind == RefreshControl {
     parent.refresh_child_count += 1
+  }
+  if parent.host_view_alive &&
+    !child.host_view_alive &&
+    self.display_mode_val != Hidden {
+    self.materialize_node_subtree(child)
   }
   if parent.host_view_alive && child.host_view_alive {
     (self.host.insert_before)(
@@ -2537,8 +2545,12 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   let retiring = self.retiring_nodes
   let retiring_by_parent = self.retiring_by_parent
   fn detach_subtree(cur : HostNode[Node]) -> Unit {
-    for child in cur.children {
-      detach_subtree(child)
+    for child in cur.children.copy() {
+      if child.portal_boundary {
+        self.remove_child_nodes(cur, child)
+      } else {
+        detach_subtree(child)
+      }
     }
     cur.children.clear()
     cur.parent = None
@@ -2798,10 +2810,39 @@ pub fn[Node] UiHostSession::destroy_host_node(
 }
 
 ///|
+/// Mark `id` as an externally-owned portal/slot boundary so ancestor
+/// presence-exit retirements or subtree destroys safely detach `id` instead
+/// of recursively destroying it (direct `destroy_node(id)` still destroys it).
+pub fn[Node] UiHostSession::set_portal_boundary(
+  self : UiHostSession[Node],
+  id : Int32,
+  enabled : Bool,
+) -> Unit {
+  if self.nodes_by_id.get(id) is Some(live) {
+    live.portal_boundary = enabled
+  }
+}
+
+///|
+fn[Node] UiHostSession::detach_portal_boundary_children(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Unit {
+  if !live.children.is_empty() {
+    for child in live.children.copy() {
+      if child.portal_boundary {
+        self.remove_child_nodes(live, child)
+      }
+    }
+  }
+}
+
+///|
 fn[Node] UiHostSession::destroy_subtree_node(
   self : UiHostSession[Node],
   live : HostNode[Node],
 ) -> Unit {
+  self.detach_portal_boundary_children(live)
   if self.will_retire_host_node(live) {
     return
   }
@@ -2829,6 +2870,7 @@ pub fn[Node] UiHostSession::destroy_node(
   id : Int32,
 ) -> Unit {
   guard self.nodes_by_id.get(id) is Some(live) else { return }
+  self.detach_portal_boundary_children(live)
   if self.will_retire_host_node(live) {
     return
   }
@@ -4170,6 +4212,77 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
 }
 
 ///|
+fn[Node] UiHostSession::materialize_single_view(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Unit {
+  live.node = self.acquire_or_create_os_view(live.kind)
+  live.host_view_alive = true
+  for _k, prop in live.props {
+    (self.host.set_prop)(live.node, prop)
+    match live.kind {
+      Custom(name) =>
+        match self.host.custom_views.get(name) {
+          Some(spec) => (spec.set_prop)(live.node, prop)
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  if live.kind == Scroll &&
+    (live.scroll_offset_x != 0.0 || live.scroll_offset_y != 0.0) {
+    (self.host.set_scroll_offset)(
+      live.node,
+      live.scroll_offset_x,
+      live.scroll_offset_y,
+    )
+  }
+  match live.kind {
+    Custom(name) =>
+      match self.host.custom_views.get(name) {
+        Some(spec) =>
+          match spec.attach {
+            Some(attach_fn) =>
+              attach_fn(live.node, fn(ev) { self.emit_node_event(live.id, ev) })
+            None => ()
+          }
+        None => ()
+      }
+    _ => ()
+  }
+  self.ensure_node_listener(live)
+  live.style_dirty = true
+  live.content_dirty = true
+  live.node_style_dirty = true
+  live.descendant_style_dirty = !live.children.is_empty()
+  live.descendant_layout_dirty = !live.children.is_empty()
+  live.layout_children_dirty = !live.children.is_empty()
+}
+
+///|
+fn[Node] UiHostSession::materialize_node_subtree(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Unit {
+  if live.disposed {
+    return
+  }
+  if !live.host_view_alive {
+    self.materialize_single_view(live)
+  }
+  for child in live.children {
+    if child.disposed {
+      continue
+    }
+    let need_insert = !child.host_view_alive
+    self.materialize_node_subtree(child)
+    if need_insert {
+      (self.host.insert_before)(live.node, child.node, None)
+    }
+  }
+}
+
+///|
 fn[Node] UiHostSession::rematerialize_os_views(
   self : UiHostSession[Node],
 ) -> Unit {
@@ -4179,50 +4292,8 @@ fn[Node] UiHostSession::rematerialize_os_views(
         continue
       }
       if !live.host_view_alive {
-        live.node = self.acquire_or_create_os_view(live.kind)
-        live.host_view_alive = true
-        for _k, prop in live.props {
-          (self.host.set_prop)(live.node, prop)
-          match live.kind {
-            Custom(name) =>
-              match self.host.custom_views.get(name) {
-                Some(spec) => (spec.set_prop)(live.node, prop)
-                None => ()
-              }
-            _ => ()
-          }
-        }
-        if live.kind == Scroll &&
-          (live.scroll_offset_x != 0.0 || live.scroll_offset_y != 0.0) {
-          (self.host.set_scroll_offset)(
-            live.node,
-            live.scroll_offset_x,
-            live.scroll_offset_y,
-          )
-        }
+        self.materialize_single_view(live)
         (self.host.insert_before)(parent.node, live.node, None)
-        match live.kind {
-          Custom(name) =>
-            match self.host.custom_views.get(name) {
-              Some(spec) =>
-                match spec.attach {
-                  Some(attach_fn) =>
-                    attach_fn(live.node, fn(ev) {
-                      self.emit_node_event(live.id, ev)
-                    })
-                  None => ()
-                }
-              None => ()
-            }
-          _ => ()
-        }
-        self.ensure_node_listener(live)
-        live.style_dirty = true
-        live.content_dirty = true
-        live.node_style_dirty = true
-        live.descendant_style_dirty = !live.children.is_empty()
-        live.descendant_layout_dirty = !live.children.is_empty()
-        live.layout_children_dirty = !live.children.is_empty()
       }
       walk(live)
     }

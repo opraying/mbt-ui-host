@@ -336,3 +336,78 @@ test "destroy_host_node detaches externally-owned projected children safely with
   assert_eq(session.parent_of(ext_child_id), Some(container_id))
   session.dispose()
 }
+
+///|
+test "portal_boundary survives presence-exit retire, ancestor destroy_node, and Hidden -> Visible rematerialization" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let deferred_finalize : Array[() -> Unit] = []
+  mock.set_motion_ops(
+    Some(
+      @UiHostCore.HostMotionOps::make(
+        animate_frame=fn(_, _, _, _) { () },
+        animate_visuals=fn(_, _, _, _, _) { () },
+        presentation_frame=fn(node) { mock.frame_of(node) },
+        retire_node=fn(_node, _fx, _tr, done) {
+          deferred_finalize.push(done)
+          true
+        },
+      ),
+    ),
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let ancestor_id = session.create_node(VStack)
+  session.set_prop(ancestor_id, CustomProp("__presence_exit", Str("fade")))
+  let outlet_id = session.create_node(VStack)
+  let sh_id = session.create_node(VStack)
+  let guest_leaf = session.create_node(Label)
+  session.set_prop(guest_leaf, Text("HUD"))
+  session.set_portal_boundary(sh_id, true)
+
+  session.insert_before(session.root_id(), ancestor_id)
+  session.insert_before(ancestor_id, outlet_id)
+  session.insert_before(outlet_id, sh_id)
+  session.insert_before(sh_id, guest_leaf)
+  session.flush()
+
+  // Ancestor retires with presence_exit animation: portal_boundary sh_id + guest_leaf stay live!
+  session.destroy_node(ancestor_id)
+  assert_eq(deferred_finalize.length(), 1)
+  deferred_finalize[0]()
+  assert_true(session.get_node(ancestor_id) is None)
+  assert_true(session.get_node(outlet_id) is None)
+  assert_true(session.get_node(sh_id) is Some(_))
+  assert_true(session.get_node(guest_leaf) is Some(_))
+  assert_eq(session.parent_of(sh_id), None)
+  assert_eq(session.parent_of(guest_leaf), Some(sh_id))
+
+  // Mount sh_id under a fresh non-animated ancestor, then destroy_node(ancestor) -> still safe!
+  let anc2 = session.create_node(VStack)
+  let out2 = session.create_node(VStack)
+  session.insert_before(session.root_id(), anc2)
+  session.insert_before(anc2, out2)
+  session.insert_before(out2, sh_id)
+  session.flush()
+  session.destroy_node(anc2)
+  assert_true(session.get_node(sh_id) is Some(_))
+  assert_true(session.get_node(guest_leaf) is Some(_))
+  assert_eq(session.parent_of(sh_id), None)
+
+  // DisplayMode::Hidden -> Visible while sh_id is detached, then re-attach sh_id: OS views rematerialize!
+  session.set_display_mode(Hidden)
+  assert_eq(mock.live_node_count(), 0)
+  session.set_display_mode(Visible)
+  let re_out = session.create_node(VStack)
+  session.insert_before(session.root_id(), re_out)
+  session.insert_before(re_out, sh_id)
+  let re_out_os = session.get_node(re_out).unwrap().node
+  let sh_os = session.get_node(sh_id).unwrap().node
+  let leaf_os = session.get_node(guest_leaf).unwrap().node
+  assert_eq(mock.kind_of(sh_os), Some(VStack))
+  assert_eq(mock.kind_of(leaf_os), Some(Label))
+  assert_true(mock.children_of(re_out_os).contains(sh_os))
+  assert_true(mock.children_of(sh_os).contains(leaf_os))
+  session.dispose()
+}

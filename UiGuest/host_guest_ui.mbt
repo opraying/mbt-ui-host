@@ -372,6 +372,22 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn detach(self, id) {
 
 ///|
 pub impl[Node] GuestUi for HostGuestUi[Node] with fn destroy(self, id) {
+  if self.component_of(id) is Some(c) && self.session.get_node(id) is None {
+    self.listening.remove(id)
+    self.slots.remove(id)
+    self.child_to_component_parent.remove(id)
+    let stale : Array[Int32] = []
+    for k, v in self.child_to_component_parent {
+      if v == id {
+        stale.push(k)
+      }
+    }
+    for k in stale {
+      self.child_to_component_parent.remove(k)
+    }
+    c.destroy(id)
+    return Ok(())
+  }
   if self.missing(id, "destroy") is Some(e) {
     return Err(e)
   }
