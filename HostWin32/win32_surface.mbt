@@ -213,6 +213,45 @@ pub fn Win32Surface::define_view(
 }
 
 ///|
+pub fn Win32Surface::has_custom_view(
+  self : Win32Surface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn Win32Surface::custom_view_names(self : Win32Surface) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for Win32Surface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for Win32Surface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for Win32Surface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Register an optional share callback for `share` host effects on Windows.
 pub fn Win32Surface::set_share_handler(
   self : Win32Surface,

@@ -591,6 +591,47 @@ pub fn AndroidSurface::define_view(
 }
 
 ///|
+pub fn AndroidSurface::has_custom_view(
+  self : AndroidSurface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn AndroidSurface::custom_view_names(
+  self : AndroidSurface,
+) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AndroidSurface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AndroidSurface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AndroidSurface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Wrap an arbitrary `@AndroidView.View` into a managed `AndroidSurface` node
 /// ID for use inside `CustomViewSpec::create`.
 pub fn AndroidSurface::register_view(

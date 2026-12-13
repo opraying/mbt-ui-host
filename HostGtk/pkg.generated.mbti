@@ -60,7 +60,9 @@ pub struct GtkSurface {
 pub fn GtkSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn GtkSurface::click_testid(Self, String) -> Bool
 pub fn GtkSurface::close(Self) -> Unit
+pub fn GtkSurface::custom_view_names(Self) -> Array[String]
 pub fn GtkSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+pub fn GtkSurface::has_custom_view(Self, String) -> Bool
 pub fn GtkSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn GtkSurface::model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
 pub fn GtkSurface::new(@Gtk.Box, window? : @Gtk.Window) -> Self
@@ -77,6 +79,7 @@ pub fn GtkSurface::set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
 pub fn GtkSurface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn GtkSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn GtkSurface::widget_of(Self, Int32) -> @Gtk.Widget?
+pub impl @UiHostCore.NativeViewHost for GtkSurface
 
 pub struct PangoCanvasText {
   // private fields

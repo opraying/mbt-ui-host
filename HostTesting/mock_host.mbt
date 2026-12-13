@@ -719,6 +719,47 @@ pub fn MockNativeHost::define_view(
 }
 
 ///|
+pub fn MockNativeHost::has_custom_view(
+  self : MockNativeHost,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn MockNativeHost::custom_view_names(
+  self : MockNativeHost,
+) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for MockNativeHost with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for MockNativeHost with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for MockNativeHost with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Allocate a fresh synthetic mock node ID for a custom view implementation registered via `define_view`.
 pub fn MockNativeHost::alloc_custom_node(
   self : MockNativeHost,

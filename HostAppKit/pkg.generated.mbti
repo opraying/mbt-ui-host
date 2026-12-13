@@ -140,12 +140,14 @@ pub fn AppKitSurface::click_testid(Self, String) -> Bool
 pub fn AppKitSurface::click_through_window_testid(Self, String) -> Bool
 pub fn AppKitSurface::close(Self) -> Unit
 pub fn AppKitSurface::create_custom_view(Self, name? : String) -> (Int32, @AppKit.NSView)
+pub fn AppKitSurface::custom_view_names(Self) -> Array[String]
 pub fn AppKitSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn AppKitSurface::dismiss_testid(Self, String) -> Bool
 pub fn AppKitSurface::dispatch_event(Self, Int32, @UiHostCore.HostEvent) -> Unit
 pub fn AppKitSurface::dispatch_window_event(Self, @UiHostCore.WindowKey, Int32, @UiHostCore.HostEvent) -> Bool
 pub fn AppKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
+pub fn AppKitSurface::has_custom_view(Self, String) -> Bool
 pub fn AppKitSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn AppKitSurface::is_dark_mode(Self) -> Bool
 pub fn AppKitSurface::is_headless(Self) -> Bool
@@ -180,6 +182,7 @@ pub fn AppKitSurface::window(Self) -> @AppKit.NSWindow
 pub fn AppKitSurface::window_key(Self) -> @UiHostCore.WindowKey
 pub fn AppKitSurface::zoom_node(Self, Int32, @UiHostCore.ZoomGesture) -> Bool
 pub fn AppKitSurface::zoom_testid(Self, String, @UiHostCore.ZoomGesture) -> Bool
+pub impl @UiHostCore.NativeViewHost for AppKitSurface
 
 pub struct AppKitVideoRegistry {
   // private fields

@@ -442,6 +442,45 @@ pub fn UIKitSurface::define_view(
 }
 
 ///|
+pub fn UIKitSurface::has_custom_view(
+  self : UIKitSurface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn UIKitSurface::custom_view_names(self : UIKitSurface) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for UIKitSurface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for UIKitSurface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for UIKitSurface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Register an externally constructed `UIView` with `self` and return its host
 /// node id (for use inside `CustomViewSpec::create` with `define_view`).
 pub fn UIKitSurface::register_view(

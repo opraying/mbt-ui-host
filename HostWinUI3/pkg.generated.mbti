@@ -62,9 +62,11 @@ pub struct WinUI3Surface {
 pub fn WinUI3Surface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn WinUI3Surface::click_testid(Self, String) -> Bool
 pub fn WinUI3Surface::close(Self) -> Unit
+pub fn WinUI3Surface::custom_view_names(Self) -> Array[String]
 pub fn WinUI3Surface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn WinUI3Surface::dpi_scale(Self) -> Double
 pub fn WinUI3Surface::frame_clock(Self) -> String
+pub fn WinUI3Surface::has_custom_view(Self, String) -> Bool
 pub fn WinUI3Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn WinUI3Surface::is_dark_mode(Self) -> Bool
 pub fn WinUI3Surface::model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
@@ -85,6 +87,7 @@ pub fn WinUI3Surface::set_relayout_callback(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn WinUI3Surface::snapshot_json(Self) -> @json.Json
 pub fn WinUI3Surface::text_by_testid(Self, String) -> String?
+pub impl @UiHostCore.NativeViewHost for WinUI3Surface
 
 // Type aliases
 

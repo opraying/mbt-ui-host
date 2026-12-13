@@ -729,6 +729,45 @@ pub fn AppKitSurface::define_view(
 }
 
 ///|
+pub fn AppKitSurface::has_custom_view(
+  self : AppKitSurface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn AppKitSurface::custom_view_names(self : AppKitSurface) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AppKitSurface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AppKitSurface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for AppKitSurface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Register an externally constructed `NSView` with `self` and return its host
 /// node id (for use inside `CustomViewSpec::create` with `define_view`).
 ///

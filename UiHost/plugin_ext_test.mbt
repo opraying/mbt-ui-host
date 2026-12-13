@@ -184,3 +184,26 @@ test "UiHostSession emits one diagnostic per unknown custom view name and expose
   ])
   session.dispose()
 }
+
+///|
+fn[H : @UiHostCore.NativeViewHost] query_host_custom_views(
+  host : H,
+) -> (Bool, Array[String]) {
+  (host.has_custom_view("dual_probe"), host.custom_view_names())
+}
+
+///|
+test "NativeViewHost trait and UiHost::define_native_component keep host and session synced" {
+  let mock = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  assert_false(mock.has_custom_view("dual_probe"))
+  let spec = @UiHostCore.HostCustomViewSpec::make(create=fn() {
+    mock.alloc_custom_node("dual_probe")
+  })
+  @UiHost.define_native_component(mock, Some(session), "dual_probe", spec)
+  let (has_probe, names) = query_host_custom_views(mock)
+  assert_true(has_probe)
+  assert_eq(names, ["dual_probe"])
+  assert_true(session.has_native_view("dual_probe"))
+  session.dispose()
+}

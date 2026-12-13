@@ -508,6 +508,47 @@ pub fn DomNativeSurface::define_view(
 }
 
 ///|
+pub fn DomNativeSurface::has_custom_view(
+  self : DomNativeSurface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn DomNativeSurface::custom_view_names(
+  self : DomNativeSurface,
+) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for DomNativeSurface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for DomNativeSurface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for DomNativeSurface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Register an externally constructed `@Dom.Element` with `self` and return
 /// its host node id (for use inside `HostCustomViewSpec::create` with `define_view`).
 pub fn DomNativeSurface::register_view(

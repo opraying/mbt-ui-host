@@ -11,6 +11,8 @@ import {
 }
 
 // Values
+pub fn[H : @UiHostCore.NativeViewHost] define_native_component(H, UiHostSession[Int32]?, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
+
 pub fn is_controlled_prop_key(@UiHostCore.NativeKind, String) -> Bool
 
 pub fn[Node] system_view_fallback_spec(@UiHostCore.HostOps[Node], String) -> @UiHostCore.HostCustomViewSpec[Node]?

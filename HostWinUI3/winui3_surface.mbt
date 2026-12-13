@@ -642,6 +642,45 @@ pub fn WinUI3Surface::define_view(
 }
 
 ///|
+pub fn WinUI3Surface::has_custom_view(
+  self : WinUI3Surface,
+  name : String,
+) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn WinUI3Surface::custom_view_names(self : WinUI3Surface) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for WinUI3Surface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for WinUI3Surface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for WinUI3Surface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Install or clear an optional `@UiHostCore.HostMotionOps[Int32]` capability
 /// table (call inside `mount_window(..., setup=fn(surface) { ... })` before mount).
 pub fn WinUI3Surface::set_motion_ops(

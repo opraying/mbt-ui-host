@@ -3605,6 +3605,22 @@ pub fn[Node] UiHostSession::define_view(
 }
 
 ///|
+/// Register `spec` for `"ui:custom:<name>"` on `host` and (when supplied)
+/// mirror it onto `session` so pre-mount and post-mount registrations stay in sync.
+pub fn[H : @UiHostCore.NativeViewHost] define_native_component(
+  host : H,
+  session : UiHostSession[Int32]?,
+  name : String,
+  spec : @UiHostCore.HostCustomViewSpec[Int32],
+) -> Unit {
+  host.define_view(name, spec)
+  match session {
+    Some(s) => s.define_view(name, spec)
+    None => ()
+  }
+}
+
+///|
 /// Return the generational `WindowKey` currently bound to `self`.
 pub fn[Node] UiHostSession::window_key(
   self : UiHostSession[Node],

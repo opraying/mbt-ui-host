@@ -54,9 +54,11 @@ pub struct AndroidSurface {
 }
 pub fn AndroidSurface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn AndroidSurface::close(Self) -> Unit
+pub fn AndroidSurface::custom_view_names(Self) -> Array[String]
 pub fn AndroidSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn AndroidSurface::density(Self) -> Double
 pub fn AndroidSurface::handle_back_pressed(Self) -> Bool
+pub fn AndroidSurface::has_custom_view(Self, String) -> Bool
 pub fn AndroidSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn AndroidSurface::is_dark(Self) -> Bool
 pub fn AndroidSurface::new(@AndroidApp.Activity, device_hub? : @UiHostCore.HostDeviceHub) -> Self
@@ -69,6 +71,7 @@ pub fn AndroidSurface::root_id(Self) -> Int32
 pub fn AndroidSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?
+pub impl @UiHostCore.NativeViewHost for AndroidSurface
 
 // Type aliases
 

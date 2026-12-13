@@ -85,10 +85,12 @@ pub fn UIKitSurface::capture_window_png(Self, String) -> Bool
 pub fn UIKitSurface::click_testid(Self, String) -> Bool
 pub fn UIKitSurface::close(Self) -> Unit
 pub fn UIKitSurface::create_custom_view(Self, name? : String) -> (Int32, @UIKit.UIView)
+pub fn UIKitSurface::custom_view_names(Self) -> Array[String]
 pub fn UIKitSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn UIKitSurface::dismiss_testid(Self, String) -> Bool
 pub fn UIKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn UIKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
+pub fn UIKitSurface::has_custom_view(Self, String) -> Bool
 pub fn UIKitSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn UIKitSurface::last_clipboard(Self) -> String
 pub fn UIKitSurface::last_shared(Self) -> String
@@ -113,6 +115,7 @@ pub fn UIKitSurface::vibrate_count(Self) -> Int32
 pub fn UIKitSurface::view_of(Self, Int32) -> @UIKit.UIView?
 pub fn UIKitSurface::window(Self) -> @UIKit.UIWindow
 pub fn UIKitSurface::window_title(Self) -> String
+pub impl @UiHostCore.NativeViewHost for UIKitSurface
 
 pub struct UIKitVideoRegistry {
   // private fields

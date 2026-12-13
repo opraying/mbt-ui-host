@@ -125,6 +125,42 @@ pub fn GtkSurface::define_view(
 }
 
 ///|
+pub fn GtkSurface::has_custom_view(self : GtkSurface, name : String) -> Bool {
+  self.custom_views.contains(name)
+}
+
+///|
+pub fn GtkSurface::custom_view_names(self : GtkSurface) -> Array[String] {
+  let names = self.custom_views.keys().collect()
+  names.sort_by(String::lexical_compare)
+  names
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for GtkSurface with fn define_view(
+  self,
+  name,
+  spec,
+) {
+  self.define_view(name, spec)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for GtkSurface with fn has_custom_view(
+  self,
+  name,
+) {
+  self.has_custom_view(name)
+}
+
+///|
+pub impl @UiHostCore.NativeViewHost for GtkSurface with fn custom_view_names(
+  self,
+) {
+  self.custom_view_names()
+}
+
+///|
 /// Register an optional share callback for `share` host effects on Linux.
 pub fn GtkSurface::set_share_handler(
   self : GtkSurface,

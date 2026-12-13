@@ -52,10 +52,12 @@ pub struct Win32Surface {
 pub fn Win32Surface::attach_device_hub(Self, @UiHostCore.HostDeviceHub) -> Unit
 pub fn Win32Surface::click_testid(Self, String) -> Bool
 pub fn Win32Surface::close(Self) -> Unit
+pub fn Win32Surface::custom_view_names(Self) -> Array[String]
 pub fn Win32Surface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[Int32]) -> Unit
 pub fn Win32Surface::dismiss_testid(Self, String) -> Bool
 pub fn Win32Surface::edit_testid(Self, String, String) -> Bool
 pub fn Win32Surface::frame_by_testid(Self, String) -> @Taffy.Rect?
+pub fn Win32Surface::has_custom_view(Self, String) -> Bool
 pub fn Win32Surface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
 pub fn Win32Surface::hwnd_of(Self, Int32) -> UInt64?
 pub fn Win32Surface::is_dark_mode(Self) -> Bool
@@ -76,6 +78,7 @@ pub fn Win32Surface::text_by_testid(Self, String) -> String?
 pub fn Win32Surface::toggle_testid(Self, String, Bool) -> Bool
 pub fn Win32Surface::vibrate_count(Self) -> Int32
 pub fn Win32Surface::window(Self) -> @Winuser.Window
+pub impl @UiHostCore.NativeViewHost for Win32Surface
 
 // Type aliases
 
