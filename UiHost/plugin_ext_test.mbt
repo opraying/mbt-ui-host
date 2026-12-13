@@ -288,5 +288,26 @@ test "UiHostSession::is_controlled_prop honors controlled_props and define_view 
   assert_eq(session.get_node(sw).unwrap().last_edit_val, None)
   assert_true(unset_log.contains("unset:checked"))
   assert_false(unset_log.contains("set:checked:false"))
+
+  // Custom view WITHOUT unset_prop resets default_reset_prop(raw_key) even when key has "custom:" prefix.
+  let plain_set_log : Array[String] = []
+  session.define_view(
+    "plain_custom",
+    @UiHostCore.HostCustomViewSpec::make(
+      create=fn() { mock.alloc_custom_node("plain_custom") },
+      set_prop=fn(_, p) {
+        match p {
+          Checked(b) => plain_set_log.push("checked:\{b}")
+          _ => ()
+        }
+      },
+    ),
+  )
+  let pc = session.create_node(Custom("plain_custom"))
+  session.insert_before(session.root_id(), pc)
+  session.set_prop(pc, CustomProp("checked", Bool(true)))
+  session.flush()
+  session.remove_prop(pc, "custom:checked")
+  assert_true(plain_set_log.contains("checked:false"))
   session.dispose()
 }

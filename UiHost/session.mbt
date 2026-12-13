@@ -3151,48 +3151,49 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
     sync_pan_recognizer(live)
     self.ensure_node_listener(live)
   }
-  match @UiHostCore.default_reset_prop(key) {
-    Some(reset_prop) => {
+  let custom_unset = match live.kind {
+    Custom(name) =>
+      match self.host.custom_views.get(name) {
+        Some(spec) => spec.unset_prop
+        None => None
+      }
+    _ => None
+  }
+  match custom_unset {
+    Some(u) => {
       if live.host_view_alive {
-        (self.host.set_prop)(live.node, reset_prop)
-        match live.kind {
-          Custom(name) =>
-            match self.host.custom_views.get(name) {
-              Some(spec) =>
-                match spec.unset_prop {
-                  Some(u) => u(live.node, raw_key)
-                  None => (spec.set_prop)(live.node, reset_prop)
-                }
-              None => ()
-            }
-          _ => ()
-        }
+        u(live.node, raw_key)
       }
       match self.layout_driver {
         Some(d) => (d.mark_prop_dirty)(live, key)
         None => ()
       }
     }
-    None => {
-      if live.host_view_alive {
-        match live.kind {
-          Custom(name) =>
-            match self.host.custom_views.get(name) {
-              Some(spec) =>
-                match spec.unset_prop {
-                  Some(u) => u(live.node, raw_key)
+    None =>
+      match @UiHostCore.default_reset_prop(raw_key) {
+        Some(reset_prop) => {
+          if live.host_view_alive {
+            (self.host.set_prop)(live.node, reset_prop)
+            match live.kind {
+              Custom(name) =>
+                match self.host.custom_views.get(name) {
+                  Some(spec) => (spec.set_prop)(live.node, reset_prop)
                   None => ()
                 }
-              None => ()
+              _ => ()
             }
-          _ => ()
+          }
+          match self.layout_driver {
+            Some(d) => (d.mark_prop_dirty)(live, key)
+            None => ()
+          }
         }
+        None =>
+          match self.layout_driver {
+            Some(d) => (d.mark_prop_dirty)(live, key)
+            None => ()
+          }
       }
-      match self.layout_driver {
-        Some(d) => (d.mark_prop_dirty)(live, key)
-        None => ()
-      }
-    }
   }
 }
 

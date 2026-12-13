@@ -7,6 +7,7 @@ pub struct HostGuestUi[Node] {
   priv listening : Set[Int32]
   priv mut components : &ComponentHost?
   priv slots : Map[Int32, String]
+  priv child_to_component_parent : Map[Int32, Int32]
   priv mut unsubscribe : (() -> Unit)?
 }
 
@@ -22,6 +23,7 @@ pub fn[Node] HostGuestUi::new(
     listening: Set([]),
     components: None,
     slots: {},
+    child_to_component_parent: {},
     unsubscribe: None,
   }
   // One subscriber among many (DevTools, recorders) on the session.
@@ -244,7 +246,20 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn set_prop(
   }
   if key == "slot" {
     match value {
-      Str(s) => self.slots.set(id, s)
+      Str(s) => {
+        self.slots.set(id, s)
+        match self.child_to_component_parent.get(id) {
+          Some(parent_id) =>
+            match self.component_of(parent_id) {
+              Some(c) => {
+                ignore(c.remove(parent_id, id))
+                return c.insert(parent_id, id, Some(s), None)
+              }
+              None => ()
+            }
+          None => ()
+        }
+      }
       _ =>
         return Err(@HostValue.HostError::bad_args("prop slot: expected string"))
     }
@@ -281,6 +296,17 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn unset_prop(self, id, key) {
   }
   if key == "slot" {
     self.slots.remove(id)
+    match self.child_to_component_parent.get(id) {
+      Some(parent_id) =>
+        match self.component_of(parent_id) {
+          Some(c) => {
+            ignore(c.remove(parent_id, id))
+            return c.insert(parent_id, id, None, None)
+          }
+          None => ()
+        }
+      None => ()
+    }
     return Ok(())
   }
   if self.component_of(id) is Some(c) {
@@ -304,8 +330,15 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn insert_before(
     return Err(e)
   }
   if self.component_of(parent) is Some(c) {
-    return c.insert(parent, child, self.slots.get(child), before)
+    match c.insert(parent, child, self.slots.get(child), before) {
+      Ok(_) => {
+        self.child_to_component_parent.set(child, parent)
+        return Ok(())
+      }
+      err => return err
+    }
   }
+  self.child_to_component_parent.remove(child)
   match before {
     Some(b) => {
       if self.missing(b, "insert_before") is Some(e) {
@@ -323,6 +356,16 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn detach(self, id) {
   if self.missing(id, "detach") is Some(e) {
     return Err(e)
   }
+  match self.child_to_component_parent.get(id) {
+    Some(parent_id) => {
+      self.child_to_component_parent.remove(id)
+      match self.component_of(parent_id) {
+        Some(c) => return c.remove(parent_id, id)
+        None => ()
+      }
+    }
+    None => ()
+  }
   self.session.detach_node(id)
   Ok(())
 }
@@ -334,7 +377,26 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn destroy(self, id) {
   }
   self.listening.remove(id)
   self.slots.remove(id)
+  match self.child_to_component_parent.get(id) {
+    Some(parent_id) => {
+      self.child_to_component_parent.remove(id)
+      match self.component_of(parent_id) {
+        Some(c) => ignore(c.remove(parent_id, id))
+        None => ()
+      }
+    }
+    None => ()
+  }
   if self.component_of(id) is Some(c) {
+    let stale : Array[Int32] = []
+    for k, v in self.child_to_component_parent {
+      if v == id {
+        stale.push(k)
+      }
+    }
+    for k in stale {
+      self.child_to_component_parent.remove(k)
+    }
     c.destroy(id)
     return Ok(())
   }

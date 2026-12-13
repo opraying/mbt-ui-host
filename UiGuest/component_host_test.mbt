@@ -158,3 +158,110 @@ test "ComponentHost::command receives typed args unchanged (Bytes intact)" {
     Ok(@HostValue.HostRet::Bytes(b"png")),
   )
 }
+
+///|
+priv struct SlotTrackHost {
+  ui : @UiGuest.HostGuestUi[Int32]
+  comps : Set[Int32]
+  ops : Array[String]
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn create(self, _tag) {
+  let id = self.ui.session().create_node(VStack)
+  self.comps.add(id)
+  Ok(id)
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn is_component(self, id) {
+  self.comps.contains(id)
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn set_prop(
+  _self,
+  _id,
+  _k,
+  _v,
+) {
+  Ok(())
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn unset_prop(_self, _id, _k) {
+  Ok(())
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn insert(
+  self,
+  comp,
+  child,
+  slot,
+  _before,
+) {
+  self.ops.push("insert:\{comp}:\{child}:\{slot.unwrap_or("default")}")
+  Ok(())
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn remove(self, comp, child) {
+  self.ops.push("remove:\{comp}:\{child}")
+  Ok(())
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn command(
+  _self,
+  _id,
+  _name,
+  _arg,
+) {
+  Ok(Undef)
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn destroy(_self, _id) {
+  ()
+}
+
+///|
+impl @UiGuest.ComponentHost for SlotTrackHost with fn drain_events(_self) {
+  []
+}
+
+///|
+test "HostGuestUi syncs dynamic slot re-projection and child detach/destroy with ComponentHost::remove" {
+  let mock = @HostTesting.MockNativeHost::new()
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let ui = @UiGuest.HostGuestUi::new(session)
+  let track : SlotTrackHost = { ui, comps: Set([]), ops: [], }
+  ui.set_component_host(track)
+  let g : &@UiGuest.GuestUi = ui
+
+  let scanner = g.create("acme:CameraScanner").unwrap()
+  let hud = g.create("ui:label").unwrap()
+  g.set_prop(hud, "slot", Str("hud")).unwrap()
+  g.insert_before(scanner, hud, None).unwrap()
+  // Dynamic slot move removes from old slot and re-inserts into new slot.
+  g.set_prop(hud, "slot", Str("footer")).unwrap()
+  // Explicit detach removes child via ComponentHost::remove without calling session.detach_node twice.
+  g.detach(hud).unwrap()
+  // Unset slot on detached child does not spuriously remove again.
+  g.unset_prop(hud, "slot").unwrap()
+
+  // Re-attach and destroy child directly -> notifies ComponentHost::remove too.
+  g.insert_before(scanner, hud, None).unwrap()
+  g.destroy(hud).unwrap()
+
+  assert_eq(track.ops, [
+    "insert:\{scanner}:\{hud}:hud",
+    "remove:\{scanner}:\{hud}",
+    "insert:\{scanner}:\{hud}:footer",
+    "remove:\{scanner}:\{hud}",
+    "insert:\{scanner}:\{hud}:default",
+    "remove:\{scanner}:\{hud}",
+  ])
+  session.dispose()
+}
