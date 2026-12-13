@@ -2728,6 +2728,11 @@ pub fn[Node] UiHostSession::destroy_host_node(
       self.active_focused.val = None
     _ => ()
   }
+  if !live.children.is_empty() {
+    for child in live.children.copy() {
+      self.remove_child_nodes(live, child)
+    }
+  }
   if live.host_view_alive {
     if live.kind == TextField || live.kind == SearchField {
       ignore((self.host.run_host_effect)("native_blur", Some(live.node), ""))

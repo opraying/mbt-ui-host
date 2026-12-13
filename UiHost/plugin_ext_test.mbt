@@ -311,3 +311,28 @@ test "UiHostSession::is_controlled_prop honors controlled_props and define_view 
   assert_true(plain_set_log.contains("checked:false"))
   session.dispose()
 }
+
+///|
+test "destroy_host_node detaches externally-owned projected children safely without destroying them" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=320.0,
+    viewport_h=240.0,
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+  let outlet_id = session.create_node(VStack)
+  let ext_child_id = session.create_node(Label)
+  let container_id = session.create_node(VStack)
+  session.insert_before(session.root_id(), outlet_id)
+  session.insert_before(outlet_id, ext_child_id)
+  session.flush()
+  let outlet_live = session.get_node(outlet_id).unwrap()
+  session.detach_node(outlet_id)
+  session.destroy_host_node(outlet_live)
+
+  assert_true(session.get_node(outlet_id) is None)
+  assert_eq(session.parent_of(ext_child_id), None)
+  assert_true(session.get_node(ext_child_id) is Some(_))
+  session.insert_before(container_id, ext_child_id)
+  assert_eq(session.parent_of(ext_child_id), Some(container_id))
+  session.dispose()
+}
