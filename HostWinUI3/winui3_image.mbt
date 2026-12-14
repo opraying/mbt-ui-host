@@ -54,7 +54,7 @@ fn winui3_image_glyph(
 ) -> String? {
   match src {
     Symbol(sym) => {
-      let (glyph, fallback) = @HostWin32.sf_symbol_to_segoe_pair(sym)
+      let (glyph, fallback) = @HostSegoeIcons.sf_symbol_to_segoe_pair(sym)
       // Unmapped names come back verbatim: drawing "foo.bar" in the icon
       // font shows tofu boxes, so leave the glyph empty instead.
       if glyph == sym && fallback == sym {

@@ -622,7 +622,7 @@ fn WinUI3Surface::sync_button_content(
     ctrl.set_padding({ left: 5.0, top: 2.0, right: 5.0, bottom: 2.0, }) catch {
       _ => ()
     }
-    let (glyph, fb) = @HostWin32.sf_symbol_to_segoe_pair(node.symbol)
+    let (glyph, fb) = @HostSegoeIcons.sf_symbol_to_segoe_pair(node.symbol)
     try {
       let tb_raw = @Roapi.ro_activate_instance(
         "Microsoft.UI.Xaml.Controls.TextBlock",
@@ -650,7 +650,7 @@ fn WinUI3Surface::sync_button_content(
     _ => ()
   }
   if !node.symbol.is_empty() && !node.title.is_empty() {
-    let (glyph, fb) = @HostWin32.sf_symbol_to_segoe_pair(node.symbol)
+    let (glyph, fb) = @HostSegoeIcons.sf_symbol_to_segoe_pair(node.symbol)
     try {
       let sp_raw = @Roapi.ro_activate_instance(
         "Microsoft.UI.Xaml.Controls.StackPanel",
@@ -760,7 +760,7 @@ fn WinUI3Surface::set_prop(
     }
     Symbol(sym) => {
       node.symbol = sym
-      let (glyph, fb) = @HostWin32.sf_symbol_to_segoe_pair(sym)
+      let (glyph, fb) = @HostSegoeIcons.sf_symbol_to_segoe_pair(sym)
       match node.widget {
         WIcon(tb) =>
           tb.set_text(if self.icon_font is Some(_) { glyph } else { fb }) catch {

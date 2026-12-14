@@ -12,10 +12,12 @@ Framework-agnostic retained UI host engine (`UiHostSession`) and platform backen
 | `opraying/ui-host/UiHost` | `native+js` | `UiHostSession[Node]`: retained tree, `@FabricStyle.StyleEngine`, `@Taffy.LayoutTree`, input, `FrameProfiler` |
 | `opraying/ui-host/UiGuest` | `native+js` | Engine-neutral guest UI contract (`GuestUi`, `HostGuestUi`, `ComponentHost`) over `opraying/host-value` |
 | `opraying/ui-host/HostTesting` | `native+js` | `MockNativeHost`, `TestDevice`, `InputTape`, `FilmRecorder`, UI craft & contrast audits |
-| `opraying/ui-host/HostAppKit`, `HostAppleCg`, `HostUIKit`, `HostAndroid`, `HostGtk`, `HostWin32`, `HostWinUI3` | `native` | Native OS backends |
+| `opraying/ui-host/HostAppKit`, `HostAppleCg`, `HostUIKit`, `HostAndroid`, `HostGtk`, `HostWinUI3` | `native` | Native OS backends (`HostWinUI3` is the Windows host) |
+| `opraying/ui-host/HostWin32` | `native` | Windows fallback when WinUI 3 cannot start (no Windows App Runtime, Windows 10); no canvas / gpu / webview / video |
+| `opraying/ui-host/HostSegoeIcons` | `native+js` | SF Symbol → Segoe Fluent glyphs for both Windows hosts |
 | `opraying/ui-host/HostDom` | `js` | Browser DOM backend |
 | `opraying/ui-host/HostMotionCommon`, `HostMotionSampler` | `native+js` | Shared motion types and frame sampler over `opraying/motion` |
-| `opraying/ui-host/HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostMotionDom` | platform | Compositor motion bridges (`HostMotionDom` is `js`-only) |
+| `opraying/ui-host/HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostMotionAndroid`, `HostMotionWin32`, `HostMotionDom` | platform | Compositor motion bridges (`HostMotionDom` is `js`-only) |
 | `opraying/ui-host/UiCanvas`, `UiCanvasWebGPU`, `UiGpu`, `UiVideo`, `UiWebView` | `native+js` | HDB1 2D canvas batch protocol and extended view contracts |
 | `opraying/ui-host/HostWebGPU`, `HostWebGPUDom` | `native` / `js` | WebGPU surface backends |
 

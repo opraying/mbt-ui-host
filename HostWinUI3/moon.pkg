@@ -4,7 +4,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiHost",
-  "opraying/ui-host/HostWin32",
+  "opraying/ui-host/HostSegoeIcons",
   "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiGpu",
   "opraying/win32/Win32Runtime",

@@ -39,12 +39,12 @@ test "winui3 image: ImageFit -> Image.Stretch and symbol vs bitmap sources" {
   let png = Bytes::from_array([b'\x89', b'P', b'N', b'G'])
   assert_eq(winui3_image_glyph(RawBytes(png), true), None)
   assert_eq(winui3_image_glyph(FilePath("C:/shot.png"), true), None)
-  let (glyph, fallback) = @HostWin32.sf_symbol_to_segoe_pair("gearshape")
+  let (glyph, fallback) = @HostSegoeIcons.sf_symbol_to_segoe_pair("gearshape")
   assert_eq(winui3_image_glyph(Symbol("gearshape"), true), Some(glyph))
   assert_eq(winui3_image_glyph(Symbol("gearshape"), false), Some(fallback))
   // Studio workspace / panel symbols are mapped (no tofu on the tab bar).
   for sym in ["speedometer", "recordingtape", "square.3.layers.3d", "network"] {
-    let (g, _) = @HostWin32.sf_symbol_to_segoe_pair(sym)
+    let (g, _) = @HostSegoeIcons.sf_symbol_to_segoe_pair(sym)
     assert_true(g != sym)
     assert_eq(winui3_image_glyph(Symbol(sym), true), Some(g))
   }
