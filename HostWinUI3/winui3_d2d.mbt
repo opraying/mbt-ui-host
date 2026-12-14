@@ -43,6 +43,9 @@ extern "C" fn c_d2d_end(h : UInt64) -> Int32 = "uin_winui3_d2d_end"
 extern "C" fn c_d2d_clear(h : UInt64) -> Int32 = "uin_winui3_d2d_clear"
 
 ///|
+extern "C" fn c_d2d_set_backdrop(h : UInt64, argb : UInt32) = "uin_winui3_d2d_set_backdrop"
+
+///|
 extern "C" fn c_d2d_set_transform(
   a : Double,
   b : Double,

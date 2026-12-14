@@ -324,6 +324,9 @@ pub struct WinUI3Surface {
   // DPI scale changes (`WM_DPICHANGED`, monitor moves): GPU canvases resize
   // their swap chains.
   priv scale_listeners : Array[(Double) -> Unit]
+  // Light / dark switches (`set_dark_theme`): GPU canvases redraw on the
+  // new backdrop colour.
+  priv theme_listeners : Array[() -> Unit]
   priv mut on_closed : (() -> Unit)?
   priv testids : Map[String, Int32]
   // `input_enabled` nodes (`winui3_input.mbt`).
@@ -622,6 +625,7 @@ pub fn WinUI3Surface::new(
     high_contrast: c_high_contrast() != 0,
     env_listeners: [],
     scale_listeners: [],
+    theme_listeners: [],
     on_closed: None,
     testids: Map([]),
     inputs: Map([]),
@@ -890,6 +894,7 @@ pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   self.window_cb_ids.clear()
   self.env_listeners.clear()
   self.scale_listeners.clear()
+  self.theme_listeners.clear()
   self.on_closed = None
   self.relayout_cb = None
   self.device_hub = None
@@ -934,6 +939,9 @@ pub fn WinUI3Surface::set_dark_theme(self : WinUI3Surface, dark : Bool) -> Unit 
     self.apply_semantic_color(n)
   }
   ignore(@Dwmapi.set_immersive_dark_mode(self.hwnd, dark))
+  for cb in self.theme_listeners {
+    cb()
+  }
   match self.device_hub {
     Some(hub) => hub.set_color_scheme(if dark { Dark } else { Light })
     None => ()

@@ -81,6 +81,127 @@ fn winui3_canvas_ops(
 }
 
 ///|
+/// Opaque colour (`0xFFRRGGBB`) under a canvas whose ancestors have the
+/// fills `fills` (nearest first, `(a, r, g, b)`): the nearest opaque fill
+/// with the translucent ones above it blended in; `window` when no
+/// ancestor is opaque.
+fn winui3_backdrop(
+  fills : Array[(Int32, Int32, Int32, Int32)?],
+  window : (Int32, Int32, Int32),
+) -> UInt32 {
+  let over : Array[(Int32, Int32, Int32, Int32)] = []
+  let mut base = window
+  for f in fills {
+    match f {
+      Some((a, r, g, b)) if a >= 255 => {
+        base = (r, g, b)
+        break
+      }
+      Some((a, _, _, _) as c) if a > 0 => over.push(c)
+      _ => ()
+    }
+  }
+  let (r0, g0, b0) = base
+  let mut r = r0
+  let mut g = g0
+  let mut b = b0
+  for i = over.length() - 1; i >= 0; i = i - 1 {
+    let (a, cr, cg, cb) = over[i]
+    r = r + (cr - r) * a / 255
+    g = g + (cg - g) * a / 255
+    b = b + (cb - b) * a / 255
+  }
+  0xFF000000U |
+  (r.clamp(min=0, max=255).reinterpret_as_uint() << 16) |
+  (g.clamp(min=0, max=255).reinterpret_as_uint() << 8) |
+  b.clamp(min=0, max=255).reinterpret_as_uint()
+}
+
+///|
+/// Colour a canvas node sits on (`0`, transparent, when it is stacked on
+/// another canvas). WinUI 3 does not blend a `SwapChainPanel` over XAML
+/// content (transparent swap chain pixels show black), so each Direct2D
+/// frame starts from this instead of clear.
+fn WinUI3Surface::canvas_backdrop(self : WinUI3Surface, id : Int32) -> UInt32 {
+  let fills = []
+  let rect = self.abs_rect(id)
+  let mut child = id
+  let mut cur = match self.nodes.get(id) {
+    Some(n) => n.parent_id
+    None => None
+  }
+  while cur is Some(pid) && fills.length() < 64 {
+    guard self.nodes.get(pid) is Some(n) else { break }
+    // Swap chain panels do blend over each other: a canvas stacked on an
+    // earlier one (a chart's hover layer) stays transparent.
+    let budget = [512]
+    for s in n.children {
+      if s == child {
+        break
+      }
+      if self.panel_under(s, rect, budget) {
+        return 0U
+      }
+    }
+    let fill = winui3_node_fill(n.kind, n.surface_tok, n.visual_bg, self.dark)
+    fills.push(fill)
+    if fill is Some((a, _, _, _)) && a >= 255 {
+      break
+    }
+    child = pid
+    cur = n.parent_id
+  }
+  let window = if self.dark { (0x20, 0x20, 0x20) } else { (0xF3, 0xF3, 0xF3) }
+  winui3_backdrop(fills, window)
+}
+
+///|
+/// Window-relative `(x, y, w, h)` of node `id`.
+fn WinUI3Surface::abs_rect(
+  self : WinUI3Surface,
+  id : Int32,
+) -> (Double, Double, Double, Double) {
+  guard self.nodes.get(id) is Some(n) else { return (0.0, 0.0, 0.0, 0.0) }
+  let mut x = n.frame_x
+  let mut y = n.frame_y
+  let mut cur = n.parent_id
+  let mut depth = 0
+  while cur is Some(pid) && depth < 64 {
+    guard self.nodes.get(pid) is Some(p) else { break }
+    x += p.frame_x
+    y += p.frame_y
+    cur = p.parent_id
+    depth += 1
+  }
+  (x, y, n.frame_w, n.frame_h)
+}
+
+///|
+/// Whether the subtree at `id` holds a canvas or GPU view overlapping
+/// `rect`; visits at most `budget[0]` nodes.
+fn WinUI3Surface::panel_under(
+  self : WinUI3Surface,
+  id : Int32,
+  rect : (Double, Double, Double, Double),
+  budget : Array[Int32],
+) -> Bool {
+  guard budget[0] > 0 && self.nodes.get(id) is Some(n) else { return false }
+  budget[0] -= 1
+  if n.kind is Custom(name) &&
+    (name == @UiCanvas.CANVAS_VIEW_NAME || name == @UiGpu.GPU_VIEW_NAME) {
+    let (x, y, w, h) = self.abs_rect(id)
+    let (rx, ry, rw, rh) = rect
+    return x < rx + rw && rx < x + w && y < ry + rh && ry < y + h
+  }
+  for c in n.children {
+    if self.panel_under(c, rect, budget) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn WinUI3Surface::render_d2d_canvas(
   self : WinUI3Surface,
   st : WinUI3CanvasState,
@@ -130,6 +251,7 @@ fn WinUI3Surface::render_d2d_canvas(
     h,
     self.scale,
   )
+  c_d2d_set_backdrop(st.panel.handle, self.canvas_backdrop(st.id))
   let hr = st.panel.render_ops(ops)
   st.last_ms = c_now_ms() - t0
   if hr < 0 {
@@ -176,6 +298,11 @@ fn WinUI3Surface::make_winui3_canvas_spec(
     destroy_node=fn(id) { self.destroy_node(id) },
   )
   self.scale_listeners.push(fn(_scale) {
+    for _, st in states {
+      self.invalidate_d2d_canvas(st)
+    }
+  })
+  self.theme_listeners.push(fn() {
     for _, st in states {
       self.invalidate_d2d_canvas(st)
     }

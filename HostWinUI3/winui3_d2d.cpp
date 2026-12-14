@@ -167,6 +167,10 @@ typedef struct {
   double total_ms;
   HRESULT last_hr;
   UinPanelProxy *proxy;
+  /* Frame clear colour, premultiplied. WinUI 3 composites a SwapChainPanel
+   * opaquely (its transparent pixels show black, not the XAML behind it),
+   * so the host clears with the colour the canvas sits on. */
+  D2D1_COLOR_F backdrop;
 } UinPanel;
 
 static UinPanel *g_cur = NULL;
@@ -637,7 +641,18 @@ MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_panel_resize(uint64_t h, int32_t pw, i
   return (int32_t)hr;
 }
 
-/* Start a frame on panel h: target its back buffer, clear to transparent. */
+/* Frame clear colour of panel h, 0xAARRGGBB (straight alpha). */
+MOONBIT_FFI_EXPORT void uin_winui3_d2d_set_backdrop(uint64_t h, uint32_t argb) {
+  UinPanel *p = (UinPanel *)(uintptr_t)h;
+  if (!p) return;
+  float a = (float)((argb >> 24) & 0xFF) / 255.0f;
+  p->backdrop.r = (float)((argb >> 16) & 0xFF) / 255.0f * a;
+  p->backdrop.g = (float)((argb >> 8) & 0xFF) / 255.0f * a;
+  p->backdrop.b = (float)(argb & 0xFF) / 255.0f * a;
+  p->backdrop.a = a;
+}
+
+/* Start a frame on panel h: target its back buffer, clear to the backdrop. */
 MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_begin(uint64_t h) {
   UinPanel *p = (UinPanel *)(uintptr_t)h;
   if (!p || !p->target || !G.ctx || p->gen != G.generation) return (int32_t)E_FAIL;
@@ -646,8 +661,7 @@ MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_begin(uint64_t h) {
   G.ctx->SetTarget(p->target);
   G.ctx->SetDpi((FLOAT)(96.0 * p->scale), (FLOAT)(96.0 * p->scale));
   G.ctx->BeginDraw();
-  D2D1_COLOR_F clear = {0.0f, 0.0f, 0.0f, 0.0f};
-  G.ctx->Clear(&clear);
+  G.ctx->Clear(&p->backdrop);
   D2D1_MATRIX_3X2_F ident = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
   G.ctx->SetTransform(&ident);
   G.ctx->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
@@ -1108,6 +1122,10 @@ MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_present_rgba(uint64_t h, moonbit_bytes
                                                        int32_t len, int32_t pw, int32_t ph) {
   (void)h; (void)pix; (void)len; (void)pw; (void)ph;
   return (int32_t)0x80004001;
+}
+MOONBIT_FFI_EXPORT void uin_winui3_d2d_set_backdrop(uint64_t h, uint32_t argb) {
+  (void)h;
+  (void)argb;
 }
 MOONBIT_FFI_EXPORT int32_t uin_winui3_d2d_clear(uint64_t h) {
   (void)h;
