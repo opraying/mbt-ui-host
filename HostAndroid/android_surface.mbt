@@ -136,6 +136,8 @@ pub struct AndroidSurface {
   priv env_listeners : Array[(Bool, Bool, @UiHostCore.Insets) -> Unit]
   priv mut share_handler : ((String) -> Bool)?
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  // Paint overrides of animating nodes (`android_presentation.mbt`).
+  priv presentation_paints : Map[Int32, AndroidPresentationPaint]
   priv mut relayout_cb : (() -> Unit)?
   priv mut back_callback : @AndroidWindow.OnBackInvokedCallback?
   priv mut window_focus_listener : @AndroidView.ViewTreeObserver_OnWindowFocusChangeListener?
@@ -361,6 +363,7 @@ pub fn AndroidSurface::new(
       env_listeners: [],
       share_handler: None,
       motion_ops: None,
+      presentation_paints: Map([]),
       relayout_cb: None,
       back_callback: None,
       window_focus_listener: None,

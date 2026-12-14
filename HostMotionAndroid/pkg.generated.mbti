@@ -1,0 +1,62 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui-host/HostMotionAndroid"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/motion/MotionCurve",
+  "opraying/motion/MotionUi",
+  "opraying/ui-host/HostAndroid",
+  "opraying/ui-host/UiHostCore",
+}
+
+// Values
+pub fn curve_of_transition(@UiHostCore.AnimTransition) -> @MotionCurve.Curve
+
+pub fn surface_target(@HostAndroid.AndroidSurface) -> AndroidMotionTarget
+
+// Errors
+
+// Types and methods
+pub struct AndroidMotion {
+  surface : @HostAndroid.AndroidSurface?
+  backend : @MotionUi.SamplerBackend
+  // private fields
+}
+pub fn AndroidMotion::active_keyframe_animation(Self, Int32) -> String?
+pub fn AndroidMotion::advance(Self, Double) -> Bool
+pub fn AndroidMotion::attach(@HostAndroid.AndroidSurface) -> Self
+pub fn AndroidMotion::has_active(Self) -> Bool
+pub fn AndroidMotion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
+pub fn AndroidMotion::new(AndroidMotionTarget) -> Self
+pub fn AndroidMotion::set_speed(Self, Double) -> Unit
+pub fn AndroidMotion::speed(Self) -> Double
+pub fn AndroidMotion::stats(Self) -> AndroidMotionStats
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AndroidMotionStats {
+  frame_anims : Int32
+  visual_anims : Int32
+  enter_anims : Int32
+  retire_anims : Int32
+  frames : Int32
+  samples : Int32
+  active : Int32
+  peak_active : Int32
+}
+pub impl Show for AndroidMotionStats
+
+pub(all) struct AndroidMotionTarget {
+  model_frame : (Int32) -> (Double, Double, Double, Double)?
+  set_opacity : (Int32, Double?) -> Unit
+  set_transform : (Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
+  set_size : (Int32, (Double, Double)?) -> Unit
+  set_paint : (Int32, (Double, Double, Double, Double)?, Double?, Double?, (Double, Double, Double, Double)?) -> Unit
+  reset_paint : (Int32) -> Unit
+  set_interactive : (Int32, Bool) -> Unit
+  request_frame : ((Double) -> Unit) -> Unit
+  reduce_motion : () -> Bool
+}
+
+// Type aliases
+
+// Traits

@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/json",
+  "moonbitlang/core/math",
   "moonbitlang/core/ref",
   "opraying/jni/AndroidApp",
   "opraying/jni/AndroidContent",

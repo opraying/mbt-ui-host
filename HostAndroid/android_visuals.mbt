@@ -238,6 +238,8 @@ fn AndroidSurface::apply_visuals(
 fn AndroidSurface::apply_node_transform(
   self : AndroidSurface,
   node : AndroidNode,
+  ox~ : Double = 0.0,
+  oy~ : Double = 0.0,
 ) -> Unit {
   let v = node.outer_view()
   let vis : @FabricStyle.ViewVisuals = {
@@ -246,8 +248,8 @@ fn AndroidSurface::apply_node_transform(
     transform_ops: node.transform_ops,
   }
   let tr = vis.resolve_transform_2d(node.frame_w, node.frame_h)
-  v.set_translation_x(Float::from_double(self.px(tr.tx).to_double()))
-  v.set_translation_y(Float::from_double(self.px(tr.ty).to_double()))
+  v.set_translation_x(Float::from_double((tr.tx + ox) * self.density))
+  v.set_translation_y(Float::from_double((tr.ty + oy) * self.density))
   v.set_scale_x(Float::from_double(tr.sx))
   v.set_scale_y(Float::from_double(tr.sy))
   v.set_rotation(Float::from_double(tr.rotate_deg))
@@ -277,50 +279,7 @@ fn AndroidSurface::apply_visuals_to_node(
   self.apply_node_transform(node)
   match visuals.chrome_mode {
     Styled => {
-      let bg = visuals.view.background
-      let argb = if bg.a() > 0 {
-        android_rgba_to_argb(bg)
-      } else {
-        surface_argb(node.surface, dark=self.dark_mode)
-      }
-      let rad = match visuals.view.corner_radii {
-        Some(cr) => cr.tl.max(0.0)
-        None => node.corner_radius
-      }
-      node.corner_radius = rad
-      let border_info = android_border_from_visuals(visuals.view.border_sides)
-      node.has_border = border_info is Some(_)
-      if bg.a() > 0 ||
-        node.surface != None ||
-        border_info is Some(_) ||
-        rad > 0.0 {
-        let gd = @AndroidGraphicsDrawable.GradientDrawable::new()
-        gd.set_shape(@AndroidGraphicsDrawable.GradientDrawable_RECTANGLE)
-        gd.set_color(argb)
-        if rad > 0.0 {
-          gd.set_corner_radius(Float::from_double(rad * self.density))
-        }
-        match border_info {
-          Some((bw, bc)) => {
-            let stroke_px = self.px(bw).max(1)
-            gd.set_stroke(stroke_px, android_rgba_to_argb(bc))
-          }
-          None => ()
-        }
-        v.set_background(gd.as_drawable())
-      } else {
-        match node.widget {
-          ADivider(dv) =>
-            dv.set_background_color(border_argb(dark=self.dark_mode))
-          AFrame(_)
-          | ARowButton(_)
-          | AScroll(_, _, _, _, _)
-          | AText(_, _)
-          | AImage(_, _, _)
-          | ACustomView(_) => v.set_background_color(0x00000000)
-          _ => ()
-        }
-      }
+      let rad = self.apply_styled_paint(node, visuals)
       let is_scroll = match node.widget {
         AScroll(_, _, _, _, _) => true
         _ => false
@@ -388,6 +347,58 @@ fn AndroidSurface::apply_visuals_to_node(
       }
     }
   }
+}
+
+///|
+/// Paint of a Fabric-styled node (`Styled` chrome): background drawable with
+/// fill, corner radius and border. Returns the corner radius.
+fn AndroidSurface::apply_styled_paint(
+  self : AndroidSurface,
+  node : AndroidNode,
+  visuals : @FabricStyle.NodeVisuals,
+) -> Double {
+  let v = node.outer_view()
+  let bg = visuals.view.background
+  let argb = if bg.a() > 0 {
+    android_rgba_to_argb(bg)
+  } else {
+    surface_argb(node.surface, dark=self.dark_mode)
+  }
+  let rad = match visuals.view.corner_radii {
+    Some(cr) => cr.tl.max(0.0)
+    None => node.corner_radius
+  }
+  node.corner_radius = rad
+  let border_info = android_border_from_visuals(visuals.view.border_sides)
+  node.has_border = border_info is Some(_)
+  if bg.a() > 0 || node.surface != None || border_info is Some(_) || rad > 0.0 {
+    let gd = @AndroidGraphicsDrawable.GradientDrawable::new()
+    gd.set_shape(@AndroidGraphicsDrawable.GradientDrawable_RECTANGLE)
+    gd.set_color(argb)
+    if rad > 0.0 {
+      gd.set_corner_radius(Float::from_double(rad * self.density))
+    }
+    match border_info {
+      Some((bw, bc)) => {
+        let stroke_px = self.px(bw).max(1)
+        gd.set_stroke(stroke_px, android_rgba_to_argb(bc))
+      }
+      None => ()
+    }
+    v.set_background(gd.as_drawable())
+  } else {
+    match node.widget {
+      ADivider(dv) => dv.set_background_color(border_argb(dark=self.dark_mode))
+      AFrame(_)
+      | ARowButton(_)
+      | AScroll(_, _, _, _, _)
+      | AText(_, _)
+      | AImage(_, _, _)
+      | ACustomView(_) => v.set_background_color(0x00000000)
+      _ => ()
+    }
+  }
+  rad
 }
 
 ///|
