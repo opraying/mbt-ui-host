@@ -27,5 +27,5 @@ import {
 supported_targets = "native"
 
 options(
-  "native-stub": [ "winui3_brush.c", "winui3_d2d.cpp" ],
+  "native-stub": [ "winui3_brush.c", "winui3_d2d.cpp", "winui3_input.c" ],
 )

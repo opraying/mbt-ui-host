@@ -467,6 +467,7 @@ fn WinUI3Surface::emit_event(
 
 ///|
 fn WinUI3Surface::destroy_node(self : WinUI3Surface, id : Int32) -> Unit {
+  self.input_teardown(id)
   match self.nodes.get(id) {
     Some(node) => {
       for cb_id in node.event_cb_ids {
@@ -967,6 +968,8 @@ fn WinUI3Surface::set_prop(
           ignore(c_image_set_stretch(image.raw(), winui3_image_stretch(fit)))
         _ => ()
       }
+    CustomProp("input_enabled", Bool(en)) => self.set_input_enabled(id, en)
+    CustomProp("input_wheel", Str(raw)) => self.set_input_wheel(id, raw)
     CustomProp(key, val) =>
       match winui3_secure_prop(key, val) {
         Some(secure) => self.set_field_secure(id, node, secure)

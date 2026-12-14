@@ -81,6 +81,7 @@ pub fn WinUI3Surface::node_by_testid(Self, String) -> Int32?
 pub fn WinUI3Surface::reduce_motion(Self) -> Bool
 pub fn WinUI3Surface::request_frame(Self, (Double) -> Unit) -> Unit
 pub fn WinUI3Surface::reset_presentation_paint(Self, Int32) -> Unit
+pub fn WinUI3Surface::set_appearance(Self, Bool?) -> Unit
 pub fn WinUI3Surface::set_dark_theme(Self, Bool) -> Unit
 pub fn WinUI3Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn WinUI3Surface::set_on_closed(Self, (() -> Unit)?) -> Unit

@@ -27,6 +27,11 @@ void uin_winui3_set_event_dispatch(winui3_event_dispatch_fn fn) {
   g_event_dispatch = fn;
 }
 
+/* Dispatch a callback id from other native stubs (`winui3_input.c`). */
+void uin_winui3_dispatch_event(int32_t cb_id) {
+  if (g_event_dispatch) g_event_dispatch(cb_id);
+}
+
 void uin_winui3_set_frame_dispatch(winui3_frame_dispatch_fn fn) {
   g_frame_dispatch = fn;
 }

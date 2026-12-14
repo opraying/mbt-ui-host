@@ -326,6 +326,8 @@ pub struct WinUI3Surface {
   priv scale_listeners : Array[(Double) -> Unit]
   priv mut on_closed : (() -> Unit)?
   priv testids : Map[String, Int32]
+  // `input_enabled` nodes (`winui3_input.mbt`).
+  priv inputs : Map[Int32, WinUI3Input]
 }
 
 ///|
@@ -622,6 +624,7 @@ pub fn WinUI3Surface::new(
     scale_listeners: [],
     on_closed: None,
     testids: Map([]),
+    inputs: Map([]),
   }
   surf.apply_semantic_surface(root_node)
   surf.register_system_views()
@@ -890,6 +893,22 @@ pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   self.on_closed = None
   self.relayout_cb = None
   self.device_hub = None
+}
+
+///|
+/// Force the light (`Some(false)`) or dark (`Some(true)`) theme, or follow
+/// the OS app theme (`None`); the same call as
+/// `AppKitSurface::set_appearance` and the other hosts' `set_appearance`.
+pub fn WinUI3Surface::set_appearance(
+  self : WinUI3Surface,
+  dark : Bool?,
+) -> Unit {
+  self.set_dark_theme(
+    match dark {
+      Some(d) => d
+      None => @Win32Runtime.system_is_dark_mode()
+    },
+  )
 }
 
 ///|
