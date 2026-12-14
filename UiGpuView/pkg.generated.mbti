@@ -41,6 +41,7 @@ pub fn GpuView::layout_size(Self) -> (Double, Double)
 pub fn GpuView::present_batch_with(Self, Bytes, surface~ : () -> @UiGpu.GpuNativeSurface?, px_w~ : Int32, px_h~ : Int32, scale~ : Double, native~ : (Bytes) -> Result[Int32, String], native_label~ : String, on_release? : () -> Unit) -> Result[(Int32, String), String]
 pub fn GpuView::prop_size(Self) -> (Double, Double)
 pub fn GpuView::release_renderer(Self) -> Unit
+pub fn GpuView::report_frame_ms(Self, Double) -> Unit
 pub fn GpuView::scale_or(Self, Double) -> Double
 pub fn GpuView::set_renderer_error(Self, String) -> Unit
 pub fn GpuView::stats_json(Self, String, Bool, extra? : String) -> String

@@ -122,6 +122,13 @@ pub fn GpuView::is_ready(self : GpuView) -> Bool {
 }
 
 ///|
+/// Report the CPU time of the frame being presented, measured by the host's
+/// own renderer (otherwise the driver's `now_ms` brackets the present).
+pub fn GpuView::report_frame_ms(self : GpuView, ms : Double) -> Unit {
+  self.renderer_ms = ms
+}
+
+///|
 /// Record why a batch renderer the host drove itself fell back.
 pub fn GpuView::set_renderer_error(self : GpuView, error : String) -> Unit {
   self.renderer_error = error

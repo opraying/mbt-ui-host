@@ -93,6 +93,7 @@ fn winui3_gpu_present_batch(
       ) {
       Some(frame) => {
         v.set_renderer_error("")
+        v.report_frame_ms(frame.cpu_ms)
         return Ok((frame.ops, panel.renderer_label))
       }
       None => v.set_renderer_error(panel.batch_error)
@@ -108,6 +109,7 @@ fn winui3_gpu_present_batch(
       if hr < 0 {
         Err("present_batch failed: \{d2d_hr_hex(hr)}")
       } else {
+        v.report_frame_ms(panel.frame_ms())
         Ok((cmds.length(), "Direct2D"))
       }
     }
@@ -299,6 +301,7 @@ pub fn register_gpu_view(
     kind="winui3-d3d11",
     native_label="Direct2D",
     has_device=fn() { c_d2d_device_ok() == 1 },
+    now_ms=c_now_ms,
     create=fn() {
       let placeholder = fn() {
         let id = surface.create_node(Label)
