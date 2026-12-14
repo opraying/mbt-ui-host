@@ -82,17 +82,12 @@ extern "js" fn dom_gpu_observe_resize_js(
 ///|
 /// Logical size of a gpu view: its UiHost frame, else its width / height
 /// props, else (CSS-laid-out views) the element's CSS box.
-fn dom_gpu_size(st : DomGpuState) -> (Double, Double) {
-  let (w, h) = @UiGpu.gpu_effective_size(
-    st.layout_w,
-    st.layout_h,
-    st.prop_w,
-    st.prop_h,
-  )
+fn dom_gpu_size(v : @UiGpuView.GpuView, el : @Dom.Element) -> (Double, Double) {
+  let (w, h) = v.layout_size()
   if w > 0.0 && h > 0.0 {
     return (w, h)
   }
-  let css = dom_gpu_css_size_js(st.el.as_any())
+  let css = dom_gpu_css_size_js(el.as_any())
   let cw = dom_gpu_num_at_js(css, 0)
   let ch = dom_gpu_num_at_js(css, 1)
   (if w > 0.0 { w } else { cw }, if h > 0.0 { h } else { ch })
@@ -113,146 +108,12 @@ pub(all) struct DomGpuSurfaceEvent {
 }
 
 ///|
-priv struct DomGpuCallbacks {
-  on_ready : ((DomGpuSurfaceEvent) -> Unit)?
-  on_resize : ((DomGpuSurfaceEvent) -> Unit)?
-  on_destroy : ((Int32, Int32) -> Unit)?
-}
-
-///|
-priv struct DomGpuState {
-  id : Int32
+/// Native half of a DOM gpu view.
+priv struct DomGpuNative {
   el : @Dom.Element
   key : Int32
-  mut backend : String
-  mut batch : Bytes?
   stats : DomBatchStats
-  mut format : @UiGpu.GpuPixelFormat
-  mut handle : Int32
-  mut prop_w : Double
-  mut prop_h : Double
-  mut layout_w : Double
-  mut layout_h : Double
-  mut scale_override : Double
-  mut last_px_w : Int32
-  mut last_px_h : Int32
-  mut dirty : Bool
-  mut ready_emitted : Bool
-  mut resizes : Int32
-  mut emit : ((@UiHostCore.HostEvent) -> Unit)?
   mut unobserve : () -> Unit
-}
-
-///|
-fn dom_gpu_scale(st : DomGpuState) -> Double {
-  if st.scale_override > 0.0 {
-    st.scale_override
-  } else {
-    dom_gpu_dpr_js()
-  }
-}
-
-///|
-fn dom_gpu_sync(
-  st : DomGpuState,
-  cbs : DomGpuCallbacks,
-  emit_events : Bool,
-) -> Unit {
-  let (w, h) = dom_gpu_size(st)
-  st.dirty = false
-  if w <= 0.0 || h <= 0.0 {
-    return
-  }
-  let scale = dom_gpu_scale(st)
-  let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
-  dom_gpu_sync_canvas_js(
-    st.el.as_any(),
-    px_w,
-    px_h,
-    @UiGpu.gpu_pixel_format_name(st.format),
-  )
-  let was_first = !st.ready_emitted
-  let changed = px_w != st.last_px_w || px_h != st.last_px_h
-  if changed {
-    st.last_px_w = px_w
-    st.last_px_h = px_h
-    st.resizes += 1
-  }
-  st.ready_emitted = true
-  let surf_ev : DomGpuSurfaceEvent = {
-    host_node_id: st.id,
-    handle: st.handle,
-    element: st.el,
-    width: w,
-    height: h,
-    pixel_width: px_w,
-    pixel_height: px_h,
-    scale,
-    format: st.format,
-  }
-  if was_first {
-    match cbs.on_ready {
-      Some(cb) => cb(surf_ev)
-      None => ()
-    }
-  }
-  if changed {
-    match cbs.on_resize {
-      Some(cb) => cb(surf_ev)
-      None => ()
-    }
-  }
-  if emit_events {
-    match st.emit {
-      Some(emit) => {
-        if was_first {
-          emit(
-            Custom("ready", [
-              Num(px_w.to_double()),
-              Num(px_h.to_double()),
-              Num(scale),
-            ]),
-          )
-        }
-        if changed {
-          emit(
-            Custom("resize", [
-              Num(w),
-              Num(h),
-              Num(px_w.to_double()),
-              Num(px_h.to_double()),
-              Num(scale),
-            ]),
-          )
-        }
-      }
-      None => ()
-    }
-  }
-  match st.batch {
-    Some(b) => ignore(dom_gpu_present_batch(st, b))
-    None => ()
-  }
-}
-
-///|
-/// Draw `hdb1` on the gpu view with the renderer its `backend` selects.
-fn dom_gpu_present_batch(
-  st : DomGpuState,
-  hdb1 : Bytes,
-) -> Result[@UiGpu.GpuBatchFrame, String] {
-  let (w, h) = dom_gpu_size(st)
-  dom_present_hdb1(
-    st.el,
-    st.key,
-    st.id,
-    st.backend,
-    w,
-    h,
-    dom_gpu_scale(st),
-    hdb1,
-    st.stats,
-  )
 }
 
 ///|
@@ -265,287 +126,159 @@ pub fn register_gpu_view(
   on_surface_resize? : (DomGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> Unit {
-  let states : Map[Int32, DomGpuState] = Map([])
-  let cbs : DomGpuCallbacks = {
-    on_ready: on_surface_ready,
-    on_resize: on_surface_resize,
-    on_destroy: on_surface_destroy,
+  let natives : Map[Int32, DomGpuNative] = Map([])
+  let views_ref : Ref[@UiGpuView.GpuViews?] = Ref(None)
+  let size = fn(v : @UiGpuView.GpuView) {
+    match natives.get(v.id) {
+      Some(n) => dom_gpu_size(v, n.el)
+      None => v.layout_size()
+    }
   }
-  session.define_view(
-    @UiGpu.GPU_VIEW_NAME,
-    @UiHostCore.HostCustomViewSpec::make(
-      create=fn() {
-        let el = create_el_or_abort(surface.doc, "canvas")
-        let id = surface.register_view(el)
-        dom_gpu_sync_canvas_js(el.as_any(), 0, 0, "bgra8unorm")
-        states[id] = {
-          id,
-          el,
-          key: dom_canvas_register_key(el),
-          backend: @UiGpu.default_gpu_backend(),
-          batch: None,
-          stats: DomBatchStats::new(),
-          format: Bgra8Unorm,
-          handle: -1,
-          prop_w: 0.0,
-          prop_h: 0.0,
-          layout_w: 0.0,
-          layout_h: 0.0,
-          scale_override: 0.0,
-          last_px_w: 0,
-          last_px_h: 0,
-          dirty: false,
-          ready_emitted: false,
-          resizes: 0,
-          emit: None,
-          unobserve: fn() {  },
-        }
-        match states.get(id) {
-          Some(st) =>
-            st.unobserve = dom_gpu_observe_resize_js(el.as_any(), fn() {
-              st.dirty = true
-              dom_gpu_sync(st, cbs, true)
-            })
-          None => ()
-        }
-        id
-      },
-      attach=fn(id, emit) {
-        match states.get(id) {
-          Some(st) => st.emit = Some(emit)
-          None => ()
-        }
-      },
-      measure_leaf=fn(id, _aw, _ah) {
-        match states.get(id) {
-          Some(st) => (st.prop_w.max(0.0), st.prop_h.max(0.0))
-          None => (0.0, 0.0)
-        }
-      },
-      set_prop=fn(id, prop) {
-        guard states.get(id) is Some(st) else { return }
-        match prop {
-          Width(n) | CustomProp("width", Num(n)) => {
-            st.prop_w = n
-            st.dirty = true
-          }
-          Height(n) | CustomProp("height", Num(n)) => {
-            st.prop_h = n
-            st.dirty = true
-          }
-          CustomProp("scale", Num(n)) => {
-            st.scale_override = n
-            st.dirty = true
-          }
-          CustomProp("handle", Num(n)) => st.handle = n.to_int()
-          CustomProp("format", Str(s)) => {
-            st.format = @UiGpu.parse_gpu_pixel_format(s)
-            st.dirty = true
-          }
-          CustomProp("backend", Str(s)) => {
-            let b = @UiGpu.normalize_gpu_backend(s)
-            if b != st.backend {
-              dom_canvas_release_renderer(st.id, st.backend)
-              st.backend = b
-              if st.batch is Some(_) {
-                st.dirty = true
-              }
-            }
-          }
-          CustomProp("batch", Bytes(bs)) => {
-            st.batch = Some(bs)
-            ignore(dom_gpu_present_batch(st, bs))
-          }
-          _ => ()
-        }
-      },
-      unset_prop=fn(id, key) {
-        guard states.get(id) is Some(st) else { return }
-        match key {
-          "width" => {
-            st.prop_w = 0.0
-            st.dirty = true
-          }
-          "height" => {
-            st.prop_h = 0.0
-            st.dirty = true
-          }
-          "scale" => {
-            st.scale_override = 0.0
-            st.dirty = true
-          }
-          "handle" => st.handle = -1
-          "format" => {
-            st.format = Bgra8Unorm
-            st.dirty = true
-          }
-          "backend" => {
-            dom_canvas_release_renderer(st.id, st.backend)
-            st.backend = @UiGpu.default_gpu_backend()
-          }
-          "batch" => st.batch = None
-          _ => ()
-        }
-      },
-      set_frame=fn(id, _x, _y, w, h) {
-        guard states.get(id) is Some(st) else { return }
-        if st.layout_w != w || st.layout_h != h {
-          st.layout_w = w
-          st.layout_h = h
-          st.dirty = true
-        }
-      },
-      run_command=fn(id, name, arg) {
-        guard states.get(id) is Some(st) else {
-          return Err("gpu node not found: \{id}")
-        }
-        match (name, arg) {
-          ("surface_info", _) => {
-            let (w, h) = dom_gpu_size(st)
-            let scale = dom_gpu_scale(st)
-            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
-            Ok(
-              Str(
-                @UiGpu.gpu_surface_info_json(
-                  "dom-webgpu",
-                  st.id,
-                  w,
-                  h,
-                  px_w,
-                  px_h,
-                  scale,
-                  st.format,
-                  dom_gpu_has_webgpu_js(),
-                  st.handle,
-                  st.resizes,
-                ),
-              ),
-            )
-          }
-          ("configure", Str(fmt_str)) => {
-            let fmt = @UiGpu.parse_gpu_pixel_format(fmt_str)
-            st.format = fmt
-            let (w, h) = dom_gpu_size(st)
-            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, dom_gpu_scale(st))
-            dom_gpu_sync_canvas_js(
-              st.el.as_any(),
-              px_w,
-              px_h,
-              @UiGpu.gpu_pixel_format_name(fmt),
-            )
-            Ok(Str(@UiGpu.gpu_pixel_format_name(fmt)))
-          }
-          ("present_rgba", Bytes(bs)) => {
-            let (w, h) = dom_gpu_size(st)
-            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, dom_gpu_scale(st))
-            if px_w <= 0 || px_h <= 0 {
-              return Err("gpu surface has zero dimensions")
-            }
-            if dom_gpu_present_rgba_js(st.el.as_any(), px_w, px_h, bs) {
-              Ok(Bool(true))
-            } else {
-              Err("DOM 2D image upload unavailable for gpu present_rgba")
-            }
-          }
-          ("clear", _) => {
-            st.handle = -1
-            st.batch = None
-            dom_canvas_clear_js(st.el.as_any())
-            Ok(Bool(true))
-          }
-          ("present_batch", Bytes(bs)) => {
-            st.batch = Some(bs)
-            match dom_gpu_present_batch(st, bs) {
-              Ok(frame) => Ok(Num(frame.ops.to_double()))
-              Err(e) => Err(e)
-            }
-          }
-          ("set_backend", Str(s)) => {
-            let b = @UiGpu.normalize_gpu_backend(s)
-            if b != st.backend {
-              dom_canvas_release_renderer(st.id, st.backend)
-              st.backend = b
-            }
-            Ok(Str(st.backend))
-          }
-          ("stats", _) =>
-            Ok(
-              Str(
-                @UiGpu.gpu_batch_stats_json(
-                  st.stats.renderer_label,
-                  st.backend,
-                  st.stats.frames,
-                  st.stats.last_ms,
-                  st.stats.error,
-                ),
-              ),
-            )
-          ("readback_rgba", _) =>
-            match dom_canvas_snapshot_rgba(st.el) {
-              Some((bs, _, _)) => Ok(Bytes(bs))
-              None => Err("gpu surface readback unavailable")
-            }
-          _ => Err("unknown gpu command: \{name}")
-        }
-      },
-      destroy=fn(id) {
-        match states.get(id) {
-          Some(st) => {
-            match cbs.on_destroy {
-              Some(cb) => cb(st.id, st.handle)
+  let driver = @UiGpuView.GpuViewDriver::new(
+    kind="dom-webgpu",
+    native_label="Canvas 2D",
+    has_device=dom_gpu_has_webgpu_js,
+    now_ms=dom_now_ms_js,
+    size~,
+    create=fn() {
+      let el = create_el_or_abort(surface.doc, "canvas")
+      let id = surface.register_view(el)
+      dom_gpu_sync_canvas_js(el.as_any(), 0, 0, "bgra8unorm")
+      let n : DomGpuNative = {
+        el,
+        key: dom_canvas_register_key(el),
+        stats: DomBatchStats::new(),
+        unobserve: fn() {  },
+      }
+      natives[id] = n
+      // A browser-laid-out canvas changes size without a UiHost frame.
+      n.unobserve = dom_gpu_observe_resize_js(el.as_any(), fn() {
+        match views_ref.val {
+          Some(views) =>
+            match views.get(id) {
+              Some(v) => views.sync(v)
               None => ()
             }
-            (st.unobserve)()
-            dom_canvas_release_renderer(st.id, st.backend)
-            dom_canvas_unregister_key(st.key)
-            dom_canvas_clear_js(st.el.as_any())
-            states.remove(id)
-          }
           None => ()
         }
-      },
-    ),
-  )
-  ignore(
-    session.add_after_flush_hook(fn() {
-      for _, st in states {
-        if st.dirty {
-          dom_gpu_sync(st, cbs, true)
-        }
+      })
+      (id, true)
+    },
+    device_scale=fn(_v) { dom_gpu_dpr_js() },
+    resize=fn(v, w, h, scale) {
+      guard natives.get(v.id) is Some(n) else { return None }
+      let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
+      dom_gpu_sync_canvas_js(
+        n.el.as_any(),
+        px_w,
+        px_h,
+        @UiGpu.gpu_pixel_format_name(v.format),
+      )
+      Some((px_w, px_h))
+    },
+    present_batch=fn(v, hdb1) {
+      guard natives.get(v.id) is Some(n) else { return Err("gpu node gone") }
+      let (w, h) = size(v)
+      let r = dom_present_hdb1(
+        n.el,
+        n.key,
+        v.id,
+        v.backend,
+        w,
+        h,
+        v.scale_or(dom_gpu_dpr_js()),
+        hdb1,
+        n.stats,
+      )
+      v.set_renderer_error(n.stats.error)
+      match r {
+        Ok(frame) => Ok((frame.ops, n.stats.renderer_label))
+        Err(e) => Err(e)
       }
-    }),
-  )
-  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(name, _t, _arg) {
-    match name {
-      "gpu:info" =>
-        Ok(
-          Str(
-            @UiGpu.gpu_plugin_info_json(
-              "dom-webgpu",
-              states.length(),
-              dom_gpu_has_webgpu_js(),
-            ),
-          ),
-        )
-      _ => Err("unknown gpu op: \{name}")
-    }
-  })
-  ignore(
-    session.add_dispose_hook(fn() {
-      for _, st in states {
-        match cbs.on_destroy {
-          Some(cb) => cb(st.id, st.handle)
+    },
+    present_rgba=fn(v, bs) {
+      guard natives.get(v.id) is Some(n) else { return Err("gpu node gone") }
+      let (w, h) = size(v)
+      let (px_w, px_h) = @UiGpu.gpu_pixel_size(
+        w,
+        h,
+        v.scale_or(dom_gpu_dpr_js()),
+      )
+      if px_w <= 0 || px_h <= 0 {
+        return Err("gpu surface has zero dimensions")
+      }
+      if dom_gpu_present_rgba_js(n.el.as_any(), px_w, px_h, bs) {
+        Ok(())
+      } else {
+        Err("DOM 2D image upload unavailable for gpu present_rgba")
+      }
+    },
+    clear=fn(v) {
+      match natives.get(v.id) {
+        Some(n) => dom_canvas_clear_js(n.el.as_any())
+        None => ()
+      }
+    },
+    backend_changed=fn(v, old) { dom_canvas_release_renderer(v.id, old) },
+    command=fn(v, name, _arg) {
+      guard natives.get(v.id) is Some(n) else { return None }
+      match name {
+        "readback_rgba" =>
+          Some(
+            match dom_canvas_snapshot_rgba(n.el) {
+              Some((bs, _, _)) => Ok(Bytes(bs))
+              None => Err("gpu surface readback unavailable")
+            },
+          )
+        _ => None
+      }
+    },
+    surface_changed=fn(v, first, changed) {
+      guard natives.get(v.id) is Some(n) else { return }
+      let (w, h) = size(v)
+      let ev : DomGpuSurfaceEvent = {
+        host_node_id: v.id,
+        handle: v.handle,
+        element: n.el,
+        width: w,
+        height: h,
+        pixel_width: v.px_w,
+        pixel_height: v.px_h,
+        scale: v.scale,
+        format: v.format,
+      }
+      if first {
+        match on_surface_ready {
+          Some(cb) => cb(ev)
           None => ()
         }
-        (st.unobserve)()
-        dom_canvas_release_renderer(st.id, st.backend)
-        dom_canvas_unregister_key(st.key)
-        dom_canvas_clear_js(st.el.as_any())
-        st.emit = None
       }
-      states.clear()
-    }),
+      if changed {
+        match on_surface_resize {
+          Some(cb) => cb(ev)
+          None => ()
+        }
+      }
+    },
+    destroy=fn(id, v) {
+      match (on_surface_destroy, v) {
+        (Some(cb), Some(v)) => cb(id, v.handle)
+        _ => ()
+      }
+      guard natives.get(id) is Some(n) else { return }
+      natives.remove(id)
+      (n.unobserve)()
+      match v {
+        Some(v) => dom_canvas_release_renderer(id, v.backend)
+        None => ()
+      }
+      dom_canvas_unregister_key(n.key)
+      dom_canvas_clear_js(n.el.as_any())
+    },
   )
+  let views = @UiGpuView.GpuViews::new(driver)
+  views_ref.val = Some(views)
+  views.install(session)
 }
 
 ///|

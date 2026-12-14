@@ -14,6 +14,7 @@ import {
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiGpu",
+  "opraying/ui-host/UiGpuView",
 }
 
 import {

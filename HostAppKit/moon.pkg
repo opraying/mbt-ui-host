@@ -19,6 +19,7 @@ import {
   "opraying/objc2/AppKit",
   "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiGpu",
+  "opraying/ui-host/UiGpuView",
   "opraying/ui-host/UiWebView",
   "opraying/ui-host/UiVideo",
   "opraying/ui-host/HostAppleCg",

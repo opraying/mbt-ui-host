@@ -1,5 +1,8 @@
 ///|
-/// UIKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) for iOS / visionOS.
+/// UIKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) for iOS / visionOS,
+/// on `@UiGpuView.GpuViews`. `"HDB1"` batches draw with the renderer the
+/// `backend` prop selects: CoreGraphics into the layer contents, or the
+/// installed WebGPU batch renderer on its own `CAMetalLayer` sublayer.
 
 ///|
 /// Snapshot emitted when a UIKit `ui:custom:gpu` `CAMetalLayer` becomes ready or resizes.
@@ -35,130 +38,129 @@ fn uikit_to_mtl_pixel_format(
 }
 
 ///|
-priv struct UIKitGpuState {
-  id : Int32
+/// Native half of a UIKit gpu view.
+priv struct UIKitGpuNative {
   view : @UIKit.UIView
   metal_layer : @QuartzCore.CAMetalLayer
   size_cache : @QuartzCore.DrawableSizeCache
-  has_device : Bool
-  mut format : @UiGpu.GpuPixelFormat
-  mut handle : Int32
-  mut prop_w : Double
-  mut prop_h : Double
-  mut layout_w : Double
-  mut layout_h : Double
-  mut scale_override : Double
-  mut dirty : Bool
-  mut ready_emitted : Bool
-  mut resizes : Int32
-  mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  /// Dedicated presentation layer of the installed batch renderer
+  mut batch_layer : @QuartzCore.CAMetalLayer?
 }
 
 ///|
-fn uikit_gpu_scale(surface : UIKitSurface, st : UIKitGpuState) -> Double {
-  if st.scale_override > 0.0 {
-    st.scale_override
-  } else {
-    surface.display_scale()
+fn uikit_gpu_layer_ptr(layer : @QuartzCore.CAMetalLayer) -> UInt64 {
+  let cf = @Objc2Runtime.bridge_to_cf(layer)
+  @Objc2Runtime.ptr_addr(cf.as_cftype().as_ptr()).reinterpret_as_uint64()
+}
+
+///|
+fn uikit_now_ms() -> Double {
+  @Foundation.NSProcessInfo::process_info().system_uptime() * 1000.0
+}
+
+///|
+fn UIKitGpuNative::drop_batch_layer(self : UIKitGpuNative) -> Unit {
+  match self.batch_layer {
+    Some(bl) => {
+      @QuartzCore.CATransaction::without_actions(fn() {
+        bl.as_calayer().remove_from_superlayer()
+      })
+      self.batch_layer = None
+    }
+    None => ()
   }
 }
 
 ///|
-fn uikit_gpu_sync(
-  surface : UIKitSurface,
-  st : UIKitGpuState,
-  cbs : UIKitGpuCallbacks,
-  emit_events : Bool,
-) -> Unit {
-  let (w, h) = @UiGpu.gpu_effective_size(
-    st.layout_w,
-    st.layout_h,
-    st.prop_w,
-    st.prop_h,
-  )
-  st.dirty = false
-  if w <= 0.0 || h <= 0.0 {
-    return
+/// The batch renderer's own `CAMetalLayer`: a layer whose `contents`
+/// CoreGraphics frames were assigned to does not show presented drawables.
+fn UIKitGpuNative::batch_layer(
+  self : UIKitGpuNative,
+  w : Double,
+  h : Double,
+  scale : Double,
+) -> @QuartzCore.CAMetalLayer {
+  let bl = match self.batch_layer {
+    Some(bl) => bl
+    None => {
+      let bl = @QuartzCore.CAMetalLayer::new()
+      bl.set_device(@Metal.mtl_create_system_default_device())
+      bl.set_framebuffer_only(true)
+      @QuartzCore.CATransaction::without_actions(fn() {
+        let l = self.metal_layer.as_calayer()
+        l.set_contents(None)
+        l.add_sublayer(bl.as_calayer())
+      })
+      self.batch_layer = Some(bl)
+      bl
+    }
   }
-  let scale = uikit_gpu_scale(surface, st)
-  let layer = st.metal_layer.as_calayer()
-  let host = st.view.layer()
   @QuartzCore.CATransaction::without_actions(fn() {
-    if layer.superlayer() != Some(host) {
-      host.add_sublayer(layer)
-    }
-    layer.set_masks_to_bounds(true)
-    layer.set_frame_rect(0.0, 0.0, w, h)
+    let l = bl.as_calayer()
+    l.set_frame_rect(0.0, 0.0, w, h)
+    l.set_contents_scale(scale)
   })
-  let updated = st.metal_layer.update_drawable_size_if_changed(
-    w,
-    h,
-    scale,
-    st.size_cache,
-  )
-  let was_first = !st.ready_emitted
-  let fire_resize = updated || st.resizes == 0
-  if updated {
-    st.resizes += 1
+  bl
+}
+
+///|
+fn UIKitGpuNative::set_contents(
+  self : UIKitGpuNative,
+  cg : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage],
+  scale : Double,
+) -> Unit {
+  let layer = self.metal_layer.as_calayer()
+  @QuartzCore.CATransaction::without_actions(fn() {
+    layer.set_contents_gravity("resize")
+    layer.set_contents_scale(scale)
+    cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
+  })
+  cg.release()
+}
+
+///|
+fn uikit_gpu_present_batch(
+  v : @UiGpuView.GpuView,
+  n : UIKitGpuNative,
+  surface : UIKitSurface,
+  hdb1 : Bytes,
+) -> Result[(Int32, String), String] {
+  let (w, h) = v.layout_size()
+  let scale = v.scale_or(surface.display_scale())
+  let (pw, ph) = @UiGpu.gpu_pixel_size(w, h, scale)
+  if pw <= 0 || ph <= 0 {
+    return Err("gpu surface has zero dimensions")
   }
-  st.ready_emitted = true
-  let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
-  let surf_ev : UIKitGpuSurfaceEvent = {
-    host_node_id: st.id,
-    handle: st.handle,
-    metal_layer: st.metal_layer,
-    width: w,
-    height: h,
-    pixel_width: px_w,
-    pixel_height: px_h,
-    scale,
-    format: st.format,
-  }
-  if was_first {
-    match cbs.on_ready {
-      Some(cb) => cb(surf_ev)
-      None => ()
-    }
-  }
-  if fire_resize {
-    match cbs.on_resize {
-      Some(cb) => cb(surf_ev)
-      None => ()
-    }
-  }
-  if emit_events {
-    match st.emit {
-      Some(emit) => {
-        if was_first {
-          emit(
-            Custom("ready", [
-              Num(px_w.to_double()),
-              Num(px_h.to_double()),
-              Num(scale),
-            ]),
-          )
+  v.present_batch_with(
+    hdb1,
+    surface=fn() {
+      Some(MetalLayer(uikit_gpu_layer_ptr(n.batch_layer(w, h, scale))))
+    },
+    px_w=pw,
+    px_h=ph,
+    scale~,
+    native_label="CoreGraphics",
+    on_release=fn() { n.drop_batch_layer() },
+    native=fn(b) {
+      n.drop_batch_layer()
+      let dw = w.round().to_int().max(1)
+      let dh = h.round().to_int().max(1)
+      match @HostAppleCg.render_hdb1_to_cg_image(dw, dh, b, scale~) {
+        Some((ops, cg)) => {
+          n.set_contents(cg, scale)
+          Ok(ops)
         }
-        if fire_resize {
-          emit(
-            Custom("resize", [
-              Num(w),
-              Num(h),
-              Num(px_w.to_double()),
-              Num(px_h.to_double()),
-              Num(scale),
-            ]),
-          )
-        }
+        None => Err("failed to rasterize HDB1 batch")
       }
-      None => ()
-    }
-  }
+    },
+  )
 }
 
 ///|
 /// Handle to live `CAMetalLayer` instances managed by `register_gpu_view`.
 pub struct UIKitGpuRegistry {
-  priv states : Map[Int32, UIKitGpuState]
+  priv natives : Map[Int32, UIKitGpuNative]
+  priv views : @UiGpuView.GpuViews
   priv cbs : UIKitGpuCallbacks
   priv has_device : Bool
 }
@@ -168,10 +170,7 @@ pub fn UIKitGpuRegistry::metal_layer_of(
   self : UIKitGpuRegistry,
   host_node_id : Int32,
 ) -> @QuartzCore.CAMetalLayer? {
-  match self.states.get(host_node_id) {
-    Some(st) => Some(st.metal_layer)
-    None => None
-  }
+  self.natives.get(host_node_id).map(fn(n) { n.metal_layer })
 }
 
 ///|
@@ -179,23 +178,72 @@ pub fn UIKitGpuRegistry::drawable_size_of(
   self : UIKitGpuRegistry,
   host_node_id : Int32,
 ) -> (Double, Double)? {
-  match self.states.get(host_node_id) {
-    Some(st) => {
-      let sz = st.metal_layer.drawable_size()
-      Some((sz.width, sz.height))
-    }
-    None => None
-  }
+  self.natives
+  .get(host_node_id)
+  .map(fn(n) {
+    let sz = n.metal_layer.drawable_size()
+    (sz.width, sz.height)
+  })
 }
 
 ///|
 pub fn UIKitGpuRegistry::node_count(self : UIKitGpuRegistry) -> Int32 {
-  self.states.length()
+  self.views.length()
 }
 
 ///|
 pub fn UIKitGpuRegistry::has_device(self : UIKitGpuRegistry) -> Bool {
   self.has_device
+}
+
+///|
+/// Label of the renderer that drew a node's last batch
+/// (`"CoreGraphics"`, `"WebGPU (Metal)"`).
+pub fn UIKitGpuRegistry::renderer_of(
+  self : UIKitGpuRegistry,
+  host_node_id : Int32,
+) -> String? {
+  self.views.get(host_node_id).map(fn(v) { v.renderer })
+}
+
+///|
+/// Why the installed batch renderer last fell back to CoreGraphics.
+pub fn UIKitGpuRegistry::renderer_error_of(
+  self : UIKitGpuRegistry,
+  host_node_id : Int32,
+) -> String {
+  match self.views.get(host_node_id) {
+    Some(v) => v.renderer_error
+    None => ""
+  }
+}
+
+///|
+/// Select a node's renderer (`"native"` | `"webgpu"`); same as the
+/// `backend` prop.
+pub fn UIKitGpuRegistry::set_backend(
+  self : UIKitGpuRegistry,
+  host_node_id : Int32,
+  backend : String,
+) -> Unit {
+  match self.views.get(host_node_id) {
+    Some(v) => self.views.set_backend(v, backend)
+    None => ()
+  }
+}
+
+///|
+/// Draw an `"HDB1"` batch (DIPs) on a node with the renderer its
+/// `backend` selects. Returns the decoded command count.
+pub fn UIKitGpuRegistry::present_batch(
+  self : UIKitGpuRegistry,
+  host_node_id : Int32,
+  hdb1 : Bytes,
+) -> Result[Int32, String] {
+  match self.views.get(host_node_id) {
+    Some(v) => self.views.present_batch(v, hdb1)
+    None => Err("gpu node not found: \{host_node_id}")
+  }
 }
 
 ///|
@@ -226,7 +274,7 @@ pub fn register_gpu_view(
   on_surface_resize? : (UIKitGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> UIKitGpuRegistry {
-  let states : Map[Int32, UIKitGpuState] = Map([])
+  let natives : Map[Int32, UIKitGpuNative] = Map([])
   let cbs : UIKitGpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
@@ -234,289 +282,137 @@ pub fn register_gpu_view(
   }
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
-  let registry : UIKitGpuRegistry = { states, cbs, has_device, }
-
-  session.define_view(
-    @UiGpu.GPU_VIEW_NAME,
-    @UiHostCore.HostCustomViewSpec::make(
-      create=fn() {
-        let (id, view) = surface.create_custom_view(name=@UiGpu.GPU_VIEW_NAME)
-        let metal_layer = @QuartzCore.CAMetalLayer::new()
-        metal_layer.set_device(default_device)
-        metal_layer.set_pixel_format(uikit_to_mtl_pixel_format(Bgra8Unorm))
-        metal_layer.set_framebuffer_only(true)
-        @QuartzCore.CATransaction::without_actions(fn() {
-          view.layer().add_sublayer(metal_layer.as_calayer())
-        })
-        states[id] = {
-          id,
-          view,
-          metal_layer,
-          size_cache: @QuartzCore.DrawableSizeCache::new(),
-          has_device,
-          format: Bgra8Unorm,
-          handle: -1,
-          prop_w: 0.0,
-          prop_h: 0.0,
-          layout_w: 0.0,
-          layout_h: 0.0,
-          scale_override: 0.0,
-          dirty: false,
-          ready_emitted: false,
-          resizes: 0,
-          emit: None,
+  let driver = @UiGpuView.GpuViewDriver::new(
+    kind="uikit-metal",
+    native_label="CoreGraphics",
+    has_device=fn() { has_device },
+    now_ms=uikit_now_ms,
+    create=fn() {
+      let (id, view) = surface.create_custom_view(name=@UiGpu.GPU_VIEW_NAME)
+      let metal_layer = @QuartzCore.CAMetalLayer::new()
+      metal_layer.set_device(default_device)
+      metal_layer.set_pixel_format(uikit_to_mtl_pixel_format(Bgra8Unorm))
+      metal_layer.set_framebuffer_only(true)
+      @QuartzCore.CATransaction::without_actions(fn() {
+        view.layer().add_sublayer(metal_layer.as_calayer())
+      })
+      natives[id] = {
+        view,
+        metal_layer,
+        size_cache: @QuartzCore.DrawableSizeCache::new(),
+        batch_layer: None,
+      }
+      (id, true)
+    },
+    device_scale=fn(_v) { surface.display_scale() },
+    resize=fn(v, w, h, scale) {
+      guard natives.get(v.id) is Some(n) else { return None }
+      let layer = n.metal_layer.as_calayer()
+      let host = n.view.layer()
+      @QuartzCore.CATransaction::without_actions(fn() {
+        if layer.superlayer() != Some(host) {
+          host.add_sublayer(layer)
         }
-        id
-      },
-      attach=fn(id, emit) {
-        match states.get(id) {
-          Some(st) => st.emit = Some(emit)
+        layer.set_masks_to_bounds(true)
+        layer.set_frame_rect(0.0, 0.0, w, h)
+      })
+      ignore(
+        n.metal_layer.update_drawable_size_if_changed(w, h, scale, n.size_cache),
+      )
+      Some(@UiGpu.gpu_pixel_size(w, h, scale))
+    },
+    present_batch=fn(v, hdb1) {
+      match natives.get(v.id) {
+        Some(n) => uikit_gpu_present_batch(v, n, surface, hdb1)
+        None => Err("gpu node gone")
+      }
+    },
+    present_rgba=fn(v, bs) {
+      guard natives.get(v.id) is Some(n) else { return Err("gpu node gone") }
+      let (w, h) = v.layout_size()
+      let scale = v.scale_or(surface.display_scale())
+      let (pw, ph) = @UiGpu.gpu_pixel_size(w, h, scale)
+      if pw <= 0 || ph <= 0 {
+        return Err("gpu surface has zero dimensions")
+      }
+      n.drop_batch_layer()
+      match
+        @CoreGraphics.CGImage::create_rgba8(pw, ph, bs, premultiplied=true) {
+        Some(cg) => {
+          n.set_contents(cg, scale)
+          Ok(())
+        }
+        None => Err("failed to upload RGBA8 image to CAMetalLayer")
+      }
+    },
+    clear=fn(v) {
+      match natives.get(v.id) {
+        Some(n) => {
+          n.drop_batch_layer()
+          @QuartzCore.CATransaction::without_actions(fn() {
+            n.metal_layer.as_calayer().set_contents(None)
+          })
+        }
+        None => ()
+      }
+    },
+    format_changed=fn(v) {
+      match natives.get(v.id) {
+        Some(n) =>
+          n.metal_layer.set_pixel_format(uikit_to_mtl_pixel_format(v.format))
+        None => ()
+      }
+    },
+    prop=fn(v, prop) {
+      match (natives.get(v.id), prop) {
+        (Some(n), CustomProp("framebuffer_only", Bool(b))) =>
+          n.metal_layer.set_framebuffer_only(b)
+        _ => ()
+      }
+    },
+    surface_changed=fn(v, first, changed) {
+      guard natives.get(v.id) is Some(n) else { return }
+      let (w, h) = v.layout_size()
+      let ev : UIKitGpuSurfaceEvent = {
+        host_node_id: v.id,
+        handle: v.handle,
+        metal_layer: n.metal_layer,
+        width: w,
+        height: h,
+        pixel_width: v.px_w,
+        pixel_height: v.px_h,
+        scale: v.scale,
+        format: v.format,
+      }
+      if first {
+        match cbs.on_ready {
+          Some(cb) => cb(ev)
           None => ()
-        }
-      },
-      measure_leaf=fn(id, _aw, _ah) {
-        match states.get(id) {
-          Some(st) => (st.prop_w.max(0.0), st.prop_h.max(0.0))
-          None => (0.0, 0.0)
-        }
-      },
-      set_prop=fn(id, prop) {
-        guard states.get(id) is Some(st) else { return }
-        match prop {
-          Width(n) | CustomProp("width", Num(n)) => {
-            st.prop_w = n
-            st.dirty = true
-          }
-          Height(n) | CustomProp("height", Num(n)) => {
-            st.prop_h = n
-            st.dirty = true
-          }
-          CustomProp("scale", Num(n)) => {
-            st.scale_override = n
-            st.dirty = true
-          }
-          CustomProp("handle", Num(n)) => st.handle = n.to_int()
-          CustomProp("format", Str(s)) => {
-            let fmt = @UiGpu.parse_gpu_pixel_format(s)
-            st.format = fmt
-            st.metal_layer.set_pixel_format(uikit_to_mtl_pixel_format(fmt))
-          }
-          CustomProp("framebuffer_only", Bool(b)) =>
-            st.metal_layer.set_framebuffer_only(b)
-          CustomProp("rgba", Bytes(bs)) => {
-            let (w, h) = @UiGpu.gpu_effective_size(
-              st.layout_w,
-              st.layout_h,
-              st.prop_w,
-              st.prop_h,
-            )
-            let (pw, ph) = @UiGpu.gpu_pixel_size(
-              w,
-              h,
-              uikit_gpu_scale(surface, st),
-            )
-            if pw > 0 && ph > 0 {
-              match
-                @CoreGraphics.CGImage::create_rgba8(
-                  pw,
-                  ph,
-                  bs,
-                  premultiplied=true,
-                ) {
-                Some(cg) => {
-                  let layer = st.metal_layer.as_calayer()
-                  @QuartzCore.CATransaction::without_actions(fn() {
-                    layer.set_contents_gravity("resize")
-                    cg.with_raw(fn(raw) {
-                      layer.set_contents_cgimage(Some(raw))
-                    })
-                  })
-                  cg.release()
-                }
-                None => ()
-              }
-            }
-          }
-          _ => ()
-        }
-      },
-      unset_prop=fn(id, key) {
-        guard states.get(id) is Some(st) else { return }
-        match key {
-          "width" => {
-            st.prop_w = 0.0
-            st.dirty = true
-          }
-          "height" => {
-            st.prop_h = 0.0
-            st.dirty = true
-          }
-          "scale" => {
-            st.scale_override = 0.0
-            st.dirty = true
-          }
-          "handle" => st.handle = -1
-          "format" => {
-            st.format = Bgra8Unorm
-            st.metal_layer.set_pixel_format(
-              uikit_to_mtl_pixel_format(Bgra8Unorm),
-            )
-          }
-          "rgba" =>
-            @QuartzCore.CATransaction::without_actions(fn() {
-              st.metal_layer.as_calayer().set_contents(None)
-            })
-          _ => ()
-        }
-      },
-      set_frame=fn(id, _x, _y, w, h) {
-        guard states.get(id) is Some(st) else { return }
-        if st.layout_w != w || st.layout_h != h {
-          st.layout_w = w
-          st.layout_h = h
-          st.dirty = true
-        }
-      },
-      run_command=fn(id, name, arg) {
-        guard states.get(id) is Some(st) else {
-          return Err("gpu node not found: \{id}")
-        }
-        match (name, arg) {
-          ("surface_info", _) => {
-            let (w, h) = @UiGpu.gpu_effective_size(
-              st.layout_w,
-              st.layout_h,
-              st.prop_w,
-              st.prop_h,
-            )
-            let scale = uikit_gpu_scale(surface, st)
-            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
-            Ok(
-              Str(
-                @UiGpu.gpu_surface_info_json(
-                  "uikit-metal",
-                  st.id,
-                  w,
-                  h,
-                  px_w,
-                  px_h,
-                  scale,
-                  st.format,
-                  st.has_device,
-                  st.handle,
-                  st.resizes,
-                ),
-              ),
-            )
-          }
-          ("configure", Str(fmt_str)) => {
-            let fmt = @UiGpu.parse_gpu_pixel_format(fmt_str)
-            st.format = fmt
-            st.metal_layer.set_pixel_format(uikit_to_mtl_pixel_format(fmt))
-            Ok(Str(@UiGpu.gpu_pixel_format_name(fmt)))
-          }
-          ("present_rgba", Bytes(bs)) => {
-            let (w, h) = @UiGpu.gpu_effective_size(
-              st.layout_w,
-              st.layout_h,
-              st.prop_w,
-              st.prop_h,
-            )
-            let (pw, ph) = @UiGpu.gpu_pixel_size(
-              w,
-              h,
-              uikit_gpu_scale(surface, st),
-            )
-            if pw <= 0 || ph <= 0 {
-              return Err("gpu surface has zero dimensions")
-            }
-            match
-              @CoreGraphics.CGImage::create_rgba8(
-                pw,
-                ph,
-                bs,
-                premultiplied=true,
-              ) {
-              Some(cg) => {
-                let layer = st.metal_layer.as_calayer()
-                @QuartzCore.CATransaction::without_actions(fn() {
-                  layer.set_contents_gravity("resize")
-                  cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
-                })
-                cg.release()
-                Ok(Bool(true))
-              }
-              None => Err("failed to upload RGBA8 image to CAMetalLayer")
-            }
-          }
-          ("clear", _) => {
-            st.handle = -1
-            @QuartzCore.CATransaction::without_actions(fn() {
-              st.metal_layer.as_calayer().set_contents(None)
-            })
-            Ok(Bool(true))
-          }
-          _ => Err("unknown gpu command: \{name}")
-        }
-      },
-      destroy=fn(id) {
-        match states.get(id) {
-          Some(st) => {
-            match cbs.on_destroy {
-              Some(cb) => cb(st.id, st.handle)
-              None => ()
-            }
-            let layer = st.metal_layer.as_calayer()
-            @QuartzCore.CATransaction::without_actions(fn() {
-              layer.set_contents(None)
-            })
-            layer.remove_from_superlayer()
-            states.remove(id)
-          }
-          None => ()
-        }
-      },
-    ),
-  )
-
-  ignore(
-    session.add_after_flush_hook(fn() {
-      for _, st in states {
-        if st.dirty {
-          uikit_gpu_sync(surface, st, cbs, true)
         }
       }
-    }),
-  )
-  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(name, _t, _arg) {
-    match name {
-      "gpu:info" =>
-        Ok(
-          Str(
-            @UiGpu.gpu_plugin_info_json(
-              "uikit-metal",
-              states.length(),
-              has_device,
-            ),
-          ),
-        )
-      _ => Err("unknown gpu op: \{name}")
-    }
-  })
-  ignore(
-    session.add_dispose_hook(fn() {
-      for _, st in states {
-        match cbs.on_destroy {
-          Some(cb) => cb(st.id, st.handle)
+      if changed {
+        match cbs.on_resize {
+          Some(cb) => cb(ev)
           None => ()
         }
-        let layer = st.metal_layer.as_calayer()
+      }
+    },
+    destroy=fn(id, v) {
+      match (cbs.on_destroy, v) {
+        (Some(cb), Some(v)) => cb(id, v.handle)
+        _ => ()
+      }
+      guard natives.get(id) is Some(n) else { return }
+      natives.remove(id)
+      n.drop_batch_layer()
+      let layer = n.metal_layer.as_calayer()
+      @QuartzCore.CATransaction::without_actions(fn() {
         layer.set_contents(None)
-        layer.remove_from_superlayer()
-        st.emit = None
-      }
-      states.clear()
-    }),
+      })
+      layer.remove_from_superlayer()
+    },
   )
-  registry
+  let views = @UiGpuView.GpuViews::new(driver)
+  views.install(session)
+  { natives, views, cbs, has_device, }
 }

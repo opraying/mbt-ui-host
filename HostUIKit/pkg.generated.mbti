@@ -64,6 +64,10 @@ pub fn UIKitGpuRegistry::drawable_size_of(Self, Int32) -> (Double, Double)?
 pub fn UIKitGpuRegistry::has_device(Self) -> Bool
 pub fn UIKitGpuRegistry::metal_layer_of(Self, Int32) -> @QuartzCore.CAMetalLayer?
 pub fn UIKitGpuRegistry::node_count(Self) -> Int32
+pub fn UIKitGpuRegistry::present_batch(Self, Int32, Bytes) -> Result[Int32, String]
+pub fn UIKitGpuRegistry::renderer_error_of(Self, Int32) -> String
+pub fn UIKitGpuRegistry::renderer_of(Self, Int32) -> String?
+pub fn UIKitGpuRegistry::set_backend(Self, Int32, String) -> Unit
 pub fn UIKitGpuRegistry::set_surface_callbacks(Self, on_ready? : (UIKitGpuSurfaceEvent) -> Unit, on_resize? : (UIKitGpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 
 pub(all) struct UIKitGpuSurfaceEvent {

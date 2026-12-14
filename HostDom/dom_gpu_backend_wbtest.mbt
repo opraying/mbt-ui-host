@@ -85,7 +85,7 @@ test "dom gpu view routes present_batch by the backend prop" {
     fail("no stats")
   }
   assert_true(stats.contains("\"renderer\":\"Fake WebGPU\""))
-  assert_true(stats.contains("\"backend\":\"webgpu\""))
+  assert_true(stats.contains("\"gpu_backend\":\"webgpu\""))
   assert_true(stats.contains("\"frames\":1"))
   guard surface.element_of(node) is Some(el) else { fail("no element") }
   assert_eq(dom_canvas_context_kind(el), "webgpu")

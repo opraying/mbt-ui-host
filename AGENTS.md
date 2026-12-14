@@ -10,6 +10,7 @@
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
 | `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWinUI3/`, `HostDom/` | Platform backends (`HostWinUI3` is the Windows host) |
+| `UiGpuView/` | Shared `ui:custom:gpu` view core (`native+js`); each host's `*_gpu.mbt` is only a `GpuViewDriver` (create, resize, present, release) |
 | `HostSegoeIcons/` | SF Symbol → Segoe Fluent glyph table for `HostWinUI3` (`native+js`) |
 | `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/` | Compositor bridges over `opraying/motion`; every platform facade attaches one. GTK / WinUI 3 / Android share `HostMotionSampler.PresentationMotion` and only supply a surface target |
 | `HostTesting/` | Headless host, input tapes, film / pixel diffs, craft audits (`native+js`) |

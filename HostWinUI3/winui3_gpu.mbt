@@ -34,47 +34,6 @@ priv struct WinUI3GpuCallbacks {
 }
 
 ///|
-priv struct WinUI3GpuState {
-  id : Int32
-  panel : WinUI3D2dPanel
-  mut format : @UiGpu.GpuPixelFormat
-  mut handle : Int32
-  mut prop_w : Double
-  mut prop_h : Double
-  mut layout_w : Double
-  mut layout_h : Double
-  mut scale_override : Double
-  mut dirty : Bool
-  mut ready_emitted : Bool
-  mut resizes : Int32
-  mut batch_presents : Int32
-  mut rgba_presents : Int32
-  mut last_batch_ops : Int32
-  mut emit : ((@UiHostCore.HostEvent) -> Unit)?
-  /// `backend` prop (`"native"` | `"webgpu"`)
-  mut backend : String
-}
-
-///|
-fn WinUI3GpuState::size(self : WinUI3GpuState) -> (Double, Double) {
-  @UiGpu.gpu_effective_size(
-    self.layout_w,
-    self.layout_h,
-    self.prop_w,
-    self.prop_h,
-  )
-}
-
-///|
-fn winui3_gpu_scale(st : WinUI3GpuState, surface : WinUI3Surface) -> Double {
-  if st.scale_override > 0.0 {
-    st.scale_override
-  } else {
-    surface.scale
-  }
-}
-
-///|
 /// Escape `s` for a JSON string body.
 fn winui3_json_escape(s : String) -> String {
   let buf = StringBuilder()
@@ -90,183 +49,66 @@ fn winui3_json_escape(s : String) -> String {
 }
 
 ///|
-/// JSON returned by the gpu `stats` command.
-fn winui3_gpu_stats_json(
-  renderer : String,
-  node_id : Int32,
-  px_w : Int32,
-  px_h : Int32,
-  scale : Double,
-  presents : Int64,
-  batch_presents : Int32,
-  rgba_presents : Int32,
-  last_batch_ops : Int32,
-  last_ms : Double,
-  total_ms : Double,
-  has_device : Bool,
-  adapter : String,
-  warp : Bool,
-  last_hr : Int32,
-) -> String {
-  "{\"backend\":\"winui3-d3d11\",\"renderer\":\"\{winui3_json_escape(renderer)}\",\"nodeId\":\{node_id},\"pixelWidth\":\{px_w},\"pixelHeight\":\{px_h},\"scale\":\{scale},\"presents\":\{presents},\"batchPresents\":\{batch_presents},\"rgbaPresents\":\{rgba_presents},\"lastBatchOps\":\{last_batch_ops},\"lastPresentMs\":\{last_ms},\"totalPresentMs\":\{total_ms},\"hasDevice\":\{has_device},\"adapter\":\"\{winui3_json_escape(adapter)}\",\"warp\":\{warp},\"lastHr\":\"\{d2d_hr_hex(last_hr)}\"}"
-}
-
-///|
-/// Resize the swap chain to the current layout / scale and fire the
-/// `ready` / `resize` callbacks and events (like `dom_gpu_sync`).
-fn winui3_gpu_sync(
-  st : WinUI3GpuState,
-  surface : WinUI3Surface,
-  cbs : WinUI3GpuCallbacks,
-) -> Unit {
-  st.dirty = false
-  let (w, h) = st.size()
-  if w <= 0.0 || h <= 0.0 {
-    return
-  }
-  let scale = winui3_gpu_scale(st, surface)
-  let before_w = st.panel.px_w
-  let before_h = st.panel.px_h
-  if !st.panel.ensure(w, h, scale, format=d2d_format_code(st.format)) {
-    return
-  }
-  let px_w = st.panel.px_w
-  let px_h = st.panel.px_h
-  let was_first = !st.ready_emitted
-  let changed = px_w != before_w || px_h != before_h
-  if changed {
-    st.resizes += 1
-  }
-  st.ready_emitted = true
-  let ev : WinUI3GpuSurfaceEvent = {
-    host_node_id: st.id,
-    handle: st.handle,
-    width: w,
-    height: h,
-    pixel_width: px_w,
-    pixel_height: px_h,
-    scale,
-    format: st.format,
-  }
-  if was_first {
-    match cbs.on_ready {
-      Some(cb) => cb(ev)
-      None => ()
-    }
-  }
-  if changed {
-    match cbs.on_resize {
-      Some(cb) => cb(ev)
-      None => ()
-    }
-  }
-  match st.emit {
-    Some(emit) => {
-      if was_first {
-        emit(
-          Custom("ready", [
-            Num(px_w.to_double()),
-            Num(px_h.to_double()),
-            Num(scale),
-          ]),
-        )
-      }
-      if changed {
-        emit(
-          Custom("resize", [
-            Num(w),
-            Num(h),
-            Num(px_w.to_double()),
-            Num(px_h.to_double()),
-            Num(scale),
-          ]),
-        )
-      }
-    }
-    None => ()
-  }
-}
-
-///|
 /// Make sure the swap chain matches the current size before a present.
 fn winui3_gpu_ensure(
-  st : WinUI3GpuState,
+  v : @UiGpuView.GpuView,
+  panel : WinUI3D2dPanel,
   surface : WinUI3Surface,
-) -> Result[(Double, Double), String] {
-  let (w, h) = st.size()
+) -> Result[Unit, String] {
+  let (w, h) = v.layout_size()
   if w <= 0.0 || h <= 0.0 {
     return Err("gpu surface has zero dimensions")
   }
-  let scale = winui3_gpu_scale(st, surface)
-  if st.panel.ensure(w, h, scale, format=d2d_format_code(st.format)) {
-    Ok((w, h))
+  if panel.ensure(
+      w,
+      h,
+      v.scale_or(surface.scale),
+      format=d2d_format_code(v.format),
+    ) {
+    Ok(())
   } else {
     Err(
-      "D3D11 swap chain unavailable (\{d2d_hr_hex(st.panel.last_hr)}, device \{d2d_hr_hex(c_d2d_device_hr())})",
+      "D3D11 swap chain unavailable (\{d2d_hr_hex(panel.last_hr)}, device \{d2d_hr_hex(c_d2d_device_hr())})",
     )
   }
 }
 
 ///|
-fn winui3_gpu_present_rgba(
-  st : WinUI3GpuState,
-  surface : WinUI3Surface,
-  bs : Bytes,
-) -> Result[Unit, String] {
-  st.panel.release_external(st.id)
-  match winui3_gpu_ensure(st, surface) {
-    Err(e) => Err(e)
-    Ok(_) => {
-      let pw = st.panel.px_w
-      let ph = st.panel.px_h
-      if bs.length() < pw * ph * 4 {
-        return Err(
-          "present_rgba expects \{pw}x\{ph} RGBA8 (\{pw * ph * 4} bytes), got \{bs.length()}",
-        )
-      }
-      let hr = c_d2d_present_rgba(st.panel.handle, bs, bs.length(), pw, ph)
-      st.panel.last_hr = hr
-      if hr < 0 {
-        Err("present_rgba failed: \{d2d_hr_hex(hr)}")
-      } else {
-        st.rgba_presents += 1
-        Ok(())
-      }
-    }
-  }
-}
-
-///|
 fn winui3_gpu_present_batch(
-  st : WinUI3GpuState,
+  v : @UiGpuView.GpuView,
+  panel : WinUI3D2dPanel,
   surface : WinUI3Surface,
   hdb1 : Bytes,
-) -> Result[Int32, String] {
-  let (w, h) = st.size()
+) -> Result[(Int32, String), String] {
+  let (w, h) = v.layout_size()
   if w > 0.0 && h > 0.0 {
-    let scale = winui3_gpu_scale(st, surface)
-    match st.panel.present_external(st.id, st.backend, w, h, scale, hdb1) {
+    match
+      panel.present_external(
+        v.id,
+        v.backend,
+        w,
+        h,
+        v.scale_or(surface.scale),
+        hdb1,
+      ) {
       Some(frame) => {
-        st.batch_presents += 1
-        st.last_batch_ops = frame.ops
-        return Ok(frame.ops)
+        v.set_renderer_error("")
+        return Ok((frame.ops, panel.renderer_label))
       }
-      None => ()
+      None => v.set_renderer_error(panel.batch_error)
     }
   }
   guard @UiCanvas.draw_batch_decode(hdb1) is Some(cmds) else {
     return Err("present_batch: not an HDB1 draw batch")
   }
-  match winui3_gpu_ensure(st, surface) {
+  match winui3_gpu_ensure(v, panel, surface) {
     Err(e) => Err(e)
     Ok(_) => {
-      let hr = st.panel.render_ops(plan_d2d_ops(cmds))
+      let hr = panel.render_ops(plan_d2d_ops(cmds))
       if hr < 0 {
         Err("present_batch failed: \{d2d_hr_hex(hr)}")
       } else {
-        st.batch_presents += 1
-        st.last_batch_ops = cmds.length()
-        Ok(cmds.length())
+        Ok((cmds.length(), "Direct2D"))
       }
     }
   }
@@ -275,14 +117,14 @@ fn winui3_gpu_present_batch(
 ///|
 /// Live WinUI 3 `ui:custom:gpu` swap chains managed by `register_gpu_view`.
 pub struct WinUI3GpuRegistry {
-  priv surface : WinUI3Surface
-  priv states : Map[Int32, WinUI3GpuState]
+  priv panels : Map[Int32, WinUI3D2dPanel]
+  priv views : @UiGpuView.GpuViews
   priv cbs : WinUI3GpuCallbacks
 }
 
 ///|
 pub fn WinUI3GpuRegistry::node_count(self : WinUI3GpuRegistry) -> Int32 {
-  self.states.length()
+  self.views.length()
 }
 
 ///|
@@ -311,9 +153,8 @@ pub fn WinUI3GpuRegistry::surface_size_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> (Int32, Int32, Double)? {
-  match self.states.get(host_node_id) {
-    Some(st) if st.panel.px_w > 0 =>
-      Some((st.panel.px_w, st.panel.px_h, st.panel.scale))
+  match self.panels.get(host_node_id) {
+    Some(p) if p.px_w > 0 => Some((p.px_w, p.px_h, p.scale))
     _ => None
   }
 }
@@ -324,8 +165,8 @@ pub fn WinUI3GpuRegistry::presents_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> Int64 {
-  match self.states.get(host_node_id) {
-    Some(st) => st.panel.presents()
+  match self.panels.get(host_node_id) {
+    Some(p) => p.presents()
     None => 0L
   }
 }
@@ -337,8 +178,20 @@ pub fn WinUI3GpuRegistry::last_present_ms_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> Double {
-  match self.states.get(host_node_id) {
-    Some(st) => st.panel.frame_ms()
+  match self.panels.get(host_node_id) {
+    Some(p) => p.frame_ms()
+    None => 0.0
+  }
+}
+
+///|
+/// CPU time of all of a node's presents, in ms.
+pub fn WinUI3GpuRegistry::total_present_ms_of(
+  self : WinUI3GpuRegistry,
+  host_node_id : Int32,
+) -> Double {
+  match self.panels.get(host_node_id) {
+    Some(p) => p.total_ms()
     None => 0.0
   }
 }
@@ -350,10 +203,7 @@ pub fn WinUI3GpuRegistry::renderer_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> String? {
-  match self.states.get(host_node_id) {
-    Some(st) => Some(st.panel.renderer_label)
-    None => None
-  }
+  self.views.get(host_node_id).map(fn(v) { v.renderer })
 }
 
 ///|
@@ -363,8 +213,8 @@ pub fn WinUI3GpuRegistry::renderer_error_of(
   self : WinUI3GpuRegistry,
   host_node_id : Int32,
 ) -> String {
-  match self.states.get(host_node_id) {
-    Some(st) => st.panel.batch_error
+  match self.views.get(host_node_id) {
+    Some(v) => v.renderer_error
     None => ""
   }
 }
@@ -377,8 +227,8 @@ pub fn WinUI3GpuRegistry::set_backend(
   host_node_id : Int32,
   backend : String,
 ) -> Unit {
-  match self.states.get(host_node_id) {
-    Some(st) => st.backend = @UiGpu.normalize_gpu_backend(backend)
+  match self.views.get(host_node_id) {
+    Some(v) => self.views.set_backend(v, backend)
     None => ()
   }
 }
@@ -390,8 +240,8 @@ pub fn WinUI3GpuRegistry::present_rgba(
   host_node_id : Int32,
   rgba : Bytes,
 ) -> Result[Unit, String] {
-  match self.states.get(host_node_id) {
-    Some(st) => winui3_gpu_present_rgba(st, self.surface, rgba)
+  match self.views.get(host_node_id) {
+    Some(v) => self.views.present_rgba(v, rgba)
     None => Err("gpu node not found: \{host_node_id}")
   }
 }
@@ -404,8 +254,8 @@ pub fn WinUI3GpuRegistry::present_batch(
   host_node_id : Int32,
   hdb1 : Bytes,
 ) -> Result[Int32, String] {
-  match self.states.get(host_node_id) {
-    Some(st) => winui3_gpu_present_batch(st, self.surface, hdb1)
+  match self.views.get(host_node_id) {
+    Some(v) => self.views.present_batch(v, hdb1)
     None => Err("gpu node not found: \{host_node_id}")
   }
 }
@@ -439,270 +289,134 @@ pub fn register_gpu_view(
   on_surface_resize? : (WinUI3GpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
 ) -> WinUI3GpuRegistry {
-  let states : Map[Int32, WinUI3GpuState] = Map([])
+  let panels : Map[Int32, WinUI3D2dPanel] = Map([])
   let cbs : WinUI3GpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
     on_destroy: on_surface_destroy,
   }
-  let registry : WinUI3GpuRegistry = { surface, states, cbs, }
-  surface.scale_listeners.push(fn(_scale) {
-    for _, st in states {
-      if st.scale_override <= 0.0 {
-        winui3_gpu_sync(st, surface, cbs)
+  let driver = @UiGpuView.GpuViewDriver::new(
+    kind="winui3-d3d11",
+    native_label="Direct2D",
+    has_device=fn() { c_d2d_device_ok() == 1 },
+    create=fn() {
+      let placeholder = fn() {
+        let id = surface.create_node(Label)
+        surface.set_prop(id, Text("GPU surface unavailable on WinUI 3"))
+        (id, false)
       }
-    }
-  })
-  session.define_view(
-    @UiGpu.GPU_VIEW_NAME,
-    @UiHostCore.HostCustomViewSpec::make(
-      create=fn() {
-        let placeholder = fn() {
-          let id = surface.create_node(Label)
-          surface.set_prop(id, Text("GPU surface unavailable on WinUI 3"))
-          id
-        }
-        guard WinUI3D2dPanel::create() is Some(panel) else {
+      guard WinUI3D2dPanel::create() is Some(panel) else {
+        return placeholder()
+      }
+      let id = surface.register_native_view(@UiGpu.GPU_VIEW_NAME, panel.raw) catch {
+        _ => {
+          panel.free()
           return placeholder()
         }
-        let id = surface.register_native_view(@UiGpu.GPU_VIEW_NAME, panel.raw) catch {
-          _ => {
-            panel.free()
-            return placeholder()
-          }
-        }
-        states[id] = {
-          id,
-          panel,
-          format: Bgra8Unorm,
-          handle: -1,
-          prop_w: 0.0,
-          prop_h: 0.0,
-          layout_w: 0.0,
-          layout_h: 0.0,
-          scale_override: 0.0,
-          dirty: false,
-          ready_emitted: false,
-          resizes: 0,
-          batch_presents: 0,
-          rgba_presents: 0,
-          last_batch_ops: 0,
-          emit: None,
-          backend: @UiGpu.default_gpu_backend(),
-        }
-        id
-      },
-      attach=fn(id, emit) {
-        match states.get(id) {
-          Some(st) => st.emit = Some(emit)
-          None => ()
-        }
-      },
-      measure_leaf=fn(id, _aw, _ah) {
-        match states.get(id) {
-          Some(st) => (st.prop_w.max(0.0), st.prop_h.max(0.0))
-          None => (0.0, 0.0)
-        }
-      },
-      set_prop=fn(id, prop) {
-        guard states.get(id) is Some(st) else { return }
-        match prop {
-          Width(n) | CustomProp("width", Num(n)) => {
-            st.prop_w = n
-            st.dirty = true
-          }
-          Height(n) | CustomProp("height", Num(n)) => {
-            st.prop_h = n
-            st.dirty = true
-          }
-          CustomProp("scale", Num(n)) => {
-            st.scale_override = n
-            st.dirty = true
-          }
-          CustomProp("handle", Num(n)) => st.handle = n.to_int()
-          CustomProp("backend", Str(s)) =>
-            st.backend = @UiGpu.normalize_gpu_backend(s)
-          CustomProp("format", Str(s)) => {
-            st.format = @UiGpu.parse_gpu_pixel_format(s)
-            st.dirty = true
-          }
-          CustomProp("rgba", Bytes(bs)) =>
-            ignore(winui3_gpu_present_rgba(st, surface, bs))
-          CustomProp("batch", Bytes(bs)) =>
-            ignore(winui3_gpu_present_batch(st, surface, bs))
-          _ => ()
-        }
-      },
-      unset_prop=fn(id, key) {
-        guard states.get(id) is Some(st) else { return }
-        match key {
-          "width" => {
-            st.prop_w = 0.0
-            st.dirty = true
-          }
-          "height" => {
-            st.prop_h = 0.0
-            st.dirty = true
-          }
-          "scale" => {
-            st.scale_override = 0.0
-            st.dirty = true
-          }
-          "handle" => st.handle = -1
-          "backend" => st.backend = @UiGpu.default_gpu_backend()
-          "format" => {
-            st.format = Bgra8Unorm
-            st.dirty = true
-          }
-          "rgba" | "batch" => st.panel.clear()
-          _ => ()
-        }
-      },
-      set_frame=fn(id, _x, _y, w, h) {
-        guard states.get(id) is Some(st) else { return }
-        if st.layout_w != w || st.layout_h != h {
-          st.layout_w = w
-          st.layout_h = h
-          st.dirty = true
-        }
-      },
-      run_command=fn(id, name, arg) {
-        guard states.get(id) is Some(st) else {
-          return Err("gpu node not found: \{id}")
-        }
-        match (name, arg) {
-          ("surface_info", _) => {
-            let (w, h) = st.size()
-            let scale = winui3_gpu_scale(st, surface)
-            let (px_w, px_h) = @UiGpu.gpu_pixel_size(w, h, scale)
-            Ok(
-              Str(
-                @UiGpu.gpu_surface_info_json(
-                  "winui3-d3d11",
-                  st.id,
-                  w,
-                  h,
-                  px_w,
-                  px_h,
-                  scale,
-                  st.format,
-                  c_d2d_device_ok() == 1,
-                  st.handle,
-                  st.resizes,
-                  renderer=st.panel.renderer_label,
-                ),
-              ),
+      }
+      panels[id] = panel
+      (id, true)
+    },
+    device_scale=fn(_v) { surface.scale },
+    resize=fn(v, w, h, scale) {
+      guard panels.get(v.id) is Some(p) else { return None }
+      if p.ensure(w, h, scale, format=d2d_format_code(v.format)) {
+        Some((p.px_w, p.px_h))
+      } else {
+        None
+      }
+    },
+    present_batch=fn(v, hdb1) {
+      match panels.get(v.id) {
+        Some(p) => winui3_gpu_present_batch(v, p, surface, hdb1)
+        None => Err("gpu node gone")
+      }
+    },
+    present_rgba=fn(v, bs) {
+      guard panels.get(v.id) is Some(p) else { return Err("gpu node gone") }
+      p.release_external(v.id)
+      match winui3_gpu_ensure(v, p, surface) {
+        Err(e) => Err(e)
+        Ok(_) => {
+          let pw = p.px_w
+          let ph = p.px_h
+          if bs.length() < pw * ph * 4 {
+            return Err(
+              "present_rgba expects \{pw}x\{ph} RGBA8 (\{pw * ph * 4} bytes), got \{bs.length()}",
             )
           }
-          ("configure", Str(fmt_str)) => {
-            let fmt = @UiGpu.parse_gpu_pixel_format(fmt_str)
-            st.format = fmt
-            winui3_gpu_sync(st, surface, cbs)
-            Ok(Str(@UiGpu.gpu_pixel_format_name(fmt)))
+          let hr = c_d2d_present_rgba(p.handle, bs, bs.length(), pw, ph)
+          p.last_hr = hr
+          if hr < 0 {
+            Err("present_rgba failed: \{d2d_hr_hex(hr)}")
+          } else {
+            Ok(())
           }
-          ("present_rgba", Bytes(bs)) =>
-            match winui3_gpu_present_rgba(st, surface, bs) {
-              Ok(_) => Ok(Bool(true))
-              Err(e) => Err(e)
-            }
-          ("present_batch", Bytes(bs)) =>
-            match winui3_gpu_present_batch(st, surface, bs) {
-              Ok(n) => Ok(Num(n.to_double()))
-              Err(e) => Err(e)
-            }
-          ("stats", _) => {
-            let (ok, adapter, warp) = d2d_device_info()
-            Ok(
-              Str(
-                winui3_gpu_stats_json(
-                  st.panel.renderer_label,
-                  st.id,
-                  st.panel.px_w,
-                  st.panel.px_h,
-                  st.panel.scale,
-                  st.panel.presents(),
-                  st.batch_presents,
-                  st.rgba_presents,
-                  st.last_batch_ops,
-                  st.panel.frame_ms(),
-                  st.panel.total_ms(),
-                  ok,
-                  adapter,
-                  warp,
-                  st.panel.last_hr,
-                ),
-              ),
-            )
-          }
-          ("set_backend", Str(s)) => {
-            st.backend = @UiGpu.normalize_gpu_backend(s)
-            Ok(Str(st.backend))
-          }
-          ("clear", _) => {
-            st.handle = -1
-            st.panel.release_external(st.id)
-            st.panel.clear()
-            Ok(Bool(true))
-          }
-          _ => Err("unknown gpu command: \{name}")
-        }
-      },
-      destroy=fn(id) {
-        match states.get(id) {
-          Some(st) => {
-            match cbs.on_destroy {
-              Some(cb) => cb(st.id, st.handle)
-              None => ()
-            }
-            st.emit = None
-            states.remove(id)
-            st.panel.release_external(st.id)
-            st.panel.free()
-          }
-          None => ()
-        }
-        surface.destroy_node(id)
-      },
-      should_recycle=fn(_id) { false },
-    ),
-  )
-  ignore(
-    session.add_after_flush_hook(fn() {
-      for _, st in states {
-        if st.dirty {
-          winui3_gpu_sync(st, surface, cbs)
         }
       }
-    }),
+    },
+    clear=fn(v) {
+      match panels.get(v.id) {
+        Some(p) => {
+          p.release_external(v.id)
+          p.clear()
+        }
+        None => ()
+      }
+    },
+    stats_extra=fn(v) {
+      let (_, adapter, warp) = d2d_device_info()
+      let hr = match panels.get(v.id) {
+        Some(p) => p.last_hr
+        None => 0
+      }
+      ",\"adapter\":\"\{winui3_json_escape(adapter)}\",\"warp\":\{warp},\"lastHr\":\"\{d2d_hr_hex(hr)}\""
+    },
+    surface_changed=fn(v, first, changed) {
+      let (w, h) = v.layout_size()
+      let ev : WinUI3GpuSurfaceEvent = {
+        host_node_id: v.id,
+        handle: v.handle,
+        width: w,
+        height: h,
+        pixel_width: v.px_w,
+        pixel_height: v.px_h,
+        scale: v.scale,
+        format: v.format,
+      }
+      if first {
+        match cbs.on_ready {
+          Some(cb) => cb(ev)
+          None => ()
+        }
+      }
+      if changed {
+        match cbs.on_resize {
+          Some(cb) => cb(ev)
+          None => ()
+        }
+      }
+    },
+    destroy=fn(id, v) {
+      match (cbs.on_destroy, v) {
+        (Some(cb), Some(v)) => cb(id, v.handle)
+        _ => ()
+      }
+      match panels.get(id) {
+        Some(p) => {
+          panels.remove(id)
+          p.release_external(id)
+          p.free()
+        }
+        None => ()
+      }
+      surface.destroy_node(id)
+    },
   )
-  session.register_op_namespace(@UiGpu.GPU_OP_PREFIX, fn(name, _target, _arg) {
-    match name {
-      "gpu:info" =>
-        Ok(
-          Str(
-            @UiGpu.gpu_plugin_info_json(
-              "winui3-d3d11",
-              states.length(),
-              c_d2d_device_ok() == 1,
-            ),
-          ),
-        )
-      _ => Err("unknown gpu op: \{name}")
-    }
+  let views = @UiGpuView.GpuViews::new(driver)
+  surface.scale_listeners.push(fn(_scale) {
+    views.each(fn(v) { if !v.has_scale_override() { views.sync(v) } })
   })
-  ignore(
-    session.add_dispose_hook(fn() {
-      for _, st in states {
-        match cbs.on_destroy {
-          Some(cb) => cb(st.id, st.handle)
-          None => ()
-        }
-        st.emit = None
-        st.panel.release_external(st.id)
-        st.panel.free()
-      }
-      states.clear()
-    }),
-  )
-  registry
+  views.install(session)
+  { panels, views, cbs, }
 }
