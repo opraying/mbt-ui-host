@@ -114,6 +114,8 @@ priv struct AndroidNode {
   mut pull_start_y : Double?
   mut pull_triggered : Bool
   mut text_watcher : @AndroidText.TextWatcher?
+  /// Last Fabric visuals, re-applied by `restyle_all`.
+  mut visuals : @FabricStyle.NodeVisuals?
 }
 
 ///|
@@ -127,6 +129,7 @@ pub struct AndroidSurface {
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut density : Double
   priv mut dark_mode : Bool
+  priv mut appearance : Bool?
   priv mut is_rtl : Bool
   priv mut safe_insets : @UiHostCore.Insets
   priv mut device_hub : @UiHostCore.HostDeviceHub?
@@ -245,6 +248,7 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     pull_start_y: None,
     pull_triggered: false,
     text_watcher: None,
+    visuals: None,
   }
 }
 
@@ -350,6 +354,7 @@ pub fn AndroidSurface::new(
       custom_views: Map([]),
       density,
       dark_mode,
+      appearance: None,
       is_rtl: direction == Rtl,
       safe_insets: @UiHostCore.Insets::zero(),
       device_hub,
@@ -723,6 +728,7 @@ pub fn AndroidSurface::on_resume(self : AndroidSurface) -> Unit {
       self.activity,
     )
     self.density = density
+    let dark = self.appearance.unwrap_or(dark)
     self.dark_mode = dark
     self.is_rtl = dir == Rtl
     match self.device_hub {
@@ -734,6 +740,43 @@ pub fn AndroidSurface::on_resume(self : AndroidSurface) -> Unit {
         hub.set_accessibility(read_accessibility_state(self.activity))
         hub.set_app_state(Active)
       }
+      None => ()
+    }
+    self.notify_env_change()
+  })
+}
+
+///|
+/// Force the light (`Some(false)`) or dark (`Some(true)`) appearance, or
+/// follow the system again (`None`): window background, system-bar icons,
+/// the hub's colour scheme and every environment listener (the session
+/// re-resolves its tokens).
+pub fn AndroidSurface::set_appearance(
+  self : AndroidSurface,
+  dark : Bool?,
+) -> Unit {
+  if self.closed {
+    return
+  }
+  self.appearance = dark
+  with_jni_frame(fn() {
+    let d = match dark {
+      Some(d) => d
+      None => read_activity_density_and_dark(self.activity).1
+    }
+    if d == self.dark_mode {
+      return
+    }
+    self.dark_mode = d
+    self.root_frame.set_background_color(surface_argb(Window, dark=d))
+    self.restyle_all()
+    @AndroidView.configure_edge_to_edge(
+      self.activity.window(),
+      light_status_bar=!d,
+      light_nav_bar=!d,
+    )
+    match self.device_hub {
+      Some(hub) => hub.set_color_scheme(if d { Dark } else { Light })
       None => ()
     }
     self.notify_env_change()

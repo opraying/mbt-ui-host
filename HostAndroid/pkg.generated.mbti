@@ -72,6 +72,7 @@ pub fn AndroidSurface::on_resume(Self) -> Unit
 pub fn AndroidSurface::on_stop(Self) -> Unit
 pub fn AndroidSurface::register_view(Self, @AndroidView.View) -> Int32
 pub fn AndroidSurface::root_id(Self) -> Int32
+pub fn AndroidSurface::set_appearance(Self, Bool?) -> Unit
 pub fn AndroidSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?

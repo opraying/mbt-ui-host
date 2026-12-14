@@ -260,6 +260,7 @@ fn AndroidSurface::apply_visuals_to_node(
   node : AndroidNode,
   visuals : @FabricStyle.NodeVisuals,
 ) -> Unit {
+  node.visuals = Some(visuals)
   let v = node.outer_view()
   v.set_visibility(
     if visuals.view.hidden {
@@ -385,6 +386,32 @@ fn AndroidSurface::apply_visuals_to_node(
         }
         None => ()
       }
+    }
+  }
+}
+
+///|
+/// Re-resolve every node's themed background and text colour after a
+/// light / dark switch (`set_appearance`): Fabric-styled nodes re-apply
+/// their last visuals (themed fallbacks re-resolve; the session sends any
+/// visuals that change with the scheme), the rest their surface token.
+/// Button variants keep the colours they were given.
+fn AndroidSurface::restyle_all(self : AndroidSurface) -> Unit {
+  for _, node in self.nodes {
+    if node.disposed.val {
+      continue
+    }
+    if node.visuals is Some(vis) {
+      self.apply_visuals_to_node(node, vis)
+      continue
+    }
+    self.apply_background(node)
+    let argb = color_argb(node.color_token, dark=self.dark_mode)
+    match node.widget {
+      AText(tv, _) | AImage(_, _, tv) => tv.set_text_color(argb)
+      ACheckbox(cb) => cb.set_text_color(argb)
+      ASwitch(sw) => sw.set_text_color(argb)
+      _ => ()
     }
   }
 }
