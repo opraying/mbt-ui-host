@@ -734,7 +734,10 @@ pub fn UIKitSurface::attach_device_hub(
 }
 
 ///|
-fn UIKitSurface::is_dark_mode(self : UIKitSurface) -> Bool {
+/// Return whether dark mode is currently active on `self`, honoring any
+/// explicit `set_appearance` override before falling back to the root view's
+/// trait collection.
+pub fn UIKitSurface::is_dark_mode(self : UIKitSurface) -> Bool {
   match self.appearance_override {
     Some(d) => d
     None => self.root_view.trait_snapshot().is_dark

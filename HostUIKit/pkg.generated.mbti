@@ -92,6 +92,7 @@ pub fn UIKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn UIKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
 pub fn UIKitSurface::has_custom_view(Self, String) -> Bool
 pub fn UIKitSurface::host_ops(Self) -> @UiHostCore.HostOps[Int32]
+pub fn UIKitSurface::is_dark_mode(Self) -> Bool
 pub fn UIKitSurface::last_clipboard(Self) -> String
 pub fn UIKitSurface::last_shared(Self) -> String
 pub fn UIKitSurface::new(@UIKit.UIWindow) -> Self
