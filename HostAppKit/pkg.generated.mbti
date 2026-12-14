@@ -62,6 +62,8 @@ pub fn set_text_font_smoothing(Bool) -> Unit
 
 pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload? : () -> Unit, on_quit? : (() -> Unit)?, on_open_urls? : ((Array[String]) -> Unit)?) -> Array[@Objc2Runtime.Subscription]
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[AppKitSurface]
+
 // Errors
 
 // Types and methods

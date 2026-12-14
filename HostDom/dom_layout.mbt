@@ -481,6 +481,11 @@ fn DomNativeSurface::schedule_frame(
 }
 
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[DomNativeSurface] = @UiHostCore.SurfaceSlot::new(
+  "dom",
+)
+
+///|
 /// Build a `@UiHostCore.HostOps[Int32]` table backed by this browser DOM surface.
 pub fn DomNativeSurface::host_ops(
   self : DomNativeSurface,
@@ -511,6 +516,7 @@ pub fn DomNativeSurface::host_ops(
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
     engine_layout=false,
   )
 }

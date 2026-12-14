@@ -297,6 +297,11 @@ pub fn Win32Surface::dismiss_testid(
 // ---------------------------------------------------------------------------
 
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[Win32Surface] = @UiHostCore.SurfaceSlot::new(
+  "win32",
+)
+
+///|
 /// Build a `@UiHostCore.HostOps[Int32]` table backed by this Win32 surface.
 pub fn Win32Surface::host_ops(
   self : Win32Surface,
@@ -343,6 +348,7 @@ pub fn Win32Surface::host_ops(
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
   )
 }
 

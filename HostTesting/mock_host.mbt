@@ -341,6 +341,11 @@ pub fn MockNativeHost::host_ops(
 }
 
 ///|
+pub let mock_surface_slot : @UiHostCore.SurfaceSlot[MockNativeHost] = @UiHostCore.SurfaceSlot::new(
+  "mock",
+)
+
+///|
 /// Build a `HostOps[Int32]` capability table with optional custom `schedule_flush` / `schedule_frame` hooks.
 pub fn MockNativeHost::host_ops_with(
   self : MockNativeHost,
@@ -681,6 +686,7 @@ pub fn MockNativeHost::host_ops_with(
         None => ()
       }
     },
+    surface=mock_surface_slot.pack(self),
   )
 }
 

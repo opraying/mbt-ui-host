@@ -485,12 +485,14 @@ pub struct HostOps[Node] {
   set_tracked_states : (Node, UInt32) -> Unit
   custom_views : Map[String, HostCustomViewSpec[Node]]
   motion : HostMotionOps[Node]?
+  surface : SurfaceDyn?
   should_recycle : (NativeKind, Node) -> Bool
   prepare_for_recycle : (NativeKind, Node) -> Unit
   on_reuse_recycled : (NativeKind, Node) -> Unit
 }
 pub fn[Node] HostOps::define_view(Self[Node], String, HostCustomViewSpec[Node]) -> Unit
-pub fn[Node] HostOps::make(root_node~ : () -> Node, create_node~ : (NativeKind) -> Node, insert_before~ : (Node, Node, Node?) -> Unit, detach_node~ : (Node) -> Unit, destroy_node~ : (Node) -> Unit, set_prop~ : (Node, HostProp) -> Unit, set_listener~ : (Node, ((HostEvent) -> Unit)?) -> Unit, run_host_effect? : (String, Node?, String) -> String, set_window_title? : (String) -> Unit, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit, commit? : () -> Unit, engine_layout? : Bool, viewport_size? : () -> (Double, Double, Double), titlebar_safe_insets? : () -> Insets, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), leaf_baseline? : (Node) -> Double?, set_frame? : (Node, Double, Double, Double, Double) -> Unit, set_scroll_content_size? : (Node, Double, Double) -> Unit, set_scroll_offset? : (Node, Double, Double) -> Unit, bring_to_front? : (Node, Node) -> Unit, set_popover_frame? : (Node, Double, Double) -> Unit, apply_visuals? : (Node, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch) -> Unit, apply_layout? : (Node, @Taffy.LayoutStyle?) -> Unit, set_tracked_states? : (Node, UInt32) -> Unit, custom_views? : Map[String, HostCustomViewSpec[Node]], motion? : HostMotionOps[Node], should_recycle? : (NativeKind, Node) -> Bool, prepare_for_recycle? : (NativeKind, Node) -> Unit, on_reuse_recycled? : (NativeKind, Node) -> Unit) -> Self[Node]
+pub fn[Node, S] HostOps::host_surface(Self[Node], SurfaceSlot[S]) -> S?
+pub fn[Node] HostOps::make(root_node~ : () -> Node, create_node~ : (NativeKind) -> Node, insert_before~ : (Node, Node, Node?) -> Unit, detach_node~ : (Node) -> Unit, destroy_node~ : (Node) -> Unit, set_prop~ : (Node, HostProp) -> Unit, set_listener~ : (Node, ((HostEvent) -> Unit)?) -> Unit, run_host_effect? : (String, Node?, String) -> String, set_window_title? : (String) -> Unit, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit, commit? : () -> Unit, engine_layout? : Bool, viewport_size? : () -> (Double, Double, Double), titlebar_safe_insets? : () -> Insets, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), leaf_baseline? : (Node) -> Double?, set_frame? : (Node, Double, Double, Double, Double) -> Unit, set_scroll_content_size? : (Node, Double, Double) -> Unit, set_scroll_offset? : (Node, Double, Double) -> Unit, bring_to_front? : (Node, Node) -> Unit, set_popover_frame? : (Node, Double, Double) -> Unit, apply_visuals? : (Node, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch) -> Unit, apply_layout? : (Node, @Taffy.LayoutStyle?) -> Unit, set_tracked_states? : (Node, UInt32) -> Unit, custom_views? : Map[String, HostCustomViewSpec[Node]], motion? : HostMotionOps[Node], surface? : SurfaceDyn, should_recycle? : (NativeKind, Node) -> Bool, prepare_for_recycle? : (NativeKind, Node) -> Unit, on_reuse_recycled? : (NativeKind, Node) -> Unit) -> Self[Node]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum HostProp {
@@ -804,6 +806,20 @@ pub(all) enum StatusBarStyle {
 pub fn StatusBarStyle::from_token(String) -> Self?
 pub fn StatusBarStyle::to_token(Self) -> String
 pub impl Show for StatusBarStyle
+
+pub struct SurfaceDyn {
+  // private fields
+}
+
+pub struct SurfaceSlot[S] {
+  name : String
+  // private fields
+}
+pub fn[S] SurfaceSlot::id(Self[S]) -> Int32
+pub fn[S] SurfaceSlot::name(Self[S]) -> String
+pub fn[S] SurfaceSlot::new(String) -> Self[S]
+pub fn[S] SurfaceSlot::pack(Self[S], S) -> SurfaceDyn
+pub fn[S] SurfaceSlot::unpack(Self[S], SurfaceDyn) -> S?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SurfaceToken {

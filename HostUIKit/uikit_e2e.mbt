@@ -1,4 +1,9 @@
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[UIKitSurface] = @UiHostCore.SurfaceSlot::new(
+  "uikit",
+)
+
+///|
 /// Build the `HostOps[Int32]` capability table connecting `UiNativeReconciler` to `self`.
 pub fn UIKitSurface::host_ops(
   self : UIKitSurface,
@@ -43,6 +48,7 @@ pub fn UIKitSurface::host_ops(
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
   )
 }
 

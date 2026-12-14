@@ -4720,3 +4720,13 @@ pub fn[Node] UiHostSession::animate_frame_imperative(
     None => false
   }
 }
+
+///|
+/// Recover the typed live platform surface backing this `UiHostSession`, if
+/// registered with `slot` on `HostOps::make(surface=slot.pack(surface))`.
+pub fn[Node, S] UiHostSession::host_surface(
+  self : UiHostSession[Node],
+  slot : @UiHostCore.SurfaceSlot[S],
+) -> S? {
+  self.host.host_surface(slot)
+}

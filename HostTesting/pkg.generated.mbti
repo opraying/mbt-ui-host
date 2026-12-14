@@ -33,6 +33,8 @@ pub fn[Node] layout_cache_parity_diffs(@UiHost.UiHostSession[Node], tolerance? :
 
 pub fn[Node] light_audit(@UiHost.UiHostSession[Node], include_layout_audit? : Bool) -> UiCraftAuditReport
 
+pub let mock_surface_slot : @UiHostCore.SurfaceSlot[MockNativeHost]
+
 pub fn register_canvas_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_default_plugins(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Unit

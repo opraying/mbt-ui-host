@@ -1587,6 +1587,11 @@ fn WinUI3Surface::set_scroll_offset(
 }
 
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[WinUI3Surface] = @UiHostCore.SurfaceSlot::new(
+  "winui3",
+)
+
+///|
 /// Build a `@UiHostCore.HostOps[Int32]` table backed by this WinUI 3 surface.
 pub fn WinUI3Surface::host_ops(
   self : WinUI3Surface,
@@ -1633,6 +1638,7 @@ pub fn WinUI3Surface::host_ops(
     set_popover_frame=fn(_id, _w, _h) { () },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
   )
 }
 

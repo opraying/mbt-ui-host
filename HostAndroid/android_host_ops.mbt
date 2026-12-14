@@ -248,6 +248,11 @@ fn AndroidSurface::run_host_effect(
 }
 
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[AndroidSurface] = @UiHostCore.SurfaceSlot::new(
+  "android",
+)
+
+///|
 /// Build a `@UiHostCore.HostOps[Int32]` capability table backed by this
 /// Android surface.
 pub fn AndroidSurface::host_ops(
@@ -327,6 +332,7 @@ pub fn AndroidSurface::host_ops(
     set_popover_frame=fn(id, w, h) { self.set_popover_frame(id, w, h) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
   )
 }
 

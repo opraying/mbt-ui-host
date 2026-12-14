@@ -896,6 +896,7 @@ pub struct HostOps[Node] {
   set_tracked_states : (Node, UInt32) -> Unit
   custom_views : Map[String, HostCustomViewSpec[Node]]
   motion : HostMotionOps[Node]?
+  surface : SurfaceDyn?
   /// Optional opt-in predicate controlling whether a detached OS view may enter
   /// `UiHostSession`'s per-`NativeKind` `ViewRecyclePool` instead of being destroyed.
   /// Defaults to `false` so backends opt in once their `prepare_for_recycle` reset is wired.
@@ -936,6 +937,7 @@ pub fn[Node] HostOps::make(
   set_tracked_states? : (Node, UInt32) -> Unit,
   custom_views? : Map[String, HostCustomViewSpec[Node]],
   motion? : HostMotionOps[Node],
+  surface? : SurfaceDyn,
   should_recycle? : (NativeKind, Node) -> Bool,
   prepare_for_recycle? : (NativeKind, Node) -> Unit,
   on_reuse_recycled? : (NativeKind, Node) -> Unit,
@@ -974,9 +976,22 @@ pub fn[Node] HostOps::make(
     set_tracked_states: set_tracked_states.unwrap_or(fn(_node, _mask) { () }),
     custom_views: custom_views.unwrap_or(Map([])),
     motion,
+    surface,
     should_recycle: should_recycle.unwrap_or(fn(_kind, _node) { false }),
     prepare_for_recycle: prepare_for_recycle.unwrap_or(fn(_kind, _node) { () }),
     on_reuse_recycled: on_reuse_recycled.unwrap_or(fn(_kind, _node) { () }),
+  }
+}
+
+///|
+/// Recover the typed live host surface `S` attached via `SurfaceSlot::pack`, if matching.
+pub fn[Node, S] HostOps::host_surface(
+  self : HostOps[Node],
+  slot : SurfaceSlot[S],
+) -> S? {
+  match self.surface {
+    Some(packed) => slot.unpack(packed)
+    None => None
   }
 }
 

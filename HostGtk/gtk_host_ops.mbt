@@ -141,6 +141,11 @@ fn GtkSurface::run_host_effect(
 }
 
 ///|
+pub let surface_slot : @UiHostCore.SurfaceSlot[GtkSurface] = @UiHostCore.SurfaceSlot::new(
+  "gtk",
+)
+
+///|
 /// Build a `@UiHostCore.HostOps[Int32]` table backed by this GTK4 surface.
 pub fn GtkSurface::host_ops(self : GtkSurface) -> @UiHostCore.HostOps[Int32] {
   @UiHostCore.HostOps::make(
@@ -196,6 +201,7 @@ pub fn GtkSurface::host_ops(self : GtkSurface) -> @UiHostCore.HostOps[Int32] {
     set_popover_frame=fn(id, w, h) { self.set_popover_frame(id, w, h) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
   )
 }
 
