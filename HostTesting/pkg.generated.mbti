@@ -49,6 +49,8 @@ pub fn register_webview_view(MockNativeHost, @UiHost.UiHostSession[Int32]) -> Un
 
 pub fn[Node] scroll_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[MockNativeHost]
+
 pub fn[Node] unasked_frame_faults(@UiHost.UiHostSession[Node], frames? : Int32, dt_ms? : Double) -> Array[UiCraftFault]
 
 pub fn[Node] unnamed_press_faults(@UiHost.UiHostSession[Node]) -> Array[UiCraftFault]

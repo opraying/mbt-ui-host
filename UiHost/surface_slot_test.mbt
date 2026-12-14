@@ -10,7 +10,7 @@ test "UiHostSession::host_surface recovers matching typed surface and isolates m
   )
   assert_true(session.host_surface(wrong_slot) is None)
   assert_true(session.host_surface(other_type_slot) is None)
-  match session.host_surface(@HostTesting.mock_surface_slot) {
+  match session.host_surface(@HostTesting.surface_slot) {
     Some(recovered) => {
       recovered.define_view(
         "probe",
@@ -25,4 +25,5 @@ test "UiHostSession::host_surface recovers matching typed surface and isolates m
     None => fail("expected mock surface to be recovered from UiHostSession")
   }
   session.dispose()
+  assert_true(session.host_surface(@HostTesting.surface_slot) is None)
 }

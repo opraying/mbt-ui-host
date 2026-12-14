@@ -346,6 +346,10 @@ pub let mock_surface_slot : @UiHostCore.SurfaceSlot[MockNativeHost] = @UiHostCor
 )
 
 ///|
+/// Canonical surface slot alias matching all real `Host*` packages (`@HostTesting.surface_slot`).
+pub let surface_slot : @UiHostCore.SurfaceSlot[MockNativeHost] = mock_surface_slot
+
+///|
 /// Build a `HostOps[Int32]` capability table with optional custom `schedule_flush` / `schedule_frame` hooks.
 pub fn MockNativeHost::host_ops_with(
   self : MockNativeHost,

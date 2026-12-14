@@ -4728,5 +4728,8 @@ pub fn[Node, S] UiHostSession::host_surface(
   self : UiHostSession[Node],
   slot : @UiHostCore.SurfaceSlot[S],
 ) -> S? {
+  if self.disposed.val {
+    return None
+  }
   self.host.host_surface(slot)
 }
