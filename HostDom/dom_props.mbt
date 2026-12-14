@@ -569,6 +569,28 @@ fn DomNativeSurface::set_prop(
       node.zoom_enabled = en
       self.sync_tracked_listeners(node)
     }
+    CustomProp("input_enabled", Bool(en)) => {
+      node.input_enabled = en
+      // Focusable for keys; drags and pinches stay with the node.
+      if en {
+        set_attr_safe(outer, "tabindex", "0")
+        set_style(outer, "touchAction", "none")
+        set_style(outer, "outline", "none")
+      } else {
+        remove_attr_safe(outer, "tabindex")
+        set_style(outer, "touchAction", "")
+      }
+      self.sync_tracked_listeners(node)
+    }
+    CustomProp("input_wheel", Str(raw)) => {
+      node.input_wheel = @UiHostCore.WheelCapture::from_token(raw).unwrap_or(
+        Horizontal,
+      )
+      match node.input {
+        Some(s) => s.set_wheel_capture(node.input_wheel)
+        None => ()
+      }
+    }
     PanAxis(_)
     | PanCapture(_)
     | PanCancelable(_)

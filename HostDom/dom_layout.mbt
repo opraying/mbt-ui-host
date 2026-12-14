@@ -306,6 +306,9 @@ fn DomNativeSurface::sync_tracked_listeners(
     return
   }
   let el = node.outer_el()
+  if node.input_enabled {
+    node.bind_input_listeners(el)
+  }
   let want_hover = node.hover_enabled ||
     (node.tracked_states & @UiHostCore.TRACKED_STATE_HOVERED) != 0U
   let want_press = (node.tracked_states & @UiHostCore.TRACKED_STATE_PRESSED) !=

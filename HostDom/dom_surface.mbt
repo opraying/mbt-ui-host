@@ -37,6 +37,10 @@ priv struct DomNode {
   mut down_x : Double
   mut down_y : Double
   mut suppress_next_click : Bool
+  /// `input_enabled`: the node emits one `HostEvent::input` stream
+  mut input_enabled : Bool
+  mut input_wheel : @UiHostCore.WheelCapture
+  mut input : @UiHostCore.InputStream?
   mut tracked_states : UInt32
   mut title : String
   mut symbol : String
@@ -245,6 +249,9 @@ fn new_dom_node(
     down_x: 0.0,
     down_y: 0.0,
     suppress_next_click: false,
+    input_enabled: false,
+    input_wheel: Horizontal,
+    input: None,
     tracked_states: 0U,
     title: "",
     symbol: "",
