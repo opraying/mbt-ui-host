@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub const INPUT_EVENT_NAME : String = "input_event"
+
 pub const TRACKED_STATE_FOCUSED : UInt32 = 276
 
 pub const TRACKED_STATE_HOVERED : UInt32 = 2
@@ -83,6 +85,12 @@ pub let held_key_max_slots : Int32
 pub fn hex_color_channels(String) -> (Int32, Int32, Int32)?
 
 pub fn hex_color_from_channels(Int32, Int32, Int32) -> String
+
+pub fn input_key_moves_view(StringView, InputModifiers) -> Bool
+
+pub let input_multi_click_ms : Double
+
+pub let input_multi_click_slop : Double
 
 pub fn interpolate(Double, ArrayView[Double], ArrayView[Double], extrapolate? : Extrapolate) -> Double
 
@@ -442,7 +450,9 @@ pub(all) enum HostEvent {
   Pan(PanPhase, PanGesture)
   Custom(String, Array[HostPropValue])
 }
+pub fn HostEvent::as_input(Self) -> InputEvent?
 pub fn HostEvent::as_zoom(Self) -> ZoomGesture?
+pub fn HostEvent::input(InputEvent) -> Self
 pub fn HostEvent::zoom(ZoomGesture) -> Self
 pub impl Show for HostEvent
 
@@ -602,6 +612,46 @@ pub fn ImageSource::to_wire(Self) -> String
 pub impl Show for ImageSource
 
 #derive(Eq, @debug.Debug)
+pub(all) enum InputEvent {
+  Pointer(PointerInput)
+  Wheel(WheelInput)
+  Magnify(MagnifyInput)
+  Key(KeyInput)
+  Focus(Bool)
+}
+pub fn InputEvent::decode(StringView) -> Self?
+pub fn InputEvent::encode(Self) -> String
+
+#derive(Default, Eq, @debug.Debug)
+pub(all) struct InputModifiers {
+  shift : Bool
+  control : Bool
+  alt : Bool
+  meta : Bool
+}
+pub fn InputModifiers::any(Self) -> Bool
+pub fn InputModifiers::from_bits(Int32) -> Self
+pub fn InputModifiers::none() -> Self
+pub fn InputModifiers::primary(Self) -> Bool
+pub fn InputModifiers::to_bits(Self) -> Int32
+
+pub struct InputStream {
+  // private fields
+}
+pub fn InputStream::focus(Self, Bool) -> Unit
+pub fn InputStream::focused(Self) -> Bool
+pub fn InputStream::inside(Self) -> Bool
+pub fn InputStream::key(Self, String, down? : Bool, repeat? : Bool, mods? : InputModifiers) -> Bool
+pub fn InputStream::magnify(Self, Double, Double, Double, phase? : ZoomPhase, time_ms? : Double) -> Unit
+pub fn InputStream::new((HostEvent) -> Unit) -> Self
+pub fn InputStream::pointer(Self, PointerPhase, Double, Double, mods? : InputModifiers, time_ms? : Double, button? : Int32, clicks? : Int32) -> Unit
+pub fn InputStream::pressed(Self) -> Bool
+pub fn InputStream::set_bounds(Self, Double, Double) -> Unit
+pub fn InputStream::set_wheel_capture(Self, WheelCapture) -> Unit
+pub fn InputStream::wheel(Self, Double, Double, Double, Double, precise? : Bool, momentum? : Bool, phase? : ZoomPhase, mods? : InputModifiers, time_ms? : Double) -> Bool
+pub fn InputStream::wheel_capture(Self) -> WheelCapture
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Insets {
   top : Double
   right : Double
@@ -628,6 +678,14 @@ pub(all) enum Justify {
 pub fn Justify::from_token(String) -> Self?
 pub fn Justify::to_token(Self) -> String
 pub impl Show for Justify
+
+#derive(Eq, @debug.Debug)
+pub(all) struct KeyInput {
+  key : String
+  down : Bool
+  repeat : Bool
+  mods : InputModifiers
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum KeyboardAvoidingBehavior {
@@ -665,6 +723,15 @@ pub(all) enum LayoutDirection {
   Rtl
 }
 pub impl Show for LayoutDirection
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MagnifyInput {
+  x : Double
+  y : Double
+  delta : Double
+  phase : ZoomPhase
+  time_ms : Double
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum NativeKind {
@@ -765,6 +832,30 @@ pub(all) enum PlatformColor {
 pub impl Show for PlatformColor
 
 #derive(Eq, @debug.Debug)
+pub(all) struct PointerInput {
+  phase : PointerPhase
+  x : Double
+  y : Double
+  button : Int32
+  pressed : Bool
+  clicks : Int32
+  mods : InputModifiers
+  time_ms : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PointerPhase {
+  Down
+  Move
+  Up
+  Enter
+  Leave
+  Cancel
+}
+pub fn PointerPhase::from_token(StringView) -> Self?
+pub fn PointerPhase::to_token(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub(all) enum PresenceEffect {
   None
   Fade
@@ -856,6 +947,30 @@ pub impl Show for TextRole
 pub(all) struct TextRun {
   text : String
   class : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WheelCapture {
+  Off
+  Modified
+  Horizontal
+  All
+}
+pub fn WheelCapture::captures(Self, Double, Double, InputModifiers) -> Bool
+pub fn WheelCapture::from_token(StringView) -> Self?
+pub fn WheelCapture::to_token(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WheelInput {
+  x : Double
+  y : Double
+  dx : Double
+  dy : Double
+  precise : Bool
+  momentum : Bool
+  phase : ZoomPhase
+  mods : InputModifiers
+  time_ms : Double
 }
 
 #derive(Eq, @debug.Debug)
