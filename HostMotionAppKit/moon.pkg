@@ -17,4 +17,8 @@ import {
   "opraying/objc2/AppKit",
 }
 
+import {
+  "opraying/ui-host/UiHost",
+} for "test"
+
 supported_targets = "native"
