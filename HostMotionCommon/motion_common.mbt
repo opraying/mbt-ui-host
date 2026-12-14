@@ -1,6 +1,6 @@
 ///|
-/// Shared zero-FFI (`native+js`) UI motion lowering helpers used by
-/// `UiMotionAppKit`, `UiMotionUIKit`, `UiMotionDom`, and `UiMotionSampler`.
+/// Shared zero-FFI (`native+js`) UI motion lowering helpers used by every
+/// `HostMotion*` driver (Core Animation, WAAPI, and the presentation sampler).
 ///
 /// Single source of truth for converting `@UiHostCore.AnimTransition`,
 /// `@Taffy.Rect`, `@FabricStyle.NodeVisuals`/`VisualPatch`, and

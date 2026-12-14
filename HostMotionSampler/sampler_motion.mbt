@@ -1,8 +1,7 @@
 ///|
-/// Cross-platform zero-FFI `UiNativeReconciler.MotionOps[Int32]` bridge
-/// (`opraying/ui-native/UiMotionSampler`) backed by `@MotionUi.SamplerBackend`.
-/// Works identically on `native` and `js` for Linux GTK4, Windows/Android fallback
-/// hosts, and headless `UiNativeTesting` E2E verification.
+/// Zero-FFI `HostMotionOps[Int32]` driver backed by `@MotionUi.SamplerBackend`
+/// with an explicit clock (`step` / `advance_to`): headless sessions and E2E
+/// tests on `native` and `js`. Live hosts use `PresentationMotion`.
 
 ///|
 /// Telemetry counters recorded by `SamplerMotion`.

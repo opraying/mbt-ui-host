@@ -10,7 +10,7 @@
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
 | `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | Platform backends |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/`, `HostMotionWin32/` | Compositor bridges over `opraying/motion`; every platform facade attaches one |
+| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/`, `HostMotionWin32/` | Compositor bridges over `opraying/motion`; every platform facade attaches one. GTK / WinUI 3 / Android / Win32 share `HostMotionSampler.PresentationMotion` and only supply a surface target |
 | `HostTesting/` | Headless host, input tapes, film / pixel diffs, craft audits (`native+js`) |
 | `HostAppKitTesting/` | AppKit film recorder (real offscreen frames on `HostTesting`); test-only helpers never live in a platform backend |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |

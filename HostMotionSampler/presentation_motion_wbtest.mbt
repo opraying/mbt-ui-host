@@ -3,7 +3,7 @@ test "paint channels sample background colour and restore model paint" {
   let paints : Array[(Double, Double, Double, Double)?] = []
   let resets : Array[Int32] = []
   let pending : Array[(Double) -> Unit] = []
-  let target : Win32MotionTarget = {
+  let target : PresentationTarget = {
     model_frame: fn(_id) { Some((0.0, 0.0, 40.0, 20.0)) },
     set_opacity: fn(_id, _v) { () },
     set_transform: fn(_id, _m) { () },
@@ -14,7 +14,7 @@ test "paint channels sample background colour and restore model paint" {
     request_frame: fn(cb) { pending.push(cb) },
     reduce_motion: fn() { false },
   }
-  let motion = Win32Motion::new(target)
+  let motion = PresentationMotion::new(target)
   motion.start(7, [
     @MotionUi.Change::new(
       BackgroundColor,
@@ -44,8 +44,8 @@ test "paint channels sample background colour and restore model paint" {
 }
 
 ///|
-test "Win32MotionStats Show" {
-  let shown = Win32MotionStats::{
+test "PresentationMotionStats Show" {
+  let shown = PresentationMotionStats::{
     frame_anims: 1,
     visual_anims: 2,
     enter_anims: 3,
@@ -57,6 +57,6 @@ test "Win32MotionStats Show" {
   }
   assert_eq(
     "\{shown}",
-    "Win32MotionStats(frame=1, visual=2, enter=3, retire=4, frames=5, samples=6, active=0, peak_active=2)",
+    "PresentationMotionStats(frame=1, visual=2, enter=3, retire=4, frames=5, samples=6, active=0, peak_active=2)",
   )
 }

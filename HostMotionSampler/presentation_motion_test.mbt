@@ -1,5 +1,5 @@
 ///|
-priv struct FakeWinUI3 {
+priv struct FakeHost {
   frames : Map[Int32, (Double, Double, Double, Double)]
   opacity : Map[Int32, Double?]
   opacity_log : Array[(Int32, Double?)]
@@ -15,7 +15,7 @@ priv struct FakeWinUI3 {
 }
 
 ///|
-fn FakeWinUI3::new() -> FakeWinUI3 {
+fn FakeHost::new() -> FakeHost {
   {
     frames: Map([]),
     opacity: Map([]),
@@ -31,9 +31,7 @@ fn FakeWinUI3::new() -> FakeWinUI3 {
 }
 
 ///|
-fn FakeWinUI3::target(
-  self : FakeWinUI3,
-) -> @HostMotionAndroid.AndroidMotionTarget {
+fn FakeHost::target(self : FakeHost) -> @HostMotionSampler.PresentationTarget {
   {
     model_frame: fn(id) { self.frames.get(id) },
     set_opacity: fn(id, v) {
@@ -52,7 +50,7 @@ fn FakeWinUI3::target(
 
 ///|
 /// Run the queued frame callbacks at `now_ms`; returns how many ran.
-fn FakeWinUI3::pump(self : FakeWinUI3, now_ms : Double) -> Int32 {
+fn FakeHost::pump(self : FakeHost, now_ms : Double) -> Int32 {
   let batch = self.pending.copy()
   self.pending.clear()
   for cb in batch {
@@ -62,7 +60,7 @@ fn FakeWinUI3::pump(self : FakeWinUI3, now_ms : Double) -> Int32 {
 }
 
 ///|
-fn last_offset_x(fake : FakeWinUI3, id : Int32) -> Double? {
+fn last_offset_x(fake : FakeHost, id : Int32) -> Double? {
   for i = fake.transform_log.length() - 1; i >= 0; i = i - 1 {
     let (nid, m) = fake.transform_log[i]
     if nid == id {
@@ -77,8 +75,8 @@ fn last_offset_x(fake : FakeWinUI3, id : Int32) -> Double? {
 
 ///|
 test "frame motion: TransformMatrix offset runs from the old rect to the model and settles" {
-  let fake = FakeWinUI3::new()
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+  let fake = FakeHost::new()
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let ops = motion.motion_ops()
   // The session already wrote the model frame (x = 200) before animating.
   fake.frames[5] = (200.0, 0.0, 100.0, 40.0)
@@ -120,8 +118,8 @@ test "frame motion: TransformMatrix offset runs from the old rect to the model a
 
 ///|
 test "spring frame motion keeps sampling until the spring settles" {
-  let fake = FakeWinUI3::new()
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+  let fake = FakeHost::new()
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let ops = motion.motion_ops()
   fake.frames[9] = (120.0, 0.0, 60.0, 2.0)
   (ops.animate_frame)(
@@ -149,8 +147,8 @@ test "spring frame motion keeps sampling until the spring settles" {
 
 ///|
 test "presence: fade enter restores model opacity; retire finalizes after the exit" {
-  let fake = FakeWinUI3::new()
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+  let fake = FakeHost::new()
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let ops = motion.motion_ops()
   fake.frames[3] = (0.0, 0.0, 80.0, 30.0)
   let tr = @UiHostCore.anim_timing(duration_ms=200.0, easing=Linear)
@@ -189,8 +187,8 @@ test "presence: fade enter restores model opacity; retire finalizes after the ex
 
 ///|
 test "slide enter offsets by (dx, dy) relative to the model, not absolute" {
-  let fake = FakeWinUI3::new()
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+  let fake = FakeHost::new()
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let ops = motion.motion_ops()
   fake.frames[4] = (300.0, 500.0, 120.0, 30.0)
   (ops.animate_presence_enter)(
@@ -213,9 +211,9 @@ test "slide enter offsets by (dx, dy) relative to the model, not absolute" {
 
 ///|
 test "reduce motion snaps: no writes, retire declines" {
-  let fake = FakeWinUI3::new()
+  let fake = FakeHost::new()
   fake.reduce.val = true
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let ops = motion.motion_ops()
   fake.frames[1] = (50.0, 0.0, 10.0, 10.0)
   let tr = @UiHostCore.anim_timing(duration_ms=200.0, easing=Linear)
@@ -234,9 +232,9 @@ test "reduce motion snaps: no writes, retire declines" {
 }
 
 ///|
-test "UiHostSession layout motion drives AndroidMotion size writes" {
-  let fake = FakeWinUI3::new()
-  let motion = @HostMotionAndroid.AndroidMotion::new(fake.target())
+test "UiHostSession layout motion drives PresentationMotion size writes" {
+  let fake = FakeHost::new()
+  let motion = @HostMotionSampler.PresentationMotion::new(fake.target())
   let mock = @HostTesting.MockNativeHost::new(
     viewport_w=300.0,
     viewport_h=200.0,

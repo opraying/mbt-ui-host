@@ -4,7 +4,7 @@
 /// with `centered_anchor = true` matching UIKit's default `anchorPoint = (0.5, 0.5)`.
 ///
 /// Mount via `@HostUIKit.mount_window(window, app, props, setup=fn(s) {
-///   ignore(@UiMotionUIKit.UIKitMotion::attach(s))
+///   ignore(@HostMotionUIKit.UIKitMotion::attach(s))
 /// })`.
 
 ///|

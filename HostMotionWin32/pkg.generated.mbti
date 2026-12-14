@@ -2,61 +2,24 @@
 package "opraying/ui-host/HostMotionWin32"
 
 import {
-  "moonbitlang/core/debug",
-  "opraying/motion/MotionCurve",
-  "opraying/motion/MotionUi",
+  "opraying/ui-host/HostMotionSampler",
   "opraying/ui-host/HostWin32",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values
-pub fn curve_of_transition(@UiHostCore.AnimTransition) -> @MotionCurve.Curve
+pub fn attach(@HostWin32.Win32Surface) -> @HostMotionSampler.PresentationMotion
 
-pub fn surface_target(@HostWin32.Win32Surface) -> Win32MotionTarget
+pub fn surface_target(@HostWin32.Win32Surface) -> @HostMotionSampler.PresentationTarget
 
 // Errors
 
 // Types and methods
-pub struct Win32Motion {
-  surface : @HostWin32.Win32Surface?
-  backend : @MotionUi.SamplerBackend
-  // private fields
-}
-pub fn Win32Motion::active_keyframe_animation(Self, Int32) -> String?
-pub fn Win32Motion::advance(Self, Double) -> Bool
-pub fn Win32Motion::attach(@HostWin32.Win32Surface) -> Self
-pub fn Win32Motion::has_active(Self) -> Bool
-pub fn Win32Motion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
-pub fn Win32Motion::new(Win32MotionTarget) -> Self
-pub fn Win32Motion::set_speed(Self, Double) -> Unit
-pub fn Win32Motion::speed(Self) -> Double
-pub fn Win32Motion::stats(Self) -> Win32MotionStats
-
-#derive(Eq, @debug.Debug)
-pub(all) struct Win32MotionStats {
-  frame_anims : Int32
-  visual_anims : Int32
-  enter_anims : Int32
-  retire_anims : Int32
-  frames : Int32
-  samples : Int32
-  active : Int32
-  peak_active : Int32
-}
-pub impl Show for Win32MotionStats
-
-pub(all) struct Win32MotionTarget {
-  model_frame : (Int32) -> (Double, Double, Double, Double)?
-  set_opacity : (Int32, Double?) -> Unit
-  set_transform : (Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
-  set_size : (Int32, (Double, Double)?) -> Unit
-  set_paint : (Int32, (Double, Double, Double, Double)?, Double?, Double?, (Double, Double, Double, Double)?) -> Unit
-  reset_paint : (Int32) -> Unit
-  set_interactive : (Int32, Bool) -> Unit
-  request_frame : ((Double) -> Unit) -> Unit
-  reduce_motion : () -> Bool
-}
 
 // Type aliases
+pub using @HostMotionSampler {type PresentationMotion as Win32Motion}
+
+pub using @HostMotionSampler {type PresentationMotionStats as Win32MotionStats}
+
+pub using @HostMotionSampler {type PresentationTarget as Win32MotionTarget}
 
 // Traits

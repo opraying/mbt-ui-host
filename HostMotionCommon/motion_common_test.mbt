@@ -1,5 +1,5 @@
 ///|
-test "UiMotionCommon curve_of_transition covers Immediate, Timing, and Spring" {
+test "HostMotionCommon curve_of_transition covers Immediate, Timing, and Spring" {
   assert_true(@HostMotionCommon.curve_of_transition(Immediate).is_instant())
   let c = @HostMotionCommon.curve_of_transition(
     @UiHostCore.anim_timing(duration_ms=250.0, easing=EaseOut, delay_ms=50.0),
@@ -14,7 +14,7 @@ test "UiMotionCommon curve_of_transition covers Immediate, Timing, and Spring" {
 }
 
 ///|
-test "UiMotionCommon build_frame_changes handles top-left, centered_anchor, and DOM epsilon" {
+test "HostMotionCommon build_frame_changes handles top-left, centered_anchor, and DOM epsilon" {
   let curve = @MotionCurve.Curve::timing(0.2, ease=Linear)
   let r0 = @Taffy.Rect::new(x=10.0, y=20.0, w=100.0, h=40.0)
   let r1 = @Taffy.Rect::new(x=10.0, y=20.0, w=100.0, h=96.0)
@@ -50,7 +50,7 @@ test "UiMotionCommon build_frame_changes handles top-left, centered_anchor, and 
 }
 
 ///|
-test "UiMotionCommon build_presence_changes covers Fade, Grow, Pop, Slide" {
+test "HostMotionCommon build_presence_changes covers Fade, Grow, Pop, Slide" {
   let curve = @MotionCurve.Curve::timing(0.2, ease=Linear)
   assert_eq(
     @HostMotionCommon.build_presence_changes(80.0, 40.0, None, curve, true).length(),
@@ -92,7 +92,7 @@ test "UiMotionCommon build_presence_changes covers Fade, Grow, Pop, Slide" {
 }
 
 ///|
-test "UiMotionCommon parse_tailwind_keyframe and gesture velocity handoff" {
+test "HostMotionCommon parse_tailwind_keyframe and gesture velocity handoff" {
   assert_eq(@HostMotionCommon.parse_tailwind_keyframe(None), None)
   assert_eq(@HostMotionCommon.parse_tailwind_keyframe(Some("none")), None)
   assert_eq(
