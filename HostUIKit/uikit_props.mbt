@@ -635,6 +635,19 @@ fn UIKitSurface::set_prop(
     | AnchorWidth(_)
     | HoverSurface(_)
     | Chrome(_) => ()
+    CustomProp("input_enabled", Bool(en)) => {
+      node.input_enabled = en
+      self.sync_input_recognizers(node)
+    }
+    CustomProp("input_wheel", Str(raw)) => {
+      node.input_wheel = @UiHostCore.WheelCapture::from_token(raw).unwrap_or(
+        Horizontal,
+      )
+      match node.input {
+        Some(s) => s.set_wheel_capture(node.input_wheel)
+        None => ()
+      }
+    }
     CustomProp(ck, val) =>
       // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
       if ck == "__secure" && val is Bool(secure) {

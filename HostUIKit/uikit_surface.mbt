@@ -45,6 +45,13 @@ priv struct UIKitNode {
   mut tracked_states : UInt32
   mut hover_recognizer_gr : @UIKit.UIHoverGestureRecognizer?
   mut hover_recognizer_sub : @Objc2Runtime.Subscription?
+  /// `input_enabled` (`uikit_input.mbt`).
+  mut input_enabled : Bool
+  mut input_wheel : @UiHostCore.WheelCapture
+  mut input : @UiHostCore.InputStream?
+  input_grs : Array[@UIKit.UIGestureRecognizer]
+  input_subs : Array[@Objc2Runtime.Subscription]
+  mut input_delegate : @Objc2Runtime.Object?
   mut surface_token : @UiHostCore.SurfaceToken
   mut pressed_surface : @UiHostCore.SurfaceToken
   mut pressed_opacity : Double
@@ -199,6 +206,12 @@ fn make_base_node(
     tracked_states: 0U,
     hover_recognizer_gr: None,
     hover_recognizer_sub: None,
+    input_enabled: false,
+    input_wheel: Horizontal,
+    input: None,
+    input_grs: [],
+    input_subs: [],
+    input_delegate: None,
     surface_token: None,
     pressed_surface: None,
     pressed_opacity: 1.0,

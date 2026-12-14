@@ -728,6 +728,7 @@ fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
     None => ()
   }
   clear_pan_tap_recognizer(node)
+  uikit_input_teardown(node)
   match node.hover_recognizer_sub {
     Some(sub) => {
       sub.cancel()
