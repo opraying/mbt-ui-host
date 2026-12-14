@@ -5,9 +5,13 @@ import {
   "opraying/ui-host/UiCanvas",
   "opraying/ui-host/UiCanvasWebGPU",
   "opraying/ui-host/UiGpu",
+  "opraying/webgpu/WebGPU",
+  "opraying/webgpu/WebGPUNative",
 }
 
 // Values
+pub const WEBGPU_HUB_SURFACE_BASE : Int32 = 0x40000000
+
 pub fn webgpu_backend_label(String) -> String
 
 // Errors
@@ -27,6 +31,7 @@ pub fn WebGpuCanvasHub::destroy(Self) -> Unit
 pub fn WebGpuCanvasHub::has_device(Self) -> Bool
 pub fn WebGpuCanvasHub::label(Self) -> String
 pub fn WebGpuCanvasHub::new(text? : &@UiCanvas.CanvasTextRasterizer, now_ms? : () -> Double, backend? : String) -> Self
+pub fn WebGpuCanvasHub::on_shared_device(WebGpuSharedDevice, text? : &@UiCanvas.CanvasTextRasterizer, now_ms? : () -> Double) -> Self
 pub fn WebGpuCanvasHub::present(Self, Int32, @UiGpu.GpuNativeSurface, Int32, Int32, Double, Bytes) -> Result[@UiGpu.GpuBatchFrame, String]
 pub fn WebGpuCanvasHub::region_paths(Self) -> Array[String]
 pub fn WebGpuCanvasHub::release(Self, Int32) -> Unit
@@ -41,6 +46,12 @@ pub fn WebGpuOffscreen::destroy(Self) -> Unit
 pub fn WebGpuOffscreen::label(Self) -> String
 pub fn WebGpuOffscreen::new(text? : &@UiCanvas.CanvasTextRasterizer, backend? : String) -> Self raise
 pub fn WebGpuOffscreen::render_rgba(Self, Int32, Int32, Bytes, scale? : Double) -> Bytes raise
+
+pub(all) struct WebGpuSharedDevice {
+  runtime : () -> Result[@WebGPUNative.WgpuRuntime, String]
+  bind : (Int32, @WebGPU.GpuSurfaceSource, Int32, Int32, (Int32, Int32, Bytes) -> Unit) -> Unit
+  unbind : (Int32) -> Unit
+}
 
 // Type aliases
 

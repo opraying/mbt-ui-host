@@ -1,9 +1,33 @@
 ///|
 /// One process-wide WebGPU device for every gpu / canvas view of a host:
-/// each view is a surface region of a shared `WgpuRuntime` (region id =
-/// host node id) created on its native layer, and frames are drawn by the
-/// shared `CanvasWebGpuRenderer` (pipelines, buffers and the glyph atlas are
-/// reused across views and frames).
+/// each view is a surface region of a shared `WgpuRuntime` created on its
+/// native layer, and frames are drawn by the shared `CanvasWebGpuRenderer`
+/// (pipelines, buffers and the glyph atlas are reused across views and
+/// frames). The runtime is the hub's own, or the guest's (`WebGpuSharedDevice`)
+/// so a process opens one device for `navigator.gpu` and HDB1 views alike.
+
+///|
+/// Surface ids of hub views on a shared device: `WEBGPU_HUB_SURFACE_BASE` +
+/// host node id, clear of the small guest handles of `ui:custom:gpu` nodes.
+pub const WEBGPU_HUB_SURFACE_BASE : Int32 = 0x40000000
+
+///|
+/// Another owner's WebGPU device for the hub (holt's `WgpuService`): its
+/// runtime, opened on first use, and its surface host, where the hub binds
+/// each view's native surface under `WEBGPU_HUB_SURFACE_BASE` + node.
+/// `bind` takes `(id, source, pixel_width, pixel_height, on_readback)`;
+/// `on_readback(width, height, rgba)` receives `Readback` frames.
+pub(all) struct WebGpuSharedDevice {
+  runtime : () -> Result[@native.WgpuRuntime, String]
+  bind : (
+    Int32,
+    @gpu.GpuSurfaceSource,
+    Int32,
+    Int32,
+    (Int32, Int32, Bytes) -> Unit,
+  ) -> Unit
+  unbind : (Int32) -> Unit
+}
 
 ///|
 priv struct HubSurfaces {
@@ -92,6 +116,7 @@ pub struct WebGpuCanvasHub {
   priv text : &@UiCanvas.CanvasTextRasterizer
   priv now_ms : () -> Double
   priv backend : String?
+  priv shared : WebGpuSharedDevice?
   priv mut runtime : @native.WgpuRuntime?
   priv mut device : @gpu.GpuDevice?
   priv mut renderer : @UiCanvasWebGPU.CanvasWebGpuRenderer?
@@ -117,12 +142,34 @@ pub fn WebGpuCanvasHub::new(
   now_ms~ : () -> Double = fn() { 0.0 },
   backend? : String,
 ) -> WebGpuCanvasHub {
+  WebGpuCanvasHub::make(text, now_ms, backend, None)
+}
+
+///|
+/// A hub drawing with `device`'s runtime instead of opening its own (the
+/// owner picks the wgpu backend and closes the device).
+pub fn WebGpuCanvasHub::on_shared_device(
+  device : WebGpuSharedDevice,
+  text~ : &@UiCanvas.CanvasTextRasterizer = @UiCanvas.NoCanvasText::new(),
+  now_ms~ : () -> Double = fn() { 0.0 },
+) -> WebGpuCanvasHub {
+  WebGpuCanvasHub::make(text, now_ms, None, Some(device))
+}
+
+///|
+fn WebGpuCanvasHub::make(
+  text : &@UiCanvas.CanvasTextRasterizer,
+  now_ms : () -> Double,
+  backend : String?,
+  shared : WebGpuSharedDevice?,
+) -> WebGpuCanvasHub {
   {
     surfaces: { sources: Map([]), sizes: Map([]), },
     slots: Map([]),
     text,
     now_ms,
     backend,
+    shared,
     runtime: None,
     device: None,
     renderer: None,
@@ -149,12 +196,24 @@ fn WebGpuCanvasHub::ensure(
   if self.init_failed {
     return Err("WebGPU unavailable: \{self.last_error}")
   }
-  let rt = @native.WgpuRuntime::new(self.surfaces, backend?=self.backend) catch {
-    e => {
-      self.init_failed = true
-      self.last_error = "WgpuRuntime::new failed: \{e}"
-      return Err(self.last_error)
-    }
+  let rt = match self.shared {
+    Some(shared) =>
+      match (shared.runtime)() {
+        Ok(rt) => rt
+        Err(e) => {
+          self.init_failed = true
+          self.last_error = e
+          return Err(e)
+        }
+      }
+    None =>
+      @native.WgpuRuntime::new(self.surfaces, backend?=self.backend) catch {
+        e => {
+          self.init_failed = true
+          self.last_error = "WgpuRuntime::new failed: \{e}"
+          return Err(self.last_error)
+        }
+      }
   }
   let device = rt.context().device()
   let r = @UiCanvasWebGPU.CanvasWebGpuRenderer::new(device, text=self.text) catch {
@@ -263,8 +322,17 @@ pub fn WebGpuCanvasHub::present(
       s
     }
   }
-  self.surfaces.sources[node] = surface_source(surface)
-  self.surfaces.sizes[node] = (px_w, px_h)
+  let id = self.surface_id(node)
+  match self.shared {
+    Some(shared) =>
+      (shared.bind)(id, surface_source(surface), px_w, px_h, fn(w, h, rgba) {
+        ignore(@UiGpu.deliver_gpu_readback(node, w, h, rgba))
+      })
+    None => {
+      self.surfaces.sources[node] = surface_source(surface)
+      self.surfaces.sizes[node] = (px_w, px_h)
+    }
+  }
   // A Readback view's frame is copied out of the region texture.
   let usage = if surface is Readback {
     @gpu.TEXTURE_USAGE_RENDER_ATTACHMENT | @gpu.TEXTURE_USAGE_COPY_SRC
@@ -287,9 +355,9 @@ pub fn WebGpuCanvasHub::present(
         c
       }
       None => {
-        let format = hub_surface_format(device.preferred_surface_format(node))
+        let format = hub_surface_format(device.preferred_surface_format(id))
         let c = device.get_canvas_context(
-          node,
+          id,
           width=px_w.reinterpret_as_uint(),
           height=px_h.reinterpret_as_uint(),
           format~,
@@ -322,7 +390,13 @@ pub fn WebGpuCanvasHub::present(
       clear=Some(self.clear),
     )
     ignore(device.submit([encoder.finish()]))
-    rt.end_frame()
+    // A shared device presents only this view: the guest may be halfway
+    // through its own frame.
+    if self.shared is Some(_) {
+      rt.present_region(canvas.region_handle())
+    } else {
+      rt.end_frame()
+    }
     Ok(stats)
   } catch {
     e => Err("webgpu present failed: \{e.message()}")
@@ -371,8 +445,24 @@ pub fn WebGpuCanvasHub::release(self : WebGpuCanvasHub, node : Int32) -> Unit {
     }
     None => ()
   }
-  self.surfaces.sources.remove(node)
-  self.surfaces.sizes.remove(node)
+  match self.shared {
+    Some(shared) => (shared.unbind)(self.surface_id(node))
+    None => {
+      self.surfaces.sources.remove(node)
+      self.surfaces.sizes.remove(node)
+    }
+  }
+}
+
+///|
+/// Surface id of `node`'s region: the node id on the hub's own device,
+/// `WEBGPU_HUB_SURFACE_BASE` + node on a shared one.
+fn WebGpuCanvasHub::surface_id(self : WebGpuCanvasHub, node : Int32) -> Int32 {
+  if self.shared is Some(_) {
+    WEBGPU_HUB_SURFACE_BASE + node
+  } else {
+    node
+  }
 }
 
 ///|
@@ -397,9 +487,9 @@ pub fn WebGpuCanvasHub::destroy(self : WebGpuCanvasHub) -> Unit {
   for node in self.slots.keys().collect() {
     self.release(node)
   }
-  match self.runtime {
-    Some(rt) => rt.destroy()
-    None => ()
+  match (self.runtime, self.shared) {
+    (Some(rt), None) => rt.destroy()
+    _ => ()
   }
   self.runtime = None
   self.device = None
