@@ -722,6 +722,16 @@ fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
     ("glass_view", fn() { self.make_android_glass_view_spec() }),
     ("switch", fn() { self.make_android_switch_spec() }),
     ("canvas", fn() { self.make_android_canvas_spec() }),
+    (
+      @UiGpu.GPU_VIEW_NAME,
+      fn() {
+        self.make_android_gpu_spec({
+          on_ready: None,
+          on_resize: None,
+          on_destroy: None,
+        })
+      },
+    ),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

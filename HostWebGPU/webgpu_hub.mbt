@@ -43,6 +43,7 @@ fn surface_source(s : @UiGpu.GpuNativeSurface) -> @gpu.GpuSurfaceSource {
     MetalLayer(p) => MetalLayer(p)
     SwapChainPanel(p) => WindowsSwapChainPanel(p)
     WindowsHwnd(inst, hwnd) => WindowsHwnd(inst, hwnd)
+    AndroidNativeWindow(w) => AndroidNativeWindow(w)
     Readback | DomCanvas(_) => Readback
   }
 }

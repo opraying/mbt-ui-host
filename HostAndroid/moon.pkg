@@ -23,6 +23,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
   "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
 }
 

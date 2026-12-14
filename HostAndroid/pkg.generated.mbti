@@ -5,6 +5,8 @@ import {
   "opraying/jni/AndroidApp",
   "opraying/jni/AndroidView",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/UiCanvas",
+  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
 }
@@ -42,6 +44,8 @@ pub fn px_to_dp(Int32, Double) -> Double
 
 pub fn register_default_plugins(AndroidSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
+pub fn register_gpu_view(AndroidSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_resize? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> Unit
+
 pub fn sanitize_density(Double) -> Double
 
 pub fn sf_symbol_to_glyph(StringView) -> String
@@ -53,6 +57,24 @@ pub let surface_slot : @UiHostCore.SurfaceSlot[AndroidSurface]
 // Errors
 
 // Types and methods
+pub struct AndroidCanvasText {
+  // private fields
+}
+pub fn AndroidCanvasText::new(max_runs? : Int32) -> Self
+pub impl @UiCanvas.CanvasTextRasterizer for AndroidCanvasText
+
+pub(all) struct AndroidGpuSurfaceEvent {
+  host_node_id : Int32
+  handle : Int32
+  width : Double
+  height : Double
+  pixel_width : Int32
+  pixel_height : Int32
+  scale : Double
+  format : @UiGpu.GpuPixelFormat
+  native_window : UInt64
+}
+
 pub struct AndroidSurface {
   // private fields
 }

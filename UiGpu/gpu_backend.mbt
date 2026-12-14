@@ -31,6 +31,8 @@ pub(all) enum GpuNativeSurface {
   SwapChainPanel(UInt64)
   /// `HINSTANCE`, `HWND`
   WindowsHwnd(UInt64, UInt64)
+  /// `ANativeWindow*` of an Android `SurfaceView`
+  AndroidNativeWindow(UInt64)
   /// The renderer returns pixels instead of presenting: they reach the
   /// view through `deliver_gpu_readback` (hosts without native GPU child
   /// surfaces, such as GTK 4, paint them themselves)
