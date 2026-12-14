@@ -560,7 +560,9 @@ pub fn WinUI3Surface::new(
     @Windows_Foundation.IPropertyValueStatics::iid(),
   )
   let pv = @Windows_Foundation.IPropertyValueStatics::query(pv_fac)
-  let icon_font = make_font_family("Segoe Fluent Icons")
+  // Segoe Fluent Icons ships with Windows 11 only; Windows 10 has the same
+  // codepoints in Segoe MDL2 Assets.
+  let icon_font = make_font_family("Segoe Fluent Icons, Segoe MDL2 Assets")
   let (dwrite_factory, dwrite_fonts) : (
     @Dwrite.IDWriteFactory?,
     @Dwrite.IDWriteFontCollection?,
