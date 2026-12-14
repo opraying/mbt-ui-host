@@ -5,6 +5,8 @@ pub fn register_canvas_view(
   surface : GtkSurface,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
+  // Canvas 2D measureText and canvas text alignment measure with Pango.
+  @UiCanvas.install_text_measurer(Some(gtk_canvas_text_advance))
   let spec = match surface.custom_views.get(@UiCanvas.CANVAS_VIEW_NAME) {
     Some(existing) => existing
     None => surface.make_gtk_canvas_spec()

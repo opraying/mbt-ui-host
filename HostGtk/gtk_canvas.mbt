@@ -126,6 +126,30 @@ fn gtk_canvas_set_paint(
 }
 
 ///|
+/// Scratch Cairo context for measuring outside a draw.
+let gtk_measure_cr : Ref[@Cairo.Context?] = { val: None, }
+
+///|
+/// Pango advance of `text` in the canvas text face (`UiCanvas` measurer).
+fn gtk_canvas_text_advance(
+  text : String,
+  font_size : Double,
+  weight : Int32,
+) -> Double {
+  let cr = match gtk_measure_cr.val {
+    Some(cr) => cr
+    None => {
+      let cr = @Cairo.Context::from_surface(
+        @Cairo.Surface::create_image(@Cairo.Format::A8, 4, 4),
+      )
+      gtk_measure_cr.val = Some(cr)
+      cr
+    }
+  }
+  gtk_canvas_text_width(cr, text, font_size, weight)
+}
+
+///|
 fn gtk_canvas_text_width(
   cr : @Cairo.Context,
   text : String,

@@ -87,11 +87,17 @@ pub fn estimate_text_advance(String, Double, weight? : Int32) -> Double
 
 pub fn flatten_path(ArrayView[PathVerb], tolerance? : Double) -> Array[(Array[Double], Bool)]
 
+pub fn has_text_measurer() -> Bool
+
+pub fn install_text_measurer(((String, Double, Int32) -> Double)?) -> Unit
+
 pub fn lower_draw_batch(Array[DrawBatchCmd]) -> Array[DrawBatchCmd]
 
 pub fn lower_fill_path(ArrayView[PathVerb], FillRule, CanvasPaint, Array[DrawBatchCmd]) -> Unit
 
 pub fn lower_stroke_path(ArrayView[PathVerb], StrokeStyle, CanvasPaint, Array[DrawBatchCmd]) -> Unit
+
+pub fn measure_text_advance(String, Double, weight? : Int32) -> Double
 
 pub fn path_monotone(ArrayView[Double], ArrayView[Double]) -> Array[PathVerb]
 

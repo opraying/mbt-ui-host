@@ -12,6 +12,8 @@ import {
 }
 
 // Values
+pub fn android_text_advance(String, Double, Int32) -> Double
+
 pub fn bind_activity_lifecycle(AndroidSurface, on_relayout~ : () -> Unit, on_dark_mode~ : (Bool) -> Unit, on_rtl~ : (Bool) -> Unit, on_safe_area~ : (@UiHostCore.Insets) -> Unit) -> (Bool, Bool, @UiHostCore.Insets)
 
 pub fn border_argb(dark? : Bool) -> Int32

@@ -333,6 +333,8 @@ pub fn register_canvas_view(
   surface : AppKitSurface,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
+  // Canvas 2D measureText and canvas text alignment measure with CoreText.
+  @UiCanvas.install_text_measurer(Some(@HostAppleCg.coretext_text_advance))
   let states : Map[Int32, AppKitCanvasState] = Map([])
   session.define_view(
     @UiCanvas.CANVAS_VIEW_NAME,

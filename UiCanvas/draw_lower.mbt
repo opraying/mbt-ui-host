@@ -489,6 +489,42 @@ pub fn estimate_text_advance(
 }
 
 ///|
+/// The process's text measurer: `(text, font_size, weight) -> advance` in
+/// DIPs, from the host's font engine (`install_text_measurer`).
+let text_measurer : Ref[((String, Double, Int32) -> Double)?] = { val: None, }
+
+///|
+/// Install (`Some`) or drop (`None`) the measurer `measure_text_advance`
+/// asks: a host passes its font engine (CoreText, DirectWrite, Pango,
+/// `Paint.measureText`, DOM `measureText`), so Canvas 2D `measureText` and
+/// text layout agree with what the host draws.
+pub fn install_text_measurer(
+  measurer : ((String, Double, Int32) -> Double)?,
+) -> Unit {
+  text_measurer.val = measurer
+}
+
+///|
+/// Whether a host measurer is installed (otherwise widths are estimates).
+pub fn has_text_measurer() -> Bool {
+  text_measurer.val is Some(_)
+}
+
+///|
+/// Advance of `text` at `font_size` DIPs and `weight`: the installed
+/// measurer, or `estimate_text_advance`.
+pub fn measure_text_advance(
+  text : String,
+  font_size : Double,
+  weight~ : Int32 = 400,
+) -> Double {
+  match text_measurer.val {
+    Some(m) => m(text, font_size, weight)
+    None => estimate_text_advance(text, font_size, weight~)
+  }
+}
+
+///|
 /// Left edge of a run of `width` anchored at `x` with `align`.
 pub fn text_align_left(align : TextAlign, x : Double, width : Double) -> Double {
   match align {

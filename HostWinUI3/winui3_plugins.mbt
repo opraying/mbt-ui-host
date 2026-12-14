@@ -5,6 +5,13 @@ pub fn register_canvas_view(
   surface : WinUI3Surface,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
+  // Canvas 2D measureText and canvas text alignment measure with
+  // DirectWrite (Segoe UI, the canvas text face).
+  @UiCanvas.install_text_measurer(
+    Some(fn(text, size, weight) {
+      surface.measure_text(text, size, weight, None, false).0
+    }),
+  )
   let spec = match surface.custom_views.get(@UiCanvas.CANVAS_VIEW_NAME) {
     Some(existing) => existing
     None => surface.make_winui3_canvas_spec()

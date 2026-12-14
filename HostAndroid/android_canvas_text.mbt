@@ -8,6 +8,36 @@
 /// coverage, at the run's quarter-pixel phase.
 
 ///|
+/// `Paint.measureText` advance of `text` in the canvas text face: the
+/// `UiCanvas` measurer Android installs with its canvas view.
+pub fn android_text_advance(
+  text : String,
+  font_size : Double,
+  weight : Int32,
+) -> Double {
+  if text == "" {
+    return 0.0
+  }
+  with_jni_frame(fn() {
+    let paint = @AndroidGraphics.Paint::new()
+    paint.set_anti_alias(true)
+    paint.set_text_size(
+      Float::from_double(if font_size > 0.0 { font_size } else { 14.0 }),
+    )
+    let face = if weight >= 600 {
+      @AndroidGraphics.Typeface::get_default_bold()
+    } else {
+      @AndroidGraphics.Typeface::get_default()
+    }
+    match face {
+      Some(tf) => ignore(paint.set_typeface(tf))
+      None => paint.set_fake_bold_text(weight >= 600)
+    }
+    paint.measure_text(text).to_double()
+  })
+}
+
+///|
 pub struct AndroidCanvasText {
   priv runs : @UiCanvas.CanvasRunTable
 }

@@ -714,6 +714,9 @@ fn AndroidSurface::make_android_switch_spec(
 /// untouched, so a host `define_view` (before or after) always wins. `color_well`
 /// is left to the portable `UiHostSession` fallback.
 fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
+  // Canvas 2D measureText and canvas text alignment measure with
+  // Paint.measureText.
+  @UiCanvas.install_text_measurer(Some(android_text_advance))
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_android_text_area_spec() }),
     ("radio", fn() { self.make_android_radio_spec() }),

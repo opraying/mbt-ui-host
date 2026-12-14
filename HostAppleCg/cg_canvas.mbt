@@ -155,6 +155,27 @@ fn apple_cg_text_line(
 }
 
 ///|
+/// CoreText advance of `text` in the font canvas text draws with: Apple
+/// hosts install it as `UiCanvas.install_text_measurer`.
+pub fn coretext_text_advance(
+  text : String,
+  font_size : Double,
+  weight : Int32,
+) -> Double {
+  if text == "" {
+    return 0.0
+  }
+  let sz = if font_size > 0.0 { font_size } else { 14.0 }
+  match
+    apple_cg_text_line(
+      text, sz, weight, 0.0, 0.0, 0.0, 1.0, default_apple_ct_font,
+    ) {
+    Some(entry) => entry.width
+    None => @UiCanvas.estimate_text_advance(text, sz, weight~)
+  }
+}
+
+///|
 fn apple_cg_draw_text_at(
   ctx : @CoreGraphics.CGContext,
   text : String,

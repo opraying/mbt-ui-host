@@ -261,14 +261,15 @@ fn plan_d2d_ops(cmds : Array[@UiCanvas.DrawBatchCmd]) -> Array[D2dOp] {
         if text != "" {
           sync_transform()
           let size = if font_size > 0.0 { font_size } else { 14.0 }
-          // DirectWrite measures at draw time; the plan anchors by estimate.
+          // Anchored with the installed measurer (DirectWrite once the
+          // canvas view is registered).
           let x = match align {
             Left => x
             _ =>
               @UiCanvas.text_align_left(
                 align,
                 x,
-                @UiCanvas.estimate_text_advance(text, size, weight~),
+                @UiCanvas.measure_text_advance(text, size, weight~),
               )
           }
           out.push(

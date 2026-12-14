@@ -475,8 +475,11 @@ fn[T : @UiCanvas.CanvasTextRasterizer] Planner::text(
   let x = match align {
     Left => x
     _ => {
-      // Shaped pen position of the last glyph plus its estimated advance.
+      // The host measurer when installed; otherwise the shaped pen
+      // position of the last glyph plus its estimated advance.
       let width = match glyphs.last() {
+        _ if @UiCanvas.has_text_measurer() =>
+          @UiCanvas.measure_text_advance(s, size, weight~)
         Some(last) => {
           let mut tail = ""
           for c in s {

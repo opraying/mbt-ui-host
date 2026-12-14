@@ -47,4 +47,5 @@ import {
   "opraying/js@0.2.3",
   "opraying/host-value@0.3.0",
   "opraying/webgpu@0.6.7",
+  "opraying/colors@0.4.3",
 }

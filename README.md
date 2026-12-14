@@ -18,6 +18,7 @@ Framework-agnostic retained UI host engine (`UiHostSession`) and platform backen
 | `opraying/ui-host/HostMotionCommon`, `HostMotionSampler` | `native+js` | Shared motion types and frame sampler over `opraying/motion` |
 | `opraying/ui-host/HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostMotionAndroid`, `HostMotionDom` | platform | Compositor motion bridges (`HostMotionDom` is `js`-only) |
 | `opraying/ui-host/UiCanvas`, `UiCanvasWebGPU`, `UiGpu`, `UiVideo`, `UiWebView` | `native+js` | HDB1 2D canvas batch protocol and extended view contracts |
+| `opraying/ui-host/UiCanvas2D` | `native+js` | Web Canvas 2D API (`Context2D`: CSS colors/fonts, transforms, paths, arcs, gradients, dashes, `measureText` from the host fonts) recording HDB1 |
 | `opraying/ui-host/HostWebGPU`, `HostWebGPUDom` | `native` / `js` | WebGPU surface backends |
 
 ## Usage

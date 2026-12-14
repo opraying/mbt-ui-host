@@ -207,6 +207,25 @@ extern "js" fn dom_canvas_text_js(
   #|}
 
 ///|
+/// Width of `text` in the font `dom_canvas_text_js` draws with.
+extern "js" fn dom_canvas_text_advance_js(
+  text : String,
+  size : Double,
+  weight : Int32,
+) -> Double =
+  #|(text, size, weight) => {
+  #|  const g = globalThis;
+  #|  if (!g.__uhMeasureCtx) {
+  #|    const cv = (typeof OffscreenCanvas === "function") ? new OffscreenCanvas(1, 1) : (typeof document !== "undefined" ? document.createElement("canvas") : null);
+  #|    g.__uhMeasureCtx = cv ? cv.getContext("2d") : null;
+  #|  }
+  #|  const c = g.__uhMeasureCtx;
+  #|  if (!c) return text.length * (size || 14) * 0.56;
+  #|  c.font = `${weight || 400} ${size || 14}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  #|  return c.measureText(text).width;
+  #|}
+
+///|
 /// Path verbs as a flat array: `[tag, coords...]*` with tags 0 move, 1 line,
 /// 2 quad, 3 cubic, 4 close.
 extern "js" fn dom_canvas_path_js(
@@ -715,6 +734,9 @@ pub fn register_canvas_view(
   surface : DomNativeSurface,
   session : @UiHost.UiHostSession[Int32],
 ) -> Unit {
+  // Canvas 2D measureText and canvas text alignment measure with the
+  // browser's measureText in the replay's font.
+  @UiCanvas.install_text_measurer(Some(dom_canvas_text_advance_js))
   let states : Map[Int32, DomCanvasState] = Map([])
   session.define_view(
     @UiCanvas.CANVAS_VIEW_NAME,
