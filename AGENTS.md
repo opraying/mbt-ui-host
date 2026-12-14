@@ -10,8 +10,9 @@
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
 | `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWin32/`, `HostWinUI3/`, `HostDom/` | Platform backends |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/` | Compositor bridges over `opraying/motion` |
-| `HostTesting/` | Headless host (`native+js`) |
+| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/`, `HostMotionWin32/` | Compositor bridges over `opraying/motion`; every platform facade attaches one |
+| `HostTesting/` | Headless host, input tapes, film / pixel diffs, craft audits (`native+js`) |
+| `HostAppKitTesting/` | AppKit film recorder (real offscreen frames on `HostTesting`); test-only helpers never live in a platform backend |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |
 | `docs/system-views.md` | System extended views (`ui:custom:radio`, …) per-backend support matrix and fallback contract |
 | `README.md`, `CHANGELOG.md` | Introduction and release notes. Design notes are in `mbt-platforms/mbt-ui-host/DESIGN.md` |
@@ -19,6 +20,8 @@
 ## Invariants
 
 - **No UI-framework dependency**: Do not import `opraying/ui` or `opraying/ui-kit`, and do not link a JS VM.
+- **Backends do not ship test code**: platform backends import `HostTesting` only `for "test"`; recorders and fixtures that need a real backend go in a `Host<Platform>Testing` package.
+- **CI runs every testable package**: a new package goes into `scripts/ci.sh` (`native_pkgs` and, when portable, the js list) in the same change.
 - **Core stays portable**: `UiHostCore`, `UiHost`, `UiGuest`, `HostTesting`, `HostMotionCommon`, and `HostMotionSampler` must pass both `--target native` and `--target js`.
 - **Motion is optional**: A host that supplies `HostMotionOps` writes the terminal value immediately. Interpolation stays in the backend.
 - **Single-process checking & loop bans**: Run `./scripts/ci.sh` once at the end. Do not loop `moon check` per package and do not delete `_build` as a first step.

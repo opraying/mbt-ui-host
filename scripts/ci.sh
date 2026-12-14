@@ -25,27 +25,42 @@ fi
 echo "==> [check] js (MBT_TARGET=js)"
 MBT_TARGET=js moon check --deny-warn --target js
 
+# Every package whose tests run on this machine's native target. The
+# Windows / Android hosts and their motion drivers test their pure logic
+# against stub FFI on any host; GTK needs the GTK libraries (Linux).
 native_pkgs=(
   UiHostCore
   UiHost
   UiGuest
+  UiCanvas
+  UiCanvasWebGPU
+  UiGpu
+  UiVideo
+  UiWebView
+  HostClock
   HostTesting
   HostMotionCommon
   HostMotionSampler
+  HostMotionGtk
   HostUIKit
   HostAndroid
+  HostMotionAndroid
   HostWin32
+  HostMotionWin32
+  HostWinUI3
+  HostMotionWinUI3
+  HostWebGPU
 )
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  native_pkgs+=(HostAppKit HostMotionAppKit HostMotionUIKit)
+  native_pkgs+=(HostAppleCg HostAppKit HostAppKitTesting HostMotionAppKit HostMotionUIKit)
 else
-  native_pkgs+=(HostGtk HostMotionGtk)
+  native_pkgs+=(HostGtk)
 fi
 
 echo "==> [test] native debug"
 MBT_TARGET=macos moon test --target native "${native_pkgs[@]}"
 
 echo "==> [test] js debug"
-MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest HostTesting HostDom HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler
+MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest UiCanvas UiCanvasWebGPU UiGpu HostClock HostTesting HostDom HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler
 
 echo "ui-host ci: PASS"

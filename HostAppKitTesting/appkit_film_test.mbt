@@ -26,7 +26,11 @@ test "AppKitFilmRecorder captures headless AppKit frames, computes RGBA diffs, a
   session.end_batch()
 
   let out_dir = "/tmp/host_appkit_film_test"
-  let film = @HostAppKit.AppKitFilmRecorder::new(surface, session, out_dir~)
+  let film = @HostAppKitTesting.AppKitFilmRecorder::new(
+    surface,
+    session,
+    out_dir~,
+  )
 
   let f0 = film.capture_frame("initial-light", dt_ms=0.0).unwrap()
   assert_eq(f0.index, 0)

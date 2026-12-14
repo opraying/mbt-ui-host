@@ -1,11 +1,11 @@
 ///|
-/// Real macOS AppKit offscreen film recorder pairing `AppKitSurface`,
+/// Real macOS AppKit offscreen film recorder pairing `@HostAppKit.AppKitSurface`,
 /// `UiHostSession[Int32]`, and `@HostTesting.FilmRecorder[Int32]` to capture
 /// Retina PNG frames (`frame_000.png..frame_00N.png`), compute real consecutive
 /// RGBA pixel diffs (`diff_rgba_frames_resized` / `count_non_uniform_rgba`),
 /// run UI craft + layout parity gates, and emit `<out_dir>/film_report.json`.
 pub struct AppKitFilmRecorder {
-  priv surface : AppKitSurface
+  priv surface : @HostAppKit.AppKitSurface
   priv session : @UiHost.UiHostSession[Int32]
   priv recorder : @HostTesting.FilmRecorder[Int32]
   priv out_dir : String
@@ -38,7 +38,7 @@ fn ensure_film_dir(dir : String) -> Unit {
 
 ///|
 pub fn AppKitFilmRecorder::new(
-  surface : AppKitSurface,
+  surface : @HostAppKit.AppKitSurface,
   session : @UiHost.UiHostSession[Int32],
   out_dir~ : String = "/tmp/appkit_film_out",
   include_layout_audit~ : Bool = false,
@@ -76,25 +76,10 @@ pub fn AppKitFilmRecorder::resize(
 fn AppKitFilmRecorder::capture_rgba(
   self : AppKitFilmRecorder,
 ) -> (Int32, Int32, Bytes)? {
-  let content = match self.surface.window {
-    Some(win) =>
-      match win.content_view() {
-        Some(cv) => cv
-        None => self.surface.root_view
-      }
-    None => self.surface.root_view
+  match self.surface.capture_frame_rgba() {
+    Ok((w, h, _scale, rgba)) if w > 0 && h > 0 => Some((w, h, rgba))
+    _ => None
   }
-  content.layout_subtree_if_needed()
-  let bounds = content.bounds()
-  if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
-    return None
-  }
-  guard content.bitmap_image_rep_for_caching_display_in_rect(bounds)
-    is Some(rep) else {
-    return None
-  }
-  content.cache_display_in_rect(bounds, to_bitmap_image_rep=rep)
-  rep.to_rgba_bytes()
 }
 
 ///|
@@ -142,7 +127,7 @@ pub fn AppKitFilmRecorder::capture_frame(
   self.prev_px_w = px_w
   self.prev_px_h = px_h
 
-  let (vp_w, vp_h, _) = self.surface.viewport_size()
+  let (vp_w, vp_h, _) = (self.surface.host_ops().viewport_size)()
   let frame = self.recorder.capture(
     dt_ms~,
     advance_session=false,
