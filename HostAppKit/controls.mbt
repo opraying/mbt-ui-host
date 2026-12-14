@@ -672,7 +672,8 @@ fn make_interactive_flipped_view(
         })
         |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_magnify(view, ev) {
+          if !dispatch_view_input_magnify(view, ev) &&
+            !dispatch_view_magnify(view, ev) {
             if interactive_view_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),
@@ -684,7 +685,8 @@ fn make_interactive_flipped_view(
         })
         |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_cmd_wheel(view, ev) {
+          if !dispatch_view_input_wheel(view, ev) &&
+            !dispatch_view_cmd_wheel(view, ev) {
             if interactive_view_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),
@@ -695,6 +697,11 @@ fn make_interactive_flipped_view(
           }
         })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
+          dispatch_view_input_mouse(
+            @AppKit.NSView::from_object(r.as_object()),
+            ev,
+            0,
+          )
           if !dispatch_interactive_mouse(
               @AppKit.NSView::from_object(r.as_object()),
               ev,
@@ -710,6 +717,11 @@ fn make_interactive_flipped_view(
           }
         })
         |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
+          dispatch_view_input_mouse(
+            @AppKit.NSView::from_object(r.as_object()),
+            ev,
+            1,
+          )
           if !dispatch_interactive_mouse(
               @AppKit.NSView::from_object(r.as_object()),
               ev,
@@ -725,6 +737,11 @@ fn make_interactive_flipped_view(
           }
         })
         |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
+          dispatch_view_input_mouse(
+            @AppKit.NSView::from_object(r.as_object()),
+            ev,
+            2,
+          )
           if !dispatch_interactive_mouse(
               @AppKit.NSView::from_object(r.as_object()),
               ev,
@@ -745,6 +762,13 @@ fn make_interactive_flipped_view(
           )
         })
         |> @AppKit.NSResponder::on_key_down(fn(r, ev) {
+          if dispatch_view_input_key(
+              @AppKit.NSView::from_object(r.as_object()),
+              ev,
+              true,
+            ) {
+            return
+          }
           let kc = ev.key_code()
           let chars = ev.characters_ignoring_modifiers().unwrap_or("")
           if (
@@ -766,6 +790,62 @@ fn make_interactive_flipped_view(
               Some(ev.as_object()),
             )
           }
+        })
+        |> @AppKit.NSResponder::on_key_up(fn(r, ev) {
+          if !dispatch_view_input_key(
+              @AppKit.NSView::from_object(r.as_object()),
+              ev,
+              false,
+            ) {
+            if interactive_view_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "keyUp:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_accepts_first_responder(fn(r) {
+          if view_accepts_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+            ) {
+            true
+          } else {
+            match interactive_view_decl.val {
+              Some(cls) =>
+                cls.call_super_bool(r.as_object(), "acceptsFirstResponder")
+              None => false
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_become_first_responder(fn(r) {
+          let ok = match interactive_view_decl.val {
+            Some(cls) =>
+              cls.call_super_bool(r.as_object(), "becomeFirstResponder")
+            None => true
+          }
+          if ok {
+            dispatch_view_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+              true,
+            )
+          }
+          ok
+        })
+        |> @AppKit.NSResponder::on_resign_first_responder(fn(r) {
+          let ok = match interactive_view_decl.val {
+            Some(cls) =>
+              cls.call_super_bool(r.as_object(), "resignFirstResponder")
+            None => true
+          }
+          if ok {
+            dispatch_view_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+              false,
+            )
+          }
+          ok
         })
       interactive_view_decl.val = Some(d)
       d
@@ -920,7 +1000,8 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         })
         |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_magnify(view, ev) {
+          if !dispatch_view_input_magnify(view, ev) &&
+            !dispatch_view_magnify(view, ev) {
             if flipped_container_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),
@@ -932,7 +1013,8 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         })
         |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_cmd_wheel(view, ev) {
+          if !dispatch_view_input_wheel(view, ev) &&
+            !dispatch_view_cmd_wheel(view, ev) {
             if flipped_container_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),
@@ -944,6 +1026,7 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         })
         |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
+          dispatch_view_input_mouse(view, ev, 0)
           if !handle_window_drag_event(view, ev) &&
             !dispatch_container_pan_mouse(view, ev, 0) {
             if flipped_container_decl.val is Some(cls) {
@@ -957,6 +1040,7 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         })
         |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
+          dispatch_view_input_mouse(view, ev, 1)
           if !dispatch_container_pan_mouse(view, ev, 1) {
             if flipped_container_decl.val is Some(cls) {
               cls.call_super_void_id(
@@ -969,6 +1053,7 @@ fn make_flipped_container_view() -> @AppKit.NSView {
         })
         |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
+          dispatch_view_input_mouse(view, ev, 2)
           if !dispatch_container_pan_mouse(view, ev, 2) {
             if flipped_container_decl.val is Some(cls) {
               cls.call_super_void_id(
@@ -978,6 +1063,77 @@ fn make_flipped_container_view() -> @AppKit.NSView {
               )
             }
           }
+        })
+        |> @AppKit.NSResponder::on_key_down(fn(r, ev) {
+          if !dispatch_view_input_key(
+              @AppKit.NSView::from_object(r.as_object()),
+              ev,
+              true,
+            ) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "keyDown:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_key_up(fn(r, ev) {
+          if !dispatch_view_input_key(
+              @AppKit.NSView::from_object(r.as_object()),
+              ev,
+              false,
+            ) {
+            if flipped_container_decl.val is Some(cls) {
+              cls.call_super_void_id(
+                r.as_object(),
+                "keyUp:",
+                Some(ev.as_object()),
+              )
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_accepts_first_responder(fn(r) {
+          if view_accepts_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+            ) {
+            true
+          } else {
+            match flipped_container_decl.val {
+              Some(cls) =>
+                cls.call_super_bool(r.as_object(), "acceptsFirstResponder")
+              None => false
+            }
+          }
+        })
+        |> @AppKit.NSResponder::on_become_first_responder(fn(r) {
+          let ok = match flipped_container_decl.val {
+            Some(cls) =>
+              cls.call_super_bool(r.as_object(), "becomeFirstResponder")
+            None => true
+          }
+          if ok {
+            dispatch_view_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+              true,
+            )
+          }
+          ok
+        })
+        |> @AppKit.NSResponder::on_resign_first_responder(fn(r) {
+          let ok = match flipped_container_decl.val {
+            Some(cls) =>
+              cls.call_super_bool(r.as_object(), "resignFirstResponder")
+            None => true
+          }
+          if ok {
+            dispatch_view_input_focus(
+              @AppKit.NSView::from_object(r.as_object()),
+              false,
+            )
+          }
+          ok
         })
       flipped_container_decl.val = Some(d)
       d

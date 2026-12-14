@@ -1134,6 +1134,11 @@ fn AppKitSurface::set_prop_on_node(
           node.aria_selected = raw
           self.sync_node_accessibility(node)
         }
+      } else if ck == "input_wheel" {
+        match @UiHostCore.WheelCapture::from_token(raw) {
+          Some(w) => set_view_input_wheel(node.view, w)
+          None => ()
+        }
       } else if ck == "cursor" {
         node.prop_cursor_mode = @UiHostCore.parse_cursor_mode(raw)
         sync_appkit_cursor(node)
@@ -1146,6 +1151,20 @@ fn AppKitSurface::set_prop_on_node(
         set_view_window_drag(node.view, b)
       } else if ck == "__secure" {
         self.swap_text_field_secure(node, b)
+      } else if ck == "input_enabled" {
+        if b {
+          set_view_input_handler(
+            node.view,
+            Some(fn(ev) {
+              match self.nodes.get(node_id) {
+                Some(n) => if !n.disabled { self.emit_event(node_id, ev) }
+                None => ()
+              }
+            }),
+          )
+        } else {
+          set_view_input_handler(node.view, None)
+        }
       } else if ck == "zoom_enabled" {
         node.zoom_enabled = b
         let zview = if node.kind == Scroll {

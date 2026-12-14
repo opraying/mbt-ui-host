@@ -249,6 +249,7 @@ pub struct AppKitSurface {
   priv mut occluded : Bool
   priv mut active_live_scrolls : Int32
   priv hovered_nodes : Map[Int32, Bool]
+  priv synth_clock : Ref[Double]
   priv mut key_view_loop_dirty : Bool
   priv key_view_loop_members : Array[Int32]
   priv dirty_ax_buttons : Array[Int32]
@@ -510,6 +511,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     occluded: false,
     active_live_scrolls: 0,
     hovered_nodes: Map([]),
+    synth_clock: Ref(0.0),
     key_view_loop_dirty: false,
     key_view_loop_members: [],
     dirty_ax_buttons: [],
@@ -579,6 +581,7 @@ pub fn AppKitSurface::new_headless(
     occluded: false,
     active_live_scrolls: 0,
     hovered_nodes: Map([]),
+    synth_clock: Ref(0.0),
     key_view_loop_dirty: false,
     key_view_loop_members: [],
     dirty_ax_buttons: [],

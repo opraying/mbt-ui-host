@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/json",
   "opraying/objc2/AVFoundation",
   "opraying/objc2/AppKit",
+  "opraying/objc2/CoreFoundation",
   "opraying/objc2/CoreGraphics",
   "opraying/objc2/IOSurface",
   "opraying/objc2/Metal",
@@ -147,6 +148,7 @@ pub fn AppKitSurface::define_view(Self, String, @UiHostCore.HostCustomViewSpec[I
 pub fn AppKitSurface::dismiss_testid(Self, String) -> Bool
 pub fn AppKitSurface::dispatch_event(Self, Int32, @UiHostCore.HostEvent) -> Unit
 pub fn AppKitSurface::dispatch_window_event(Self, @UiHostCore.WindowKey, Int32, @UiHostCore.HostEvent) -> Bool
+pub fn AppKitSurface::drag_testid(Self, String, (Double, Double), (Double, Double), steps? : Int32, mods? : @UiHostCore.InputModifiers) -> Bool
 pub fn AppKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
 pub fn AppKitSurface::has_custom_view(Self, String) -> Bool
@@ -166,7 +168,10 @@ pub fn AppKitSurface::register_view(Self, @AppKit.NSView) -> Int32
 pub fn AppKitSurface::root_nsview(Self) -> @AppKit.NSView
 pub fn AppKitSurface::scroll_testid(Self, String, Double, Double) -> Bool
 pub fn AppKitSurface::select_testid(Self, String, String) -> Bool
+pub fn AppKitSurface::send_key(Self, String, mods? : @UiHostCore.InputModifiers) -> Bool
+pub fn AppKitSurface::send_mouse_testid(Self, String, WindowMouse, Double, Double, mods? : @UiHostCore.InputModifiers, clicks? : Int32) -> Bool
 pub fn AppKitSurface::send_to_back(Self, Int32) -> Unit
+pub fn AppKitSurface::send_wheel_testid(Self, String, Double, Double, Double, Double, mods? : @UiHostCore.InputModifiers) -> Bool
 pub fn AppKitSurface::set_appearance(Self, Bool?) -> Unit
 pub fn AppKitSurface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn AppKitSurface::set_num_testid(Self, String, Double) -> Bool
@@ -182,6 +187,7 @@ pub fn AppKitSurface::vibrate_count(Self) -> Int32
 pub fn AppKitSurface::view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::window(Self) -> @AppKit.NSWindow
 pub fn AppKitSurface::window_key(Self) -> @UiHostCore.WindowKey
+pub fn AppKitSurface::window_point_in_testid(Self, String, Double, Double) -> @CoreFoundation.CGPoint?
 pub fn AppKitSurface::zoom_node(Self, Int32, @UiHostCore.ZoomGesture) -> Bool
 pub fn AppKitSurface::zoom_testid(Self, String, @UiHostCore.ZoomGesture) -> Bool
 pub impl @UiHostCore.NativeViewHost for AppKitSurface
@@ -217,6 +223,14 @@ pub(all) enum WindowLevel {
   Normal
   Floating
   Status
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowMouse {
+  Move
+  Down
+  Drag
+  Up
 }
 
 #derive(Eq, @debug.Debug)
