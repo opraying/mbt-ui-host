@@ -292,6 +292,7 @@ const DOM_THEME_CSS_BODY : String =
   #|.uin-row-button { display: flex; flex-direction: row; align-items: center; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
   #|.uin-row-button:hover:not(:disabled) { background: var(--uin-control-hover); }
   #|.uin-row-button-selected { background: var(--uin-bg-selected); }
+  #|.uin-hstack > .uin-row-button { width: auto; }
   #|.uin-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
   #|.uin-checkbox input { accent-color: var(--uin-accent); }
   #|.uin-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }

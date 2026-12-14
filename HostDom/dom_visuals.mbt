@@ -229,7 +229,7 @@ fn DomNativeSurface::apply_visuals(
         style,
         "fontFamily",
         match visuals.text.font_family {
-          Some(f) if !f.is_empty() => f
+          Some(f) if !f.is_empty() => dom_css_font_family(f)
           _ => ""
         },
       )
@@ -324,5 +324,19 @@ fn DomNativeSurface::apply_visuals(
         }
       }
     }
+  }
+}
+
+///|
+/// CSS for a font family: the generic families every host understands
+/// (`sans`, `system`, `mono`, `serif`, `rounded`) become the theme's
+/// stacks; anything else is a font name.
+fn dom_css_font_family(family : String) -> String {
+  match family {
+    "sans" | "system" => "var(--uin-font-sans)"
+    "mono" => "var(--uin-font-mono)"
+    "serif" => "ui-serif, Georgia, serif"
+    "rounded" => "ui-rounded, var(--uin-font-sans)"
+    f => f
   }
 }

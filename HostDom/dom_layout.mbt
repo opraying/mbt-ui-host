@@ -126,6 +126,9 @@ fn DomNativeSurface::apply_layout(
     Some(st) => {
       let disp = match st.display {
         DisplayNone => "none"
+        // A z-stack keeps its one-cell grid (`.uin-zstack`): as a flex box
+        // its layers would line up instead of stacking.
+        Flex if node.kind == ZStack => "grid"
         Flex => "flex"
         Grid => "grid"
         Block | FlowRoot => "block"
