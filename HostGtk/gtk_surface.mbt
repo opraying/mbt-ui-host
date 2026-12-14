@@ -79,6 +79,14 @@ priv struct GtkNode {
   click_subs : Array[@LinuxRuntime.Subscription]
   mut drag_ctrl : @Gtk.GestureDrag?
   drag_subs : Array[@LinuxRuntime.Subscription]
+  /// `input_enabled` (`gtk_input.mbt`).
+  mut input_enabled : Bool
+  mut input_wheel : @UiHostCore.WheelCapture
+  mut input : @UiHostCore.InputStream?
+  input_ctrls : Array[@Gtk.EventController]
+  input_subs : Array[@LinuxRuntime.Subscription]
+  mut input_last_x : Double
+  mut input_last_y : Double
   variant_classes : Array[String]
   mut testid : String
   // Motion presentation layer (`gtk_presentation.mbt`): sampled values
@@ -276,6 +284,13 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     click_subs: [],
     drag_ctrl: None,
     drag_subs: [],
+    input_enabled: false,
+    input_wheel: Horizontal,
+    input: None,
+    input_ctrls: [],
+    input_subs: [],
+    input_last_x: 0.0,
+    input_last_y: 0.0,
     variant_classes: [],
     testid: "",
     model_opacity: 1.0,

@@ -492,6 +492,28 @@ fn GtkSurface::apply_prop_to_node(
     | ScrollOffsetY(_)
     | ClassName(_)
     | Chrome(_) => ()
+    CustomProp("input_enabled", Bool(en)) => {
+      node.input_enabled = en
+      sync_gtk_input_controllers(node)
+    }
+    CustomProp("input_wheel", Str(raw)) => {
+      node.input_wheel = @UiHostCore.WheelCapture::from_token(raw).unwrap_or(
+        Horizontal,
+      )
+      match node.input {
+        Some(s) => s.set_wheel_capture(node.input_wheel)
+        None => ()
+      }
+    }
+    CustomProp("cursor", Str(raw)) =>
+      node
+      .outer_widget()
+      .set_cursor_from_name(
+        match @UiHostCore.parse_cursor_mode(raw) {
+          Some(cm) => Some(cm.to_css())
+          None => None
+        },
+      )
     CustomProp(key, val) =>
       // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
       if key == "__secure" && val is Bool(secure) {
@@ -717,6 +739,7 @@ fn sync_gtk_tracked_controllers(node : GtkNode) -> Unit {
 ///|
 fn cleanup_gtk_node_tracked_and_css(node : GtkNode) -> Unit {
   let w = node.outer_widget()
+  gtk_input_teardown(node)
   match node.font_css_provider {
     Some(prov) => {
       @Gtk.StyleContext::remove_provider_for_display(w.display(), prov)
