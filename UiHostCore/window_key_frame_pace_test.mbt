@@ -98,3 +98,33 @@ test "FramePace integer divisor, tick-quantized wake delay, and FrameLateGate ch
   assert_false(stale_ran)
   assert_eq(gate.late_rejected_count(), 1L)
 }
+
+///|
+test "FrameLateGate keeps a frame requested from inside the step" {
+  let gate = @UiHostCore.FrameLateGate::new()
+  let tok1 = gate.request_next().unwrap()
+  // The step reports no more work, but something it ran (a flush arming a
+  // transition) requested the next frame re-entrantly.
+  let mut inner : UInt32? = None
+  assert_false(
+    gate.on_frame(tok1, fn() {
+      inner = gate.request_next()
+      false
+    }),
+  )
+  assert_true(inner is Some(_))
+  assert_true(gate.is_running())
+  assert_true(gate.is_scheduled())
+  assert_eq(gate.broken_count(), 0L)
+  // That frame runs, and once it is done the gate is idle and restartable.
+  let mut ran = false
+  assert_false(
+    gate.on_frame(inner.unwrap(), fn() {
+      ran = true
+      false
+    }),
+  )
+  assert_true(ran)
+  assert_false(gate.is_scheduled())
+  assert_true(gate.request_next() is Some(_))
+}

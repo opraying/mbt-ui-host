@@ -225,7 +225,10 @@ pub fn FrameLateGate::request_next(self : FrameLateGate) -> UInt32? {
 ///
 /// Otherwise invokes `step() -> want_next`: if `want_next == false`, breaks the
 /// chain immediately and returns `false`; if `want_next == true`, returns `true`
-/// so the caller may schedule the next frame.
+/// so the caller may schedule the next frame. When `step` itself requested the
+/// next frame (re-entrant `request_next`, e.g. a flush inside the frame armed a
+/// new transition), that request carries the chain on: returns `false` (the
+/// frame is already scheduled) without breaking it, so its callback still runs.
 pub fn FrameLateGate::on_frame(
   self : FrameLateGate,
   token : UInt32,
@@ -240,6 +243,12 @@ pub fn FrameLateGate::on_frame(
   let want_next = step()
   // If `step()` re-entrantly called `break_chain()`, keep the chain broken.
   if !self.running || self.gen != gen_before {
+    return false
+  }
+  // A re-entrant `request_next` already scheduled the next frame: breaking
+  // the chain here would strand that token (pending forever, every later
+  // `request_next` coalesced into it, the loop never restarting).
+  if self.pending_token is Some(_) {
     return false
   }
   if !want_next {
