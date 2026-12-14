@@ -208,7 +208,7 @@ fn GtkSurface::apply_prop_to_node(
             area.set_content_width(16)
             area.set_content_height(16)
           }
-        _ => ()
+        _ => gtk_apply_font_size(node, id, sz)
       }
     FontWeight(w) =>
       node.weight_class = replace_css_class(
@@ -717,6 +717,13 @@ fn sync_gtk_tracked_controllers(node : GtkNode) -> Unit {
 ///|
 fn cleanup_gtk_node_tracked_and_css(node : GtkNode) -> Unit {
   let w = node.outer_widget()
+  match node.font_css_provider {
+    Some(prov) => {
+      @Gtk.StyleContext::remove_provider_for_display(w.display(), prov)
+      node.font_css_provider = None
+    }
+    None => ()
+  }
   for sub in node.motion_subs {
     sub.cancel()
   }
@@ -956,5 +963,31 @@ fn GtkSurface::set_listener(
   match self.nodes.get(id) {
     Some(node) => node.listener = listener
     None => ()
+  }
+}
+
+///|
+/// `FontSize` on a text widget: its own CSS rule (`.uin-fs-<id>`), apart
+/// from the visuals rule, so either can change without the other.
+fn gtk_apply_font_size(node : GtkNode, id : Int32, size : Double) -> Unit {
+  let w = node.outer_widget()
+  let cls = "uin-fs-\{id}"
+  let rule = if size > 0.0 { ".\{cls} { font-size: \{size}px; }" } else { "" }
+  match node.font_css_provider {
+    Some(prov) => prov.load_from_string(rule)
+    None => {
+      if rule.is_empty() {
+        return
+      }
+      let prov = @Gtk.CssProvider::new()
+      @Gtk.StyleContext::add_provider_for_display(
+        w.display(),
+        prov,
+        @Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION.reinterpret_as_uint() + 1U,
+      )
+      w.add_css_class(cls)
+      prov.load_from_string(rule)
+      node.font_css_provider = Some(prov)
+    }
   }
 }

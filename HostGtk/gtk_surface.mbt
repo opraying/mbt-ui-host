@@ -63,6 +63,7 @@ priv struct GtkNode {
   mut color_class : String?
   mut visual_css_class : String?
   mut node_css_provider : @Gtk.CssProvider?
+  mut font_css_provider : @Gtk.CssProvider?
   mut last_visual_css : String
   mut hover_enabled : Bool
   mut pan_enabled : Bool
@@ -259,6 +260,7 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     color_class: None,
     visual_css_class: None,
     node_css_provider: None,
+    font_css_provider: None,
     last_visual_css: "",
     hover_enabled: false,
     pan_enabled: false,
