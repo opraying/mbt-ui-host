@@ -332,6 +332,8 @@ pub fn UIKitMotion::attach(
     enter_anims: 0,
     retire_anims: 0,
   }
+  host.backend.set_scheduler(Some(ca_schedule_after))
+  host.mirror_backend.set_scheduler(Some(ca_schedule_after))
   surface.set_motion_ops(Some(host.motion_ops()))
   host
 }
@@ -547,5 +549,17 @@ pub fn UIKitMotion::motion_ops(
         self.mirror_clock_origin,
       )
     },
+  )
+}
+
+///|
+/// One-shot main-run-loop timer for `CABackend::set_scheduler`.
+fn ca_schedule_after(delay_sec : Double, cb : () -> Unit) -> Unit {
+  ignore(
+    @Foundation.NSTimer::scheduled_timer_with_time_interval_repeats(
+      delay_sec.max(0.0),
+      false,
+      block=fn(_t) { cb() },
+    ),
   )
 }
