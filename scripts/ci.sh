@@ -6,6 +6,7 @@ source "${REPO_ROOT}/scripts/setup-env.sh"
 cd "${REPO_ROOT}"
 
 ./scripts/check-fmt.sh
+./scripts/check-canvas-coverage.sh
 
 echo "==> [check] native (MBT_TARGET=macos)"
 MBT_TARGET=macos moon check --deny-warn --target native
