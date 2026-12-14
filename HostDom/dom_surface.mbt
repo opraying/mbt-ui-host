@@ -895,6 +895,24 @@ pub fn DomNativeSurface::node_by_testid(
 }
 
 ///|
+/// Force the light (`Some(false)`) or dark (`Some(true)`) scheme on this
+/// surface, or follow the browser (`None`); the same call as
+/// `AppKitSurface::set_appearance`, `UIKitSurface::set_appearance` and
+/// `GtkSurface::set_appearance`.
+pub fn DomNativeSurface::set_appearance(
+  self : DomNativeSurface,
+  dark : Bool?,
+) -> Unit {
+  self.set_theme(
+    match dark {
+      Some(true) => "dark"
+      Some(false) => "light"
+      None => "system"
+    },
+  )
+}
+
+///|
 /// Override the active CSS theme on this surface (`"light"`, `"dark"`, or `"system"`).
 pub fn DomNativeSurface::set_theme(
   self : DomNativeSurface,

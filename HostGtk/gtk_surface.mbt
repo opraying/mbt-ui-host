@@ -708,6 +708,23 @@ pub fn GtkSurface::attach_device_hub(
 }
 
 ///|
+/// Force the light (`Some(false)`) or dark (`Some(true)`) scheme for this
+/// surface's GTK chrome, or go back to the theme's default (`None`); the
+/// same call as `AppKitSurface::set_appearance` and
+/// `UIKitSurface::set_appearance`. An attached device hub follows.
+pub fn GtkSurface::set_appearance(self : GtkSurface, dark : Bool?) -> Unit {
+  self.apply_color_scheme(if dark == Some(true) { Dark } else { Light })
+  match self.device_hub {
+    Some(hub) =>
+      match dark {
+        Some(d) => hub.set_color_scheme(if d { Dark } else { Light })
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
 /// Point GTK's `gtk-application-prefer-dark-theme` at `scheme` (no-op when
 /// it already matches; the resulting settings notification feeds the same
 /// scheme back into the hub, which ignores it).
