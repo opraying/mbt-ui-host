@@ -36,6 +36,23 @@ priv struct AppKitCanvasState {
   mut renderer_label : String
   mut last_ms : Double
   mut batch_error : String
+  /// `damage` prop of the current batch
+  mut damage : @UiCanvas.CanvasDamage?
+  /// Frame on screen (from its `damage` prop), its image and pixel size:
+  /// a later frame based on it repaints only its damage rect.
+  mut shown_frame : Int64?
+  mut shown_image : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]?
+  mut shown_px : (Int32, Int32)
+}
+
+///|
+fn appkit_canvas_forget_shown(st : AppKitCanvasState) -> Unit {
+  match st.shown_image {
+    Some(img) => img.release()
+    None => ()
+  }
+  st.shown_image = None
+  st.shown_frame = None
 }
 
 ///|
@@ -135,6 +152,10 @@ fn AppKitCanvasState::new(view : @AppKit.NSView) -> AppKitCanvasState {
     renderer_label: "CoreGraphics",
     last_ms: 0.0,
     batch_error: "",
+    damage: None,
+    shown_frame: None,
+    shown_image: None,
+    shown_px: (0, 0),
   }
 }
 
@@ -179,6 +200,7 @@ fn appkit_canvas_ensure_layer(
 
 ///|
 fn appkit_canvas_clear_layer(st : AppKitCanvasState) -> Unit {
+  appkit_canvas_forget_shown(st)
   match st.content_layer {
     Some(cl) =>
       @QuartzCore.CATransaction::without_actions(fn() { cl.set_contents(None) })
@@ -214,9 +236,22 @@ fn appkit_canvas_paint(
     }
   }
   match (st.batch, via_batch) {
-    (Some(_), Some(executed)) => ops = executed
-    (Some(hdb1), None) =>
-      match render_hdb1_to_cg_image(pw, ph, hdb1, scale~) {
+    (Some(_), Some(executed)) => {
+      appkit_canvas_forget_shown(st)
+      ops = executed
+    }
+    (Some(hdb1), None) => {
+      let px = (
+        (pw.to_double() * scale).round().to_int().max(1),
+        (ph.to_double() * scale).round().to_int().max(1),
+      )
+      let repaint = match (st.damage, st.shown_image) {
+        (Some(d), Some(_)) if st.shown_px == px =>
+          d.repaint_rect(st.shown_frame, scale, px.0, px.1)
+        _ => None
+      }
+      let base = if repaint is Some(_) { st.shown_image } else { None }
+      match render_hdb1_to_cg_image(pw, ph, hdb1, scale~, base~, repaint~) {
         Some((executed, cg)) => {
           st.renderer_label = "CoreGraphics"
           ops = executed
@@ -229,13 +264,24 @@ fn appkit_canvas_paint(
               })
             None => ()
           }
-          cg.release()
+          // Kept as the base of a next frame that repaints only part of it.
+          appkit_canvas_forget_shown(st)
+          match st.damage {
+            Some(d) => {
+              st.shown_image = Some(cg)
+              st.shown_frame = Some(d.frame)
+              st.shown_px = px
+            }
+            None => cg.release()
+          }
         }
         None => appkit_canvas_clear_layer(st)
       }
+    }
     (None, _) =>
       match st.rgba {
         Some(bytes) => {
+          appkit_canvas_forget_shown(st)
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
           let rh = if st.rgba_h > 0 { st.rgba_h } else { ph }
           match
@@ -354,6 +400,8 @@ pub fn register_canvas_view(
             st.last_ops = 0
             st.dirty = true
           }
+          CustomProp(key, Str(s)) if key == @UiCanvas.CANVAS_DAMAGE_PROP =>
+            st.damage = @UiCanvas.canvas_damage_decode(s)
           _ => ()
         }
       },
@@ -364,6 +412,7 @@ pub fn register_canvas_view(
             st.batch = None
             st.dirty = true
           }
+          k if k == @UiCanvas.CANVAS_DAMAGE_PROP => st.damage = None
           "rgba" => {
             st.rgba = None
             st.dirty = true

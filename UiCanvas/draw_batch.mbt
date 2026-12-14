@@ -77,6 +77,15 @@ pub const DRAW_BATCH_OP_DRAW_TEXT : Byte = b'\x18'
 pub const DRAW_BATCH_OP_DRAW_BITMAP_RGBA : Byte = b'\x19'
 
 ///|
+pub const DRAW_BATCH_OP_FILL_PATH : Byte = b'\x1A'
+
+///|
+pub const DRAW_BATCH_OP_STROKE_PATH : Byte = b'\x1B'
+
+///|
+pub const DRAW_BATCH_OP_FILL_BAND : Byte = b'\x1C'
+
+///|
 #derive(Eq, Debug)
 pub(all) enum DrawBatchCmd {
   Save
@@ -152,12 +161,14 @@ pub(all) enum DrawBatchCmd {
     Bool,
     Bool,
   )
+  /// `(text, x, baseline_y, font_size, weight, align, r, g, b, a)`.
   DrawText(
     String,
     Double,
     Double,
     Double,
     Int32,
+    TextAlign,
     Double,
     Double,
     Double,
@@ -174,6 +185,13 @@ pub(all) enum DrawBatchCmd {
     Double,
     Bool,
   )
+  /// Fill a path (sub-paths close implicitly).
+  FillPath(Array[PathVerb], FillRule, CanvasPaint)
+  /// Stroke a path.
+  StrokePath(Array[PathVerb], StrokeStyle, CanvasPaint)
+  /// `(x0, dx, tops, bots, paint)`: fill the region between two
+  /// piecewise-linear curves sampled at `x0 + i * dx` (see `band_path`).
+  FillBand(Double, Double, Array[Double], Array[Double], CanvasPaint)
 }
 
 ///|
@@ -684,6 +702,7 @@ pub fn DrawBatchBuilder::draw_text(
   b : Double,
   a~ : Double = 1.0,
   font_weight~ : Int32 = 400,
+  align~ : TextAlign = Left,
 ) -> Unit {
   self.buf.push(DRAW_BATCH_OP_DRAW_TEXT)
   hdb_push_f32_le(self.buf, x)
@@ -701,6 +720,7 @@ pub fn DrawBatchBuilder::draw_text(
     font_weight
   }
   hdb_push_u16_le(self.buf, w)
+  self.buf.push(text_align_code(align))
   let len_pos = self.buf.length()
   hdb_push_u32_le(self.buf, 0U)
   let byte_len = hdb_push_utf8(self.buf, text)

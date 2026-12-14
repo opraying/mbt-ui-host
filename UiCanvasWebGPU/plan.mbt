@@ -451,6 +451,7 @@ fn[T : @UiCanvas.CanvasTextRasterizer] Planner::text(
   y : Double,
   font_size : Double,
   weight : Int32,
+  align : @UiCanvas.TextAlign,
   r : Double,
   g : Double,
   b : Double,
@@ -471,6 +472,23 @@ fn[T : @UiCanvas.CanvasTextRasterizer] Planner::text(
   }
   self.plan.text_runs += 1
   let glyphs = shapes.shape(text_backend, s, size, weight)
+  let x = match align {
+    Left => x
+    _ => {
+      // Shaped pen position of the last glyph plus its estimated advance.
+      let width = match glyphs.last() {
+        Some(last) => {
+          let mut tail = ""
+          for c in s {
+            tail = c.to_string()
+          }
+          last.x + @UiCanvas.estimate_text_advance(tail, size, weight~)
+        }
+        None => @UiCanvas.estimate_text_advance(s, size, weight~)
+      }
+      @UiCanvas.text_align_left(align, x, width)
+    }
+  }
   let inv_atlas = 1.0 / atlas.size.to_double()
   let axis = m.is_axis_aligned() && (m.a - m.d).abs() < 1.0e-6
   let pr = r.clamp(min=0.0, max=1.0) * aa
@@ -574,6 +592,7 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
     atlas.text_gen = gen
     atlas.reset()
   }
+  let cmds = @UiCanvas.lower_draw_batch(cmds)
   plan.instances.clear()
   plan.clips.clear()
   plan.segments.clear()
@@ -870,7 +889,9 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
           )
         }
       }
-      DrawText(_, _, _, _, _, _, _, _, _) => ()
+      DrawText(_, _, _, _, _, _, _, _, _, _) => ()
+      // Lowered to primitives before planning.
+      FillPath(_, _, _) | StrokePath(_, _, _) | FillBand(_, _, _, _, _) => ()
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, premul) =>
         if iw > 0 && ih > 0 && dw > 0.0 && dh > 0.0 {
           let k = (alpha * p.alpha).clamp(min=0.0, max=1.0)
@@ -919,8 +940,8 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
     }
     // Text needs the rasterizer: handled outside the big match to keep the
     // trait-generic call in one place.
-    if cmd is DrawText(s, x, y, size, weight, r, g, b, a) {
-      p.text(text, atlas, shapes, s, x, y, size, weight, r, g, b, a)
+    if cmd is DrawText(s, x, y, size, weight, align, r, g, b, a) {
+      p.text(text, atlas, shapes, s, x, y, size, weight, align, r, g, b, a)
     }
   }
 }

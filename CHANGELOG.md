@@ -20,6 +20,16 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+- Perf (`UiCanvas`): `FillBand` (0x1C, `DrawBatchBuilder::fill_band(x0, dx, tops, bots, paint)`) fills the region between two piecewise-linear curves sampled on a regular x grid (NaN breaks the band); the same region as `fill_path(band_path(...))`, so every host has a path fallback and `lower_draw_batch` lowers it, but hosts can rasterize it per pixel column. Dense chart lines, areas and ranges use it.
+- Perf (`HostAppleCg`): `FillBand` and round-joined solid strokes rasterize in the CoreGraphics batch (per device column, and as capsule unions) and blend straight into the canvas bitmap instead of going through CG's general anti-aliased path fill: a 1214 x 514 px chart plot went from 3–5.7 ms to 0.6–1.3 ms, and from 1.8–2.5 ms to 1–1.4 ms when deeply zoomed (sparse strokes). Text runs (CTLine with its font and color) are cached across frames, and canvas frames hand their bitmap to the layer image without copying it (`cg_render_rgba8_image`). Requires `opraying/objc2` with `CGDrawBatch::fill_band`.
+- Perf (`HostAppleCg`): canvases with text replay as one `replay_continue` session (saves and clips stay in the batch instead of `CGContextSaveGState` around each text run), so the bands and strokes after the first label keep blending straight into the bitmap.
+- Feat (`UiCanvas`): `CANVAS_DAMAGE_PROP` (`"damage"`) / `CanvasDamage`: a canvas batch can name its frame and, when it differs from an earlier frame only inside a rect, that frame and the rect (`CanvasDamage::partial`, `encode`, `canvas_damage_decode`, `repaint_rect`). The batch still draws the whole frame, so hosts that ignore the prop stay correct.
+- Perf (`HostAppKit`, `HostAppleCg`): an AppKit canvas showing the damage's base frame at the same size keeps its pixels and replays the batch clipped to the damage rect (`render_hdb1_to_cg_image(..., base~, repaint~)`, `replay_hdb1_on_cg_context(..., repaint~)`; text that cannot reach the rect is skipped). Requires `opraying/objc2` with `cg_render_rgba8_image(..., base~)`.
+- Feat (`UiCanvas`, breaking): HDB1 vector paths. `FillPath` (0x1A) and `StrokePath` (0x1B) carry `PathVerb`s (move / line / quad / cubic / close) and a `CanvasPaint` (solid or linear gradient with N stops); fills take a `FillRule`, strokes a `StrokeStyle` (width, `LineCap`, `LineJoin`, miter limit, dash pattern and offset). Helpers: `path_polyline` (NaN breaks the line), `path_monotone` (monotone cubic, no overshoot), `CanvasPaint::rgb`. `lower_draw_batch` / `flatten_path` lower paths to rects and lines (scanline fill, dash walk, round joins and caps) for renderers without paths.
+- Feat (`UiCanvas`, breaking): `DrawText` gains a `TextAlign` (`Left` / `Center` / `Right`; `draw_text(..., align~)`); `x` is the anchor and the host measures the run. The text payload grows by one byte. `estimate_text_advance` / `text_align_left` give the estimate for hosts without metrics.
+- Feat (`HostAppleCg`, `HostDom`, `HostGtk`): native paths, gradients, dashes, caps and joins (CoreGraphics via `CGDrawBatch`, Canvas 2D, Cairo) and exact text alignment (CTLine width, `ctx.textAlign`, Pango metrics). Cairo has no miter-limit binding yet.
+- Feat (`UiCanvasWebGPU`, `HostWinUI3`, `HostTesting`): replay paths through `lower_draw_batch`; WebGPU and Direct2D align text by the estimate.
+
 ## 0.1.67
 
 - Feat (`UiGpu`): `set_default_gpu_backend` / `default_gpu_backend`. The `backend` a gpu / canvas view starts with (and returns to when the prop is unset) is the process default, `"native"` unless an app chose another, so an app (or a guest runtime such as holt's `--gpu-backend webgpu`) selects the WebGPU renderer once for every view without each view setting the prop; a view's own `backend` prop still wins. Used by HostAppKit canvas / gpu, HostDom canvas / gpu, HostGtk gpu and HostWinUI3 canvas / gpu.
@@ -322,5 +332,3 @@ All notable changes to this project are documented here. The format is based on 
 ## 0.1.2
 
 - Version currently recorded in `moon.mod`. Earlier changes are in the git history.
-
-

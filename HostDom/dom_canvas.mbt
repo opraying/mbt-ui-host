@@ -196,13 +196,162 @@ extern "js" fn dom_canvas_text_js(
   y : Double,
   size : Double,
   weight : Int32,
+  align : Int32,
   color : String,
 ) -> Unit =
-  #|(ctx, text, x, y, size, weight, color) => {
+  #|(ctx, text, x, y, size, weight, align, color) => {
   #|  ctx.fillStyle = color;
   #|  ctx.font = `${weight || 400} ${size || 14}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  #|  ctx.textAlign = align === 1 ? "center" : align === 2 ? "right" : "left";
   #|  if (typeof ctx.fillText === "function") ctx.fillText(text, x, y);
   #|}
+
+///|
+/// Path verbs as a flat array: `[tag, coords...]*` with tags 0 move, 1 line,
+/// 2 quad, 3 cubic, 4 close.
+extern "js" fn dom_canvas_path_js(
+  ctx : @JsRuntime.Any,
+  verbs : FixedArray[Double],
+) -> Unit =
+  #|(ctx, v) => {
+  #|  if (typeof ctx.beginPath !== "function") return;
+  #|  ctx.beginPath();
+  #|  let i = 0;
+  #|  while (i < v.length) {
+  #|    const t = v[i++];
+  #|    if (t === 0) { ctx.moveTo(v[i], v[i + 1]); i += 2; }
+  #|    else if (t === 1) { ctx.lineTo(v[i], v[i + 1]); i += 2; }
+  #|    else if (t === 2) { ctx.quadraticCurveTo(v[i], v[i + 1], v[i + 2], v[i + 3]); i += 4; }
+  #|    else if (t === 3) { ctx.bezierCurveTo(v[i], v[i + 1], v[i + 2], v[i + 3], v[i + 4], v[i + 5]); i += 6; }
+  #|    else { ctx.closePath(); }
+  #|  }
+  #|}
+
+///|
+/// Paint: `kind` 0 = solid `color`; 1 = linear gradient
+/// `[x0, y0, x1, y1, (offset, r, g, b, a)*]`. Applies to fill (`stroke` false)
+/// or stroke style.
+extern "js" fn dom_canvas_set_paint_js(
+  ctx : @JsRuntime.Any,
+  stroke : Bool,
+  kind : Int32,
+  color : String,
+  grad : FixedArray[Double],
+) -> Unit =
+  #|(ctx, stroke, kind, color, g) => {
+  #|  let style = color;
+  #|  if (kind === 1 && typeof ctx.createLinearGradient === "function") {
+  #|    style = ctx.createLinearGradient(g[0], g[1], g[2], g[3]);
+  #|    for (let i = 4; i + 4 < g.length; i += 5) {
+  #|      const c = (x) => Math.round(Math.max(0, Math.min(1, x)) * 255);
+  #|      style.addColorStop(Math.max(0, Math.min(1, g[i])), `rgba(${c(g[i + 1])},${c(g[i + 2])},${c(g[i + 3])},${g[i + 4]})`);
+  #|    }
+  #|  }
+  #|  if (stroke) ctx.strokeStyle = style; else ctx.fillStyle = style;
+  #|}
+
+///|
+extern "js" fn dom_canvas_fill_current_js(
+  ctx : @JsRuntime.Any,
+  even_odd : Bool,
+) -> Unit =
+  #|(ctx, eo) => { if (typeof ctx.fill === "function") ctx.fill(eo ? "evenodd" : "nonzero"); }
+
+///|
+extern "js" fn dom_canvas_stroke_current_js(
+  ctx : @JsRuntime.Any,
+  width : Double,
+  cap : Int32,
+  join : Int32,
+  miter : Double,
+  dash : FixedArray[Double],
+  dash_offset : Double,
+) -> Unit =
+  #|(ctx, w, cap, join, miter, dash, off) => {
+  #|  if (typeof ctx.stroke !== "function") return;
+  #|  ctx.save();
+  #|  ctx.lineWidth = w;
+  #|  ctx.lineCap = cap === 1 ? "round" : cap === 2 ? "square" : "butt";
+  #|  ctx.lineJoin = join === 1 ? "round" : join === 2 ? "bevel" : "miter";
+  #|  ctx.miterLimit = miter;
+  #|  if (typeof ctx.setLineDash === "function") { ctx.setLineDash(dash); ctx.lineDashOffset = off; }
+  #|  ctx.stroke();
+  #|  ctx.restore();
+  #|}
+
+///|
+fn dom_canvas_path_array(
+  path : Array[@UiCanvas.PathVerb],
+) -> FixedArray[Double] {
+  let out : Array[Double] = Array(capacity=path.length() * 3)
+  for v in path {
+    match v {
+      MoveTo(x, y) => {
+        out.push(0.0)
+        out.push(x)
+        out.push(y)
+      }
+      LineTo(x, y) => {
+        out.push(1.0)
+        out.push(x)
+        out.push(y)
+      }
+      QuadTo(cx, cy, x, y) => {
+        out.push(2.0)
+        out.push(cx)
+        out.push(cy)
+        out.push(x)
+        out.push(y)
+      }
+      CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+        out.push(3.0)
+        out.push(c1x)
+        out.push(c1y)
+        out.push(c2x)
+        out.push(c2y)
+        out.push(x)
+        out.push(y)
+      }
+      Close => out.push(4.0)
+    }
+  }
+  FixedArray::makei(out.length(), fn(i) { out[i] })
+}
+
+///|
+fn dom_canvas_apply_paint(
+  ctx : @JsRuntime.Any,
+  paint : @UiCanvas.CanvasPaint,
+  stroke : Bool,
+) -> Unit {
+  match paint {
+    Solid(r, g, b, a) =>
+      dom_canvas_set_paint_js(
+        ctx,
+        stroke,
+        0,
+        dom_canvas_css_rgba_js(r, g, b, a),
+        [],
+      )
+    LinearGradient(x0, y0, x1, y1, stops) => {
+      let g : Array[Double] = [x0, y0, x1, y1]
+      for s in stops {
+        g.push(s.offset)
+        g.push(s.r)
+        g.push(s.g)
+        g.push(s.b)
+        g.push(s.a)
+      }
+      dom_canvas_set_paint_js(
+        ctx,
+        stroke,
+        1,
+        "",
+        FixedArray::makei(g.length(), fn(i) { g[i] }),
+      )
+    }
+  }
+}
 
 ///|
 extern "js" fn dom_canvas_blit_rgba_js(
@@ -368,7 +517,7 @@ fn replay_hdb1_on_dom_2d(
           dom_canvas_css_rgba_js(r, g, b, a),
           !stroke,
         )
-      DrawText(text, x, y, font_size, weight, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
         dom_canvas_text_js(
           ctx,
           text,
@@ -376,8 +525,47 @@ fn replay_hdb1_on_dom_2d(
           y,
           font_size,
           weight,
+          match align {
+            Left => 0
+            Center => 1
+            Right => 2
+          },
           dom_canvas_css_rgba_js(r, g, b, a),
         )
+      FillPath(path, rule, paint) => {
+        dom_canvas_path_js(ctx, dom_canvas_path_array(path))
+        dom_canvas_apply_paint(ctx, paint, false)
+        dom_canvas_fill_current_js(ctx, rule == EvenOdd)
+      }
+      FillBand(x0, dx, tops, bots, paint) => {
+        dom_canvas_path_js(
+          ctx,
+          dom_canvas_path_array(@UiCanvas.band_path(x0, dx, tops, bots)),
+        )
+        dom_canvas_apply_paint(ctx, paint, false)
+        dom_canvas_fill_current_js(ctx, false)
+      }
+      StrokePath(path, stroke, paint) => {
+        dom_canvas_path_js(ctx, dom_canvas_path_array(path))
+        dom_canvas_apply_paint(ctx, paint, true)
+        dom_canvas_stroke_current_js(
+          ctx,
+          stroke.width,
+          match stroke.cap {
+            Butt => 0
+            Round => 1
+            Square => 2
+          },
+          match stroke.join {
+            Miter => 0
+            Round => 1
+            Bevel => 2
+          },
+          stroke.miter_limit,
+          FixedArray::makei(stroke.dash.length(), fn(i) { stroke.dash[i] }),
+          stroke.dash_offset,
+        )
+      }
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, _premul) =>
         dom_canvas_blit_rgba_js(ctx, dx, dy, dw, dh, iw, ih, pix, alpha)
     }

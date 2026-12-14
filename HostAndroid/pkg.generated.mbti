@@ -48,6 +48,8 @@ pub fn sf_symbol_to_glyph(StringView) -> String
 
 pub fn surface_argb(@UiHostCore.SurfaceToken, dark? : Bool) -> Int32
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[AndroidSurface]
+
 // Errors
 
 // Types and methods

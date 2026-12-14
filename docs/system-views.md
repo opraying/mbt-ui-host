@@ -103,6 +103,14 @@ uses the props `batch`, `rgba`, `rgba_width`, `rgba_height`, `width` and
 `height`, and the commands `set_batch`, `flush`, `clear` and `stats`. It
 emits `rendered(ops, w, h)` after a dirty repaint.
 
+Vector paths (`FillPath` / `StrokePath`: path verbs, solid or linear-gradient
+paint, fill rule, width / cap / join / miter / dash) are drawn natively by
+CoreGraphics, Canvas 2D and Cairo; WebGPU, Direct2D and the headless recorder
+replay `UiCanvas.lower_draw_batch` (scanline fills, dashed line segments,
+round joins). `DrawText` carries a `TextAlign`: `x` is the anchor, and hosts
+with font metrics (CoreText, Canvas 2D, Pango) align exactly; WebGPU and
+Direct2D use `estimate_text_advance`.
+
 | Backend | Provided by | Renderer |
 | --- | --- | --- |
 | AppKit, UIKit | `register_canvas_view` (session `define_view`) | CoreGraphics (`HostAppleCg`) |

@@ -37,6 +37,8 @@ pub fn sf_symbol_to_segoe_pair(String) -> (String, String)
 
 pub fn sf_symbol_to_unicode_fallback(String) -> String
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[Win32Surface]
+
 pub fn win32_border_colorref(dark? : Bool) -> UInt32
 
 pub fn win32_color_token_colorref(@UiHostCore.ColorToken, dark? : Bool) -> UInt32

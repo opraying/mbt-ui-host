@@ -80,7 +80,7 @@ test "HDB1 DrawBatchBuilder encodes and decodes all 19 opcodes round-trip" {
   assert_eq(decoded[0], @UiCanvas.DrawBatchCmd::Save)
   assert_eq(decoded[18], @UiCanvas.DrawBatchCmd::Restore)
   match decoded[16] {
-    DrawText(text, _, _, _, weight, _, _, _, _) => {
+    DrawText(text, _, _, _, weight, _, _, _, _, _) => {
       assert_eq(text, "Hello 汉字")
       assert_eq(weight, 700)
     }

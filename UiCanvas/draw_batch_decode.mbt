@@ -245,7 +245,7 @@ pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
       )
       pos += 41
     } else if op == DRAW_BATCH_OP_DRAW_TEXT {
-      if pos + 34 > n {
+      if pos + 35 > n {
         return None
       }
       let x = hdb_rd_f32_le(bytes, pos)
@@ -256,8 +256,9 @@ pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
       let b = hdb_rd_f32_le(bytes, pos + 20)
       let a = hdb_rd_f32_le(bytes, pos + 24)
       let weight = hdb_rd_u16_le(bytes, pos + 28)
-      let utf8_len_u = hdb_rd_u32_le(bytes, pos + 30)
-      pos += 34
+      let align = text_align_of_code(bytes[pos + 30].to_int())
+      let utf8_len_u = hdb_rd_u32_le(bytes, pos + 31)
+      pos += 35
       let utf8_len_64 = utf8_len_u.to_int64()
       if utf8_len_64 < 0L || pos.to_int64() + utf8_len_64 > n.to_int64() {
         return None
@@ -268,7 +269,7 @@ pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
         None => return None
       }
       pos += utf8_len
-      out.push(DrawText(text, x, y, font_size, weight, r, g, b, a))
+      out.push(DrawText(text, x, y, font_size, weight, align, r, g, b, a))
     } else if op == DRAW_BATCH_OP_DRAW_BITMAP_RGBA {
       if pos + 33 > n {
         return None
@@ -294,6 +295,24 @@ pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
       let pix = Bytes::makei(byte_len, fn(idx) { bytes[pos + idx] })
       pos += byte_len
       out.push(DrawBitmapRgba(dx, dy, dw, dh, img_w, img_h, pix, alpha, premul))
+    } else if op == DRAW_BATCH_OP_FILL_PATH {
+      guard hdb_decode_fill_path(bytes, pos) is Some((cmd, next)) else {
+        return None
+      }
+      out.push(cmd)
+      pos = next
+    } else if op == DRAW_BATCH_OP_STROKE_PATH {
+      guard hdb_decode_stroke_path(bytes, pos) is Some((cmd, next)) else {
+        return None
+      }
+      out.push(cmd)
+      pos = next
+    } else if op == DRAW_BATCH_OP_FILL_BAND {
+      guard hdb_decode_fill_band(bytes, pos) is Some((cmd, next)) else {
+        return None
+      }
+      out.push(cmd)
+      pos = next
     } else {
       return None
     }

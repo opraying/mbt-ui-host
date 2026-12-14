@@ -25,17 +25,133 @@ fn default_apple_ct_font(
 fn apple_flush_cg_batch(
   batch : @CoreGraphics.CGDrawBatch,
   ctx : @CoreGraphics.CGContext,
+  session~ : Bool = false,
 ) -> Int32 {
   if batch.len() == 0 {
     return 0
   }
-  let n = batch.replay(ctx)
+  let n = if session { batch.replay_continue(ctx) } else { batch.replay(ctx) }
   batch.clear()
   if n < 0 {
     0
   } else {
     n
   }
+}
+
+///|
+/// A laid-out text run kept across frames: canvases redraw the same axis
+/// labels, legends and readouts every frame, and building the CFString,
+/// attribute dictionary, font and CTLine per draw cost more than drawing.
+priv struct AppleTextLine {
+  line : @Objc2Runtime.CFRetained[@CoreText.CTLine]
+  width : Double
+}
+
+///|
+let apple_text_lines : Map[String, AppleTextLine] = Map([])
+
+///|
+let apple_text_fonts : Map[String, @Objc2Runtime.CFRetained[@CoreText.CTFont]] = Map([],
+)
+
+///|
+const APPLE_TEXT_LINE_CACHE : Int32 = 2048
+
+///|
+fn apple_cg_text_font(
+  weight : Int32,
+  size : Double,
+  resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
+) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]? {
+  let key = "\{if weight >= 600 { 1 } else { 0 }}|\{size}"
+  match apple_text_fonts.get(key) {
+    Some(f) => Some(f)
+    None =>
+      match resolve_font(weight, size) {
+        Some(f) => {
+          apple_text_fonts[key] = f
+          Some(f)
+        }
+        None => None
+      }
+  }
+}
+
+///|
+fn apple_cg_text_line(
+  text : String,
+  size : Double,
+  weight : Int32,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+  resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
+) -> AppleTextLine? {
+  let q = fn(v : Double) {
+    (v.clamp(min=0.0, max=1.0) * 255.0).round().to_int()
+  }
+  let key = "\{if weight >= 600 { 1 } else { 0 }}|\{size}|\{q(r)},\{q(g)},\{q(b)},\{q(a)}|\{text}"
+  match apple_text_lines.get(key) {
+    Some(l) => return Some(l)
+    None => ()
+  }
+  let cf_text = match @CoreFoundation.cfstring_from_string(text) {
+    Some(s) => s
+    None => return None
+  }
+  let dict = match @CoreFoundation.cf_mutable_dictionary() {
+    Some(d) => d
+    None => {
+      cf_text.release()
+      return None
+    }
+  }
+  match
+    (
+      @CoreText.k_ct_font_attribute_name(),
+      apple_cg_text_font(weight, size, resolve_font),
+    ) {
+    (Some(key), Some(font)) =>
+      @CoreFoundation.cf_dictionary_set_value(dict.raw(), key, font.raw())
+    _ => ()
+  }
+  let col_opt = @CoreGraphics.cg_color_srgb(r, g, b, a)
+  match (@CoreText.k_ct_foreground_color_attribute_name(), col_opt) {
+    (Some(ckey), Some(col)) =>
+      @CoreFoundation.cf_dictionary_set_value(dict.raw(), ckey, col.raw())
+    _ => ()
+  }
+  let attr = @CoreFoundation.cf_attributed_string_create(
+    cf_text.raw(),
+    dict.raw(),
+  )
+  let line = match attr {
+    Some(at) => @CoreText.ct_line_create_with_attributed_string(at.raw())
+    None => None
+  }
+  match attr {
+    Some(at) => at.release()
+    None => ()
+  }
+  match col_opt {
+    Some(c) => c.release()
+    None => ()
+  }
+  dict.release()
+  cf_text.release()
+  guard line is Some(line) else { return None }
+  let (width, _, _, _) = @CoreText.ct_line_get_typographic_bounds(line.raw())
+  if apple_text_lines.length() >= APPLE_TEXT_LINE_CACHE {
+    for _, old in apple_text_lines {
+      old.line.release()
+    }
+    apple_text_lines.clear()
+  }
+  let entry = { line, width, }
+  apple_text_lines[key] = entry
+  Some(entry)
 }
 
 ///|
@@ -51,51 +167,19 @@ fn apple_cg_draw_text_at(
   b : Double,
   a : Double,
   resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
+  align~ : @UiCanvas.TextAlign = Left,
 ) -> Unit {
   if text == "" {
     return
   }
   let sz = if font_size > 0.0 { font_size } else { 14.0 }
-  let cf_text = match @CoreFoundation.cfstring_from_string(text) {
-    Some(s) => s
-    None => return
+  guard apple_cg_text_line(text, sz, font_weight, r, g, b, a, resolve_font)
+    is Some(entry) else {
+    return
   }
-  let dict = match @CoreFoundation.cf_mutable_dictionary() {
-    Some(d) => d
-    None => {
-      cf_text.release()
-      return
-    }
-  }
-  let font_opt = resolve_font(font_weight, sz)
-  match (@CoreText.k_ct_font_attribute_name(), font_opt) {
-    (Some(key), Some(font)) =>
-      @CoreFoundation.cf_dictionary_set_value(dict.raw(), key, font.raw())
-    _ => ()
-  }
-  let col_opt = @CoreGraphics.cg_color_srgb(r, g, b, a)
-  match (@CoreText.k_ct_foreground_color_attribute_name(), col_opt) {
-    (Some(ckey), Some(col)) =>
-      @CoreFoundation.cf_dictionary_set_value(dict.raw(), ckey, col.raw())
-    _ => ()
-  }
-  let attr = match
-    @CoreFoundation.cf_attributed_string_create(cf_text.raw(), dict.raw()) {
-    Some(at) => at
-    None => {
-      dict.release()
-      cf_text.release()
-      return
-    }
-  }
-  let line = match @CoreText.ct_line_create_with_attributed_string(attr.raw()) {
-    Some(ln) => ln
-    None => {
-      attr.release()
-      dict.release()
-      cf_text.release()
-      return
-    }
+  let x = match align {
+    Left => x
+    _ => @UiCanvas.text_align_left(align, x, entry.width)
   }
   ctx.with_gstate(fn() {
     @CoreGraphics.cg_context_translate_ctm(Some(ctx), x, y)
@@ -105,20 +189,8 @@ fn apple_cg_draw_text_at(
       @CoreGraphics.cg_affine_transform_make(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
     )
     @CoreGraphics.cg_context_set_text_position(Some(ctx), 0.0, 0.0)
-    @CoreText.ct_line_draw(line.raw(), ctx)
+    @CoreText.ct_line_draw(entry.line.raw(), ctx)
   })
-  line.release()
-  attr.release()
-  match font_opt {
-    Some(f) => f.release()
-    None => ()
-  }
-  match col_opt {
-    Some(c) => c.release()
-    None => ()
-  }
-  dict.release()
-  cf_text.release()
 }
 
 ///|
@@ -175,13 +247,50 @@ fn apple_append_arc_to_cg_batch(
 }
 
 ///|
+fn apple_append_path(
+  batch : @CoreGraphics.CGDrawBatch,
+  path : Array[@UiCanvas.PathVerb],
+) -> Unit {
+  batch.begin_path()
+  for v in path {
+    match v {
+      MoveTo(x, y) => batch.move_to(x, y)
+      LineTo(x, y) => batch.line_to(x, y)
+      QuadTo(cx, cy, x, y) => batch.quad_to(cx, cy, x, y)
+      CubicTo(c1x, c1y, c2x, c2y, x, y) =>
+        batch.curve_to(c1x, c1y, c2x, c2y, x, y)
+      Close => batch.close_path()
+    }
+  }
+}
+
+///|
+fn apple_cg_paint(paint : @UiCanvas.CanvasPaint) -> @CoreGraphics.CGBatchPaint {
+  match paint {
+    Solid(r, g, b, a) => Solid(r, g, b, a)
+    LinearGradient(x0, y0, x1, y1, stops) =>
+      Linear(
+        x0,
+        y0,
+        x1,
+        y1,
+        stops.map(fn(s) { (s.offset, s.r, s.g, s.b, s.a) }),
+      )
+  }
+}
+
+///|
 /// Translate canonical `"HDB1"` commands into `@CoreGraphics.CGDrawBatch` and
 /// replay onto `ctx`. Non-text frames cross FFI **exactly once**.
+///
+/// With `repaint` (a rect in points) only that rect is cleared and drawn:
+/// everything is clipped to it and text that cannot reach it is skipped.
 pub fn replay_hdb1_on_cg_context(
   ctx : @CoreGraphics.CGContext,
   height : Int32,
   cmds : Array[@UiCanvas.DrawBatchCmd],
   scale~ : Double = 1.0,
+  repaint~ : (Double, Double, Double, Double)? = None,
 ) -> Int32 {
   let batch = @CoreGraphics.CGDrawBatch::new(capacity=cmds.length() * 44 + 64)
   let s = if scale > 0.0 { scale } else { 1.0 }
@@ -192,37 +301,29 @@ pub fn replay_hdb1_on_cg_context(
   } else if s != 1.0 {
     batch.scale(s, s)
   }
+  match repaint {
+    Some((x, y, w, h)) => {
+      batch.save()
+      batch.clip_rect(x, y, w, h)
+      batch.clear_rect(x, y, w, h)
+    }
+    None => ()
+  }
   let mut has_text = false
   for cmd in cmds {
-    if cmd is DrawText(_, _, _, _, _, _, _, _, _) {
+    if cmd is DrawText(_, _, _, _, _, _, _, _, _, _) {
       has_text = true
       break
     }
   }
-  let mut ctx_save_depth = 0
+  // Text is drawn on `ctx` between batch replays: with text the batch
+  // replays as one session, so its saves, clips and alpha stay in effect for
+  // the text and stay modelled by the replay (direct blending).
   let mut total = 0
   for cmd in cmds {
     match cmd {
-      Save =>
-        if has_text {
-          total += apple_flush_cg_batch(batch, ctx)
-          @CoreGraphics.cg_context_save_g_state(Some(ctx))
-          ctx_save_depth += 1
-          total += 1
-        } else {
-          batch.save()
-        }
-      Restore =>
-        if has_text {
-          total += apple_flush_cg_batch(batch, ctx)
-          if ctx_save_depth > 0 {
-            @CoreGraphics.cg_context_restore_g_state(Some(ctx))
-            ctx_save_depth -= 1
-          }
-          total += 1
-        } else {
-          batch.restore()
-        }
+      Save => batch.save()
+      Restore => batch.restore()
       Translate(tx, ty) => batch.translate(tx, ty)
       Scale(sx, sy) => batch.scale(sx, sy)
       Rotate(ang) => batch.rotate(ang)
@@ -249,12 +350,53 @@ pub fn replay_hdb1_on_cg_context(
         apple_append_arc_to_cg_batch(
           batch, cx, cy, rad, a0, a1, lw, r, g, b, a, stroke, ccw,
         )
-      DrawText(text, x, y, font_size, weight, r, g, b, a) => {
-        total += apple_flush_cg_batch(batch, ctx)
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a) => {
+        if repaint is Some(rect) &&
+          !apple_text_may_reach(rect, text, x, y, font_size) {
+          continue
+        }
+        total += apple_flush_cg_batch(batch, ctx, session=true)
         apple_cg_draw_text_at(
-          ctx, text, x, y, font_size, weight, r, g, b, a, default_apple_ct_font,
+          ctx,
+          text,
+          x,
+          y,
+          font_size,
+          weight,
+          r,
+          g,
+          b,
+          a,
+          default_apple_ct_font,
+          align~,
         )
         total += 1
+      }
+      FillPath(path, rule, paint) => {
+        apple_append_path(batch, path)
+        batch.fill_path(apple_cg_paint(paint), even_odd=rule == EvenOdd)
+      }
+      FillBand(x0, dx, tops, bots, paint) =>
+        batch.fill_band(x0, dx, tops, bots, apple_cg_paint(paint))
+      StrokePath(path, stroke, paint) => {
+        apple_append_path(batch, path)
+        batch.stroke_path(
+          apple_cg_paint(paint),
+          line_width=stroke.width,
+          cap=match stroke.cap {
+            Butt => Butt
+            Round => Round
+            Square => Square
+          },
+          join=match stroke.join {
+            Miter => Miter
+            Round => Round
+            Bevel => Bevel
+          },
+          miter_limit=stroke.miter_limit,
+          dash=stroke.dash,
+          dash_offset=stroke.dash_offset,
+        )
       }
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, _alpha, premul) => {
         batch.save()
@@ -275,12 +417,32 @@ pub fn replay_hdb1_on_cg_context(
       }
     }
   }
-  total += apple_flush_cg_batch(batch, ctx)
-  while ctx_save_depth > 0 {
-    @CoreGraphics.cg_context_restore_g_state(Some(ctx))
-    ctx_save_depth -= 1
+  if repaint is Some(_) {
+    batch.restore()
+  }
+  total += apple_flush_cg_batch(batch, ctx, session=has_text)
+  if has_text {
+    @CoreGraphics.cg_context_replay_end(ctx)
   }
   total
+}
+
+///|
+/// Whether text drawn at baseline `(x, y)` (any alignment) can touch
+/// `rect`: a generous box of one em per character either side of `x`.
+fn apple_text_may_reach(
+  rect : (Double, Double, Double, Double),
+  text : String,
+  x : Double,
+  y : Double,
+  font_size : Double,
+) -> Bool {
+  let (rx, ry, rw, rh) = rect
+  let reach = font_size * (text.length() + 1).to_double()
+  x + reach > rx &&
+  x - reach < rx + rw &&
+  y + font_size > ry &&
+  y - font_size * 2.0 < ry + rh
 }
 
 ///|
@@ -323,11 +485,17 @@ pub fn render_hdb1_to_rgba(
 
 ///|
 /// Rasterize canonical `"HDB1"` bytes into `(executed_ops, retained_CGImage)`.
+///
+/// With `base` (the previous frame, same pixel size) and `repaint` (a rect
+/// in device pixels, see `@UiCanvas.CanvasDamage::repaint_rect`) the image
+/// starts as a copy of `base` and only `repaint` is redrawn.
 pub fn render_hdb1_to_cg_image(
   width : Int32,
   height : Int32,
   hdb1 : Bytes,
   scale~ : Double = 1.0,
+  base~ : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]? = None,
+  repaint~ : (Int32, Int32, Int32, Int32)? = None,
 ) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])? {
   if width <= 0 || height <= 0 {
     return None
@@ -339,17 +507,31 @@ pub fn render_hdb1_to_cg_image(
   let s = if scale > 0.0 { scale } else { 1.0 }
   let pw = (width.to_double() * s).round().to_int().max(1)
   let ph = (height.to_double() * s).round().to_int().max(1)
-  let ctx = match
-    @CoreGraphics.cg_bitmap_context_rgba8_srgb(pw, ph, premultiplied=true) {
-    Some(c) => c
-    None => return None
-  }
   let mut executed = 0
-  let cg_opt = ctx.with_raw(fn(raw) {
-    executed = replay_hdb1_on_cg_context(raw, height, cmds, scale=s)
-    @CoreGraphics.cg_bitmap_to_image(raw)
-  })
-  ctx.release()
+  // The image takes over the bitmap: no per-frame copy of the canvas.
+  let (base, repaint) = match (base, repaint) {
+    (Some(img), Some((x, y, w, h))) =>
+      (
+        Some(img),
+        Some(
+          (
+            x.to_double() / s,
+            y.to_double() / s,
+            w.to_double() / s,
+            h.to_double() / s,
+          ),
+        ),
+      )
+    _ => (None, None)
+  }
+  let cg_opt = @CoreGraphics.cg_render_rgba8_image(
+    pw,
+    ph,
+    fn(raw) {
+      executed = replay_hdb1_on_cg_context(raw, height, cmds, scale=s, repaint~)
+    },
+    base~,
+  )
   match cg_opt {
     Some(cg) => Some((executed, cg))
     None => None

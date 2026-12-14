@@ -23,6 +23,8 @@ pub fn register_default_plugins(WinUI3Surface, @UiHost.UiHostSession[Int32]) -> 
 
 pub fn register_gpu_view(WinUI3Surface, @UiHost.UiHostSession[Int32], on_surface_ready? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_resize? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> WinUI3GpuRegistry
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[WinUI3Surface]
+
 // Errors
 
 // Types and methods

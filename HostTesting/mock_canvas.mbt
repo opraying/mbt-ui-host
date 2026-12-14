@@ -54,7 +54,7 @@ fn mock_canvas_rasterize(
 ) -> Bytes {
   let len = pw * ph * 4
   let buf : Array[Byte] = Array::make(len, b'\x00')
-  for cmd in cmds {
+  for cmd in @UiCanvas.lower_draw_batch(cmds) {
     match cmd {
       FillRect(x, y, w, h, r, g, b, a) => {
         let x0 = x.floor().to_int().clamp(min=0, max=pw)

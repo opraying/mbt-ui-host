@@ -66,6 +66,88 @@ fn gtk_canvas_round_rect_path(
 }
 
 ///|
+fn gtk_canvas_add_path(
+  cr : @Cairo.Context,
+  path : Array[@UiCanvas.PathVerb],
+) -> Unit {
+  let mut px = 0.0
+  let mut py = 0.0
+  for v in path {
+    match v {
+      MoveTo(x, y) => {
+        cr.move_to(x, y)
+        px = x
+        py = y
+      }
+      LineTo(x, y) => {
+        cr.line_to(x, y)
+        px = x
+        py = y
+      }
+      QuadTo(cx, cy, x, y) => {
+        // Degree-elevate to the cubic Cairo draws.
+        cr.curve_to(
+          px + (cx - px) * 2.0 / 3.0,
+          py + (cy - py) * 2.0 / 3.0,
+          x + (cx - x) * 2.0 / 3.0,
+          y + (cy - y) * 2.0 / 3.0,
+          x,
+          y,
+        )
+        px = x
+        py = y
+      }
+      CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+        cr.curve_to(c1x, c1y, c2x, c2y, x, y)
+        px = x
+        py = y
+      }
+      Close => cr.close_path()
+    }
+  }
+}
+
+///|
+fn gtk_canvas_set_paint(
+  cr : @Cairo.Context,
+  paint : @UiCanvas.CanvasPaint,
+  ga : Double,
+) -> Unit {
+  match paint {
+    Solid(r, g, b, a) => cr.set_source_rgba(r, g, b, a * ga)
+    LinearGradient(x0, y0, x1, y1, stops) => {
+      let pat = @Cairo.Pattern::linear_gradient(x0, y0, x1, y1)
+      for s in stops {
+        pat.add_color_stop_rgba(s.offset, s.r, s.g, s.b, s.a * ga)
+      }
+      cr.set_source_pattern(pat)
+    }
+  }
+}
+
+///|
+fn gtk_canvas_text_width(
+  cr : @Cairo.Context,
+  text : String,
+  font_size : Double,
+  weight : Int32,
+) -> Double {
+  let layout = @PangoCairo.create_layout(cr)
+  let fd = @Pango.FontDescription::new()
+  fd.set_family("Sans")
+  fd.set_absolute_size(
+    (if font_size > 0.0 { font_size } else { 14.0 }) * 1024.0,
+  )
+  if weight >= 600 {
+    fd.set_weight(@Pango.Weight::Bold)
+  }
+  layout.set_font_description(Some(fd))
+  layout.set_text(text, -1)
+  let (w, _, _, _) = layout.measure_metrics()
+  w
+}
+
+///|
 /// Replay decoded `"HDB1"` commands on `cr` (logical pixels; GTK applies
 /// the display scale). `SetAlpha` multiplies every later colour until the
 /// matching `Restore`. Returns the number of commands executed.
@@ -171,10 +253,19 @@ fn replay_hdb1_on_cairo(
           cr.fill()
         }
       }
-      DrawText(text, x, y, font_size, weight, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
         if text != "" {
           cr.set_source_rgba(r, g, b, a * ga)
           cr.new_path()
+          let x = match align {
+            Left => x
+            _ =>
+              @UiCanvas.text_align_left(
+                align,
+                x,
+                gtk_canvas_text_width(cr, text, font_size, weight),
+              )
+          }
           // Grayscale run coverage, the masks the WebGPU renderer's Pango
           // glyph atlas draws, under an axis-aligned scale; otherwise a
           // Pango layout path.
@@ -197,6 +288,51 @@ fn replay_hdb1_on_cairo(
             @PangoCairo.show_layout(cr, layout)
           }
         }
+      FillPath(path, rule, paint) => {
+        cr.new_path()
+        gtk_canvas_add_path(cr, path)
+        cr.set_fill_rule(
+          match rule {
+            NonZero => Winding
+            EvenOdd => EvenOdd
+          },
+        )
+        gtk_canvas_set_paint(cr, paint, ga)
+        cr.fill()
+        cr.set_fill_rule(Winding)
+      }
+      FillBand(x0, dx, tops, bots, paint) => {
+        cr.new_path()
+        gtk_canvas_add_path(cr, @UiCanvas.band_path(x0, dx, tops, bots))
+        gtk_canvas_set_paint(cr, paint, ga)
+        cr.fill()
+      }
+      StrokePath(path, stroke, paint) => {
+        cr.save()
+        cr.new_path()
+        gtk_canvas_add_path(cr, path)
+        cr.set_line_width(stroke.width)
+        cr.set_line_cap(
+          match stroke.cap {
+            Butt => Butt
+            Round => Round
+            Square => Square
+          },
+        )
+        cr.set_line_join(
+          match stroke.join {
+            Miter => Miter
+            Round => Round
+            Bevel => Bevel
+          },
+        )
+        if !stroke.dash.is_empty() {
+          cr.set_dash(stroke.dash, offset=stroke.dash_offset)
+        }
+        gtk_canvas_set_paint(cr, paint, ga)
+        cr.stroke()
+        cr.restore()
+      }
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, premul) =>
         if iw > 0 && ih > 0 && dw > 0.0 && dh > 0.0 {
           let img = @Cairo.Surface::from_rgba8(

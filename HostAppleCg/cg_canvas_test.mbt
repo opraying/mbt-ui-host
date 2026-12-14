@@ -24,3 +24,130 @@ test "HostAppleCg rasterizes HDB1 draw batches into premultiplied sRGB RGBA8 pix
     None => fail("expected CGImage")
   }
 }
+
+///|
+test "cached text runs draw the same pixels every frame and keep their color" {
+  let frame = fn(r : Double, b : Double) {
+    let bb = @UiCanvas.DrawBatchBuilder::new()
+    bb.draw_text("12ms", 60.0, 16.0, 12.0, r, 0.0, b, a=1.0, align=Right)
+    match @HostAppleCg.render_hdb1_to_rgba(64, 24, bb.to_bytes(), scale=2.0) {
+      Some((_, px)) => px
+      None => abort("render")
+    }
+  }
+  let red1 = frame(1.0, 0.0)
+  let red2 = frame(1.0, 0.0)
+  assert_true(red1 == red2)
+  // Right-aligned: ink ends near x = 60 and nothing reaches the left edge.
+  let mut min_x = 128
+  let mut max_x = 0
+  let mut ink_r = 0
+  let mut ink_b = 0
+  for y in 0..<48 {
+    for x in 0..<128 {
+      let i = (y * 128 + x) * 4
+      if red1[i + 3].to_int() > 100 {
+        min_x = min_x.min(x)
+        max_x = max_x.max(x)
+        ink_r += red1[i].to_int()
+        ink_b += red1[i + 2].to_int()
+      }
+    }
+  }
+  assert_true(max_x <= 121 && max_x >= 110, msg="max_x \{max_x}")
+  assert_true(min_x > 40, msg="min_x \{min_x}")
+  assert_true(ink_r > 0 && ink_b == 0)
+  // The same run in another color is a different cache entry.
+  let blue = frame(0.0, 1.0)
+  let mut blue_r = 0
+  let mut blue_b = 0
+  for i in 0..<(blue.length() / 4) {
+    blue_r += blue[i * 4].to_int()
+    blue_b += blue[i * 4 + 2].to_int()
+  }
+  assert_true(blue_b > 0 && blue_r == 0)
+}
+
+///|
+test "a frame repainted over its base matches the frame drawn in full" {
+  let w = 120
+  let h = 40
+  let scene = fn(n : Int32) {
+    let b = @UiCanvas.DrawBatchBuilder::new()
+    b.draw_text("100", 20.0, 14.0, 10.0, 0.3, 0.3, 0.3, a=1.0, align=Right)
+    b.save()
+    b.clip_rect(24.0, 2.0, 94.0, 36.0)
+    let tops = Array::makei(n, fn(i) {
+      20.0 + 8.0 * @math.sin(i.to_double() * 0.7)
+    })
+    let bots = Array::make(n, 38.0)
+    b.fill_band(
+      24.5,
+      1.0,
+      tops,
+      bots,
+      LinearGradient(0.0, 10.0, 0.0, 38.0, [
+        { offset: 0.0, r: 0.2, g: 0.4, b: 1.0, a: 0.5, },
+        { offset: 1.0, r: 0.2, g: 0.4, b: 1.0, a: 0.05, },
+      ]),
+    )
+    let pts : Array[@UiCanvas.PathVerb] = [MoveTo(24.5, tops[0])]
+    for i in 1..<n {
+      pts.push(LineTo(24.5 + i.to_double(), tops[i]))
+    }
+    b.stroke_path(
+      pts,
+      @UiCanvas.StrokeStyle::new(1.5, cap=Round, join=Round),
+      Solid(0.2, 0.4, 1.0, 1.0),
+    )
+    b.restore()
+    b.to_bytes()
+  }
+  let pixels = fn(img : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]) {
+    match img.raw().to_rgba_bytes(premultiplied=true) {
+      Some((_, _, px)) => px
+      None => abort("read")
+    }
+  }
+  guard @HostAppleCg.render_hdb1_to_cg_image(w, h, scene(80), scale=2.0)
+    is Some((_, base)) else {
+    fail("base")
+  }
+  let next = scene(90)
+  guard @HostAppleCg.render_hdb1_to_cg_image(w, h, next, scale=2.0)
+    is Some((_, full)) else {
+    fail("full")
+  }
+  // Columns from 100 pt on differ; the damage starts a few points earlier.
+  let damage = @UiCanvas.CanvasDamage::partial(2L, 1L, 98.0, 0.0, 22.0, 40.0)
+  guard damage.repaint_rect(Some(1L), 2.0, w * 2, h * 2) is Some(rect) else {
+    fail("rect")
+  }
+  guard @HostAppleCg.render_hdb1_to_cg_image(
+      w,
+      h,
+      next,
+      scale=2.0,
+      base=Some(base),
+      repaint=Some(rect),
+    )
+    is Some((_, part)) else {
+    fail("partial")
+  }
+  let a = pixels(full)
+  let b = pixels(part)
+  let old = pixels(base)
+  let mut worst = 0
+  let mut changed = 0
+  for i in 0..<a.length() {
+    worst = worst.max((a[i].to_int() - b[i].to_int()).abs())
+    if a[i] != old[i] {
+      changed += 1
+    }
+  }
+  assert_true(changed > 100, msg="the scenes differ (\{changed})")
+  assert_true(worst <= 1, msg="worst \{worst}")
+  base.release()
+  full.release()
+  part.release()
+}

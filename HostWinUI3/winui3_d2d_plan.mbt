@@ -173,7 +173,7 @@ fn plan_d2d_ops(cmds : Array[@UiCanvas.DrawBatchCmd]) -> Array[D2dOp] {
     }
   }
 
-  for cmd in cmds {
+  for cmd in @UiCanvas.lower_draw_batch(cmds) {
     match cmd {
       Save => stack.push({ ctm, alpha: ga, clips, })
       Restore =>
@@ -257,14 +257,26 @@ fn plan_d2d_ops(cmds : Array[@UiCanvas.DrawBatchCmd]) -> Array[D2dOp] {
           out.push(Arc(cx, cy, rad, a0, sweep, lw, r, g, b, a * ga, stroke))
         }
       }
-      DrawText(text, x, y, font_size, weight, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
         if text != "" {
           sync_transform()
           let size = if font_size > 0.0 { font_size } else { 14.0 }
+          // DirectWrite measures at draw time; the plan anchors by estimate.
+          let x = match align {
+            Left => x
+            _ =>
+              @UiCanvas.text_align_left(
+                align,
+                x,
+                @UiCanvas.estimate_text_advance(text, size, weight~),
+              )
+          }
           out.push(
             Text(text, x, y, size, d2d_font_weight(weight), r, g, b, a * ga),
           )
         }
+      // Lowered to primitives before planning.
+      FillPath(_, _, _) | FillBand(_, _, _, _, _) | StrokePath(_, _, _) => ()
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, premul) =>
         if iw > 0 && ih > 0 && dw > 0.0 && dh > 0.0 {
           sync_transform()

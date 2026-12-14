@@ -40,17 +40,19 @@ pub fn register_video_view(UIKitSurface, @UiHost.UiHostSession[Int32]) -> UIKitV
 
 pub fn register_webview_view(UIKitSurface, @UiHost.UiHostSession[Int32]) -> UIKitWebViewRegistry
 
-pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
+pub fn render_hdb1_to_cg_image(Int32, Int32, Bytes, scale? : Double, base? : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]?, repaint? : (Int32, Int32, Int32, Int32)?) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])?
 
 pub fn render_hdb1_to_rgba(Int32, Int32, Bytes, scale? : Double) -> (Int32, Bytes)?
 
-pub fn replay_hdb1_on_cg_context(@CoreGraphics.CGContext, Int32, Array[@UiCanvas.DrawBatchCmd], scale? : Double) -> Int32
+pub fn replay_hdb1_on_cg_context(@CoreGraphics.CGContext, Int32, Array[@UiCanvas.DrawBatchCmd], scale? : Double, repaint? : (Double, Double, Double, Double)?) -> Int32
 
 pub fn resolve_color_rgba(@UiHostCore.ColorToken, dark? : Bool) -> (Double, Double, Double, Double)
 
 pub fn resolve_surface_rgba(@UiHostCore.SurfaceToken, dark? : Bool) -> (Double, Double, Double, Double)?
 
 pub fn snap_slider_value(Double, Double, Double, Double) -> Double
+
+pub let surface_slot : @UiHostCore.SurfaceSlot[UIKitSurface]
 
 // Errors
 

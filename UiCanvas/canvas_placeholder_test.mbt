@@ -58,3 +58,22 @@ test "canvas_stats_size reads the drawn size back from stats JSON" {
   assert_eq(@UiCanvas.canvas_stats_size("not json"), None)
   assert_eq(@UiCanvas.canvas_stats_size("{\"width\":10}"), None)
 }
+
+///|
+test "canvas damage round-trips and repaints only over the frame it names" {
+  let full = @UiCanvas.CanvasDamage::full(7L)
+  assert_eq(@UiCanvas.canvas_damage_decode(full.encode()), Some(full))
+  let d = @UiCanvas.CanvasDamage::partial(8L, 7L, 100.5, 8.0, 20.25, 40.0)
+  assert_eq(@UiCanvas.canvas_damage_decode(d.encode()), Some(d))
+  // Grown to whole device pixels at 2x, clamped to the bitmap.
+  assert_eq(d.repaint_rect(Some(7L), 2.0, 400, 100), Some((201, 16, 41, 80)))
+  assert_eq(d.repaint_rect(Some(6L), 2.0, 400, 100), None)
+  assert_eq(d.repaint_rect(None, 2.0, 400, 100), None)
+  assert_eq(full.repaint_rect(Some(7L), 2.0, 400, 100), None)
+  // A rect covering the whole bitmap is a full repaint.
+  let all = @UiCanvas.CanvasDamage::partial(9L, 8L, -1.0, -1.0, 300.0, 300.0)
+  assert_eq(all.repaint_rect(Some(8L), 1.0, 200, 100), None)
+  assert_eq(@UiCanvas.canvas_damage_decode(""), None)
+  assert_eq(@UiCanvas.canvas_damage_decode("[1,2,3]"), None)
+  assert_eq(@UiCanvas.canvas_damage_decode("[1,2,0,0,0,5]"), None)
+}

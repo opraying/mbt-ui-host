@@ -29,6 +29,8 @@ pub fn register_gpu_view(GtkSurface, @UiHost.UiHostSession[Int32], on_surface_re
 
 pub fn sf_symbol_to_icon_name(String) -> String
 
+pub let surface_slot : @UiHostCore.SurfaceSlot[GtkSurface]
+
 // Errors
 
 // Types and methods
