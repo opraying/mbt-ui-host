@@ -18,7 +18,7 @@ if (!ICONS) {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // SF Symbol name -> Lucide icon. Covers the HostGtk freedesktop table, the
-// HostWin32 Segoe table and the symbols Verx Studio uses.
+// HostSegoeIcons Segoe table and the symbols Verx Studio uses.
 const MAP = {
   "cpu": "cpu", "doc": "file", "eye": "eye", "map": "map", "pin": "pin",
   "tag": "tag", "bell": "bell", "bolt": "zap", "gear": "settings",

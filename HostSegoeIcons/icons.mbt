@@ -1,6 +1,6 @@
 ///|
 /// SF Symbol names to Segoe Fluent Icons glyphs (with Unicode fallbacks), shared
-/// by the Windows hosts (`HostWinUI3`, `HostWin32`). Pure data, no platform FFI.
+/// by `HostWinUI3`. Pure data, no platform FFI.
 
 ///|
 /// Shortlex-sorted `(symbol_name, segoe_fluent_glyph, unicode_fallback)` table

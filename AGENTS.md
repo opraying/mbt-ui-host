@@ -10,9 +10,8 @@
 | `UiHost/` | `UiHostSession`: retained tree, style, layout, frame loop (`native+js`) |
 | `UiGuest/` | Engine-neutral guest UI contract: `GuestUi`, `HostGuestUi`, `ComponentHost` over `opraying/host-value` (`native+js`) |
 | `HostAppKit/`, `HostUIKit/`, `HostAndroid/`, `HostGtk/`, `HostWinUI3/`, `HostDom/` | Platform backends (`HostWinUI3` is the Windows host) |
-| `HostWin32/` | Windows fallback for machines where WinUI 3 cannot start (no Windows App Runtime, Windows 10); frozen feature set |
-| `HostSegoeIcons/` | SF Symbol → Segoe Fluent glyph table shared by both Windows hosts (`native+js`) |
-| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/`, `HostMotionWin32/` | Compositor bridges over `opraying/motion`; every platform facade attaches one. GTK / WinUI 3 / Android / Win32 share `HostMotionSampler.PresentationMotion` and only supply a surface target |
+| `HostSegoeIcons/` | SF Symbol → Segoe Fluent glyph table for `HostWinUI3` (`native+js`) |
+| `HostMotionCommon/`, `HostMotionAppKit/`, `HostMotionUIKit/`, `HostMotionDom/`, `HostMotionSampler/`, `HostMotionWinUI3/`, `HostMotionGtk/`, `HostMotionAndroid/` | Compositor bridges over `opraying/motion`; every platform facade attaches one. GTK / WinUI 3 / Android share `HostMotionSampler.PresentationMotion` and only supply a surface target |
 | `HostTesting/` | Headless host, input tapes, film / pixel diffs, craft audits (`native+js`) |
 | `HostAppKitTesting/` | AppKit film recorder (real offscreen frames on `HostTesting`); test-only helpers never live in a platform backend |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |
@@ -22,7 +21,7 @@
 ## Invariants
 
 - **No UI-framework dependency**: Do not import `opraying/ui` or `opraying/ui-kit`, and do not link a JS VM.
-- **Windows features land in `HostWinUI3`**: `HostWin32` only keeps working as the fallback (layout, text, controls, motion); no new views (canvas, gpu, webview, video) or input streams there, and `HostWinUI3` must not import it.
+- **One Windows host**: `HostWinUI3` is the only Windows backend (the Win32 backend was removed). It runs on Windows 10 1809+ with the Windows App Runtime shipped next to the app (`opraying/win32` `WinAppRuntime::ensure`).
 - **Backends do not ship test code**: platform backends import `HostTesting` only `for "test"`; recorders and fixtures that need a real backend go in a `Host<Platform>Testing` package.
 - **CI runs every testable package**: a new package goes into `scripts/ci.sh` (`native_pkgs` and, when portable, the js list) in the same change.
 - **Core stays portable**: `UiHostCore`, `UiHost`, `UiGuest`, `HostTesting`, `HostMotionCommon`, and `HostMotionSampler` must pass both `--target native` and `--target js`.

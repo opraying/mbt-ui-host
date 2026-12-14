@@ -61,12 +61,11 @@ the matching `*_wbtest.mbt`:
 | --- | --- | --- |
 | Android | `HostAndroid/android_system_views.mbt` | `NumberPicker` positions are integers: position `i` is `min + i * step` (`@UiHostCore.stepper_value_at`), shown through a `Formatter`. `date_picker` is a compact button. `datetime` chains the date dialog into the time dialog and emits once. `glass_view` does not use `RenderEffect` blur: `View.setRenderEffect` (API 31+) blurs the view's own children, not the backdrop, so every API level gets the translucent material tint |
 | GTK4 | `HostGtk/gtk_system_views.mbt` | `radio` is a `CheckButton` grouped with a hidden anchor button that holds the unchecked state. Clicking an already-checked radio emits nothing (GTK sends no `toggled`). `date_picker` sets the `Calendar` with `set_year` / `set_month` / `set_day` (GTK 4.14+). `glass_view` materials are the `.uin-glass-*` classes in `GTK_THEME_CSS` |
-| Win32 | `HostWin32/win32_system_views.mbt` | Up-down, date-time picker, `WM_NOTIFY`, `EM_SETPASSWORDCHAR` and `ChooseColorW` flag constants are not exported by `opraying/win32` 0.1.18, so they are defined locally (commctrl.h / winuser.h values). Notifications are routed by source HWND (`WM_COMMAND` / `WM_VSCROLL` `lParam`, `WM_NOTIFY` `NMHDR.hwndFrom`). `radio` uses the non-auto `BS_RADIOBUTTON` so `checked` stays controlled. The stepper's buddy `EDIT` commits typed values on focus loss. `date_picker` switches modes with `DTM_SETFORMATW` |
 | WinUI3 | `HostWinUI3/winui3_system_views.mbt` | `opraying/win32` 0.1.19 has no `NumberBox`, `CalendarDatePicker`, `TimePicker`, `ColorPicker`, `Flyout` or `PasswordBox` bindings, so those are driven through raw vtable slots (`winui3_winrt.mbt`, IIDs and slots from `Microsoft.UI.Xaml.winmd`). `NumberBox` and `ColorPicker` are composable and are created through their `I…Factory::CreateInstance`. `stepper`, `date_picker` and `color_well` are registered only when their classes activate at runtime, otherwise they use the fallback. Dates show the UTC wall clock (like Win32): the `CalendarDatePicker` date is set at local noon so it never shifts a day. `secure_field` (`__secure`, or legacy `secure`) swaps a `PasswordBox` into the text field's `Border`, carrying the value, placeholder and `Edit` events. `glass_view` stays a fallback (no `AcrylicBrush` / `DesktopAcrylicBackdrop` binding). `IRadioButton` has no `GroupName` binding, so XAML auto-groups sibling radios |
 
-The Android, GTK4, Win32 and WinUI3 mappings are type-checked by
+The Android, GTK4 and WinUI3 mappings are type-checked by
 `./scripts/ci.sh` on every host. Their pure helpers run as unit tests
-(`HostAndroid`, `HostWin32` in CI, `HostGtk` on Linux CI). The widget code
+(`HostAndroid`, `HostWinUI3` in CI, `HostGtk` on Linux CI). The widget code
 itself has not been exercised on a device in this repository's CI.
 
 ## Portable fallback (`UiHost/system_view_fallback.mbt`)

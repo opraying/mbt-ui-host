@@ -47,8 +47,6 @@ native_pkgs=(
   HostAndroid
   HostMotionAndroid
   HostSegoeIcons
-  HostWin32
-  HostMotionWin32
   HostWinUI3
   HostMotionWinUI3
   HostWebGPU

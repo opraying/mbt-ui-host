@@ -7,7 +7,7 @@
 ## Packages
 
 - Core (`native+js`): `UiHostCore`, `UiHost`, `UiGuest`, `HostTesting`, `HostMotionCommon`, `HostMotionSampler`, `UiCanvas`, `UiCanvasWebGPU`, `UiGpu`, `UiVideo`, `UiWebView`.
-- Native backends (`native`): `HostAppKit`, `HostAppleCg`, `HostUIKit`, `HostAndroid`, `HostGtk`, `HostWin32`, `HostWinUI3`, `HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostWebGPU`.
+- Native backends (`native`): `HostAppKit`, `HostAppleCg`, `HostUIKit`, `HostAndroid`, `HostGtk`, `HostWinUI3`, `HostMotionAppKit`, `HostMotionUIKit`, `HostMotionGtk`, `HostMotionWinUI3`, `HostWebGPU`.
 - Web backends (`js`): `HostDom`, `HostMotionDom`, `HostWebGPUDom`.
 
 ## Common Usage Patterns

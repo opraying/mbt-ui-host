@@ -1,6 +1,0 @@
-import {
-  "opraying/ui-host/HostMotionSampler",
-  "opraying/ui-host/HostWin32",
-}
-
-supported_targets = "native"

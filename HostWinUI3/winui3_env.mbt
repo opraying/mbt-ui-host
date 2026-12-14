@@ -3,7 +3,7 @@
 /// motion / high contrast (a comctl32 subclass on the WinUI HWND forwards
 /// `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_SYSCOLORCHANGE` and
 /// `WM_DPICHANGED`), `Window.Closed`, the frame clock, host effects, and
-/// E2E `testid` helpers (subset of `HostWin32/win32_e2e.mbt`).
+/// E2E `testid` helpers.
 
 ///|
 /// `GetDpiForWindow` value to a DIP scale (`0` = unknown = `1.0`).
@@ -151,8 +151,7 @@ fn WinUI3Surface::on_window_env(self : WinUI3Surface, msg : Int32) -> Unit {
 
 ///|
 /// Attach WinUI window environment listeners (dark mode, reduce motion,
-/// relayout) — the `HostWin32.bind_window_lifecycle` contract: the surface
-/// follows OS theme changes itself, then reports `(dark, reduce_motion)`;
+/// relayout): the surface follows OS theme changes itself, then reports `(dark, reduce_motion)`;
 /// `on_relayout` runs after resizes and DPI changes. Returns the current
 /// `(dark, reduce_motion)`.
 pub fn bind_window_lifecycle(
@@ -225,7 +224,7 @@ fn winui3_alert_parts(arg : String) -> (String, String) {
 }
 
 ///|
-/// Host effects with `HostWin32`'s names and return strings.
+/// Host effects (`window_title`, `copy_clipboard`, `open_url`, `native_alert`, …).
 fn WinUI3Surface::run_host_effect(
   self : WinUI3Surface,
   kind : String,
