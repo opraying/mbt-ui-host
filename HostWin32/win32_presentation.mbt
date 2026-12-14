@@ -248,3 +248,96 @@ pub fn Win32Surface::set_presentation_interactive(
   ignore(id)
   ignore(interactive)
 }
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn model_frame_of(
+  self,
+  id,
+) {
+  Win32Surface::model_frame_of(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_presentation_opacity(
+  self,
+  id,
+  v,
+) {
+  Win32Surface::set_presentation_opacity(self, id, v)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_presentation_transform(
+  self,
+  id,
+  m,
+) {
+  Win32Surface::set_presentation_transform(self, id, m)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_presentation_size(
+  self,
+  id,
+  s,
+) {
+  Win32Surface::set_presentation_size(self, id, s)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_presentation_paint_parts(
+  self,
+  id,
+  bg,
+  radius,
+  bw,
+  bc,
+) {
+  self.set_presentation_paint(
+    id,
+    background?=bg,
+    corner_radius?=radius,
+    border_width?=bw,
+    border_color?=bc,
+  )
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn reset_presentation_paint(
+  self,
+  id,
+) {
+  Win32Surface::reset_presentation_paint(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_presentation_interactive(
+  self,
+  id,
+  on,
+) {
+  Win32Surface::set_presentation_interactive(self, id, on)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn request_frame(
+  self,
+  cb,
+) {
+  Win32Surface::request_frame(self, cb)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn reduce_motion(
+  self,
+) {
+  Win32Surface::reduce_motion(self)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for Win32Surface with fn set_motion_ops(
+  self,
+  ops,
+) {
+  Win32Surface::set_motion_ops(self, ops)
+}

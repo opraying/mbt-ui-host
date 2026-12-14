@@ -20,8 +20,8 @@
 /// and the model value is restored once a channel settles. Retiring nodes stop
 /// hit testing (`set_interactive`). `reduce_motion` snaps.
 ///
-/// A platform package (`HostMotionGtk`, `HostMotionWinUI3`, ...) supplies only
-/// the target over its surface and an `attach` that registers `motion_ops`.
+/// A surface implements `@UiHostCore.PresentationHost`; the platform packages
+/// (`HostMotionGtk`, `HostMotionWinUI3`, ...) only name the types for it.
 
 ///|
 /// Telemetry counters recorded by `PresentationMotion`.
@@ -130,6 +130,41 @@ pub fn PresentationMotion::new(
     samples: 0,
     peak_active: 0,
   }
+}
+
+///|
+/// `PresentationTarget` writing to `surface`'s presentation layer.
+pub fn[S : @UiHostCore.PresentationHost] presentation_target(
+  surface : S,
+) -> PresentationTarget {
+  {
+    model_frame: fn(id) { S::model_frame_of(surface, id) },
+    set_opacity: fn(id, v) { S::set_presentation_opacity(surface, id, v) },
+    set_transform: fn(id, m) { S::set_presentation_transform(surface, id, m) },
+    set_size: fn(id, s) { S::set_presentation_size(surface, id, s) },
+    set_paint: fn(id, bg, radius, bw, bc) {
+      S::set_presentation_paint_parts(surface, id, bg, radius, bw, bc)
+    },
+    reset_paint: fn(id) { S::reset_presentation_paint(surface, id) },
+    set_interactive: fn(id, on) {
+      S::set_presentation_interactive(surface, id, on)
+    },
+    request_frame: fn(cb) { S::request_frame(surface, cb) },
+    reduce_motion: fn() { S::reduce_motion(surface) },
+  }
+}
+
+///|
+/// Attach a `PresentationMotion` to `surface`, registering its
+/// `MotionOps[Int32]` via `set_motion_ops`. Call before the surface's
+/// `host_ops()` is captured (the `setup` hook of `mount_window` /
+/// `mount_session`).
+pub fn[S : @UiHostCore.PresentationHost] PresentationMotion::attach(
+  surface : S,
+) -> PresentationMotion {
+  let host = PresentationMotion::new(presentation_target(surface))
+  S::set_motion_ops(surface, Some(host.motion_ops()))
+  host
 }
 
 ///|

@@ -211,3 +211,94 @@ pub fn GtkSurface::reduce_motion(_self : GtkSurface) -> Bool {
     None => false
   }
 }
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn model_frame_of(
+  self,
+  id,
+) {
+  GtkSurface::model_frame_of(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_presentation_opacity(
+  self,
+  id,
+  v,
+) {
+  GtkSurface::set_presentation_opacity(self, id, v)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_presentation_transform(
+  self,
+  id,
+  m,
+) {
+  GtkSurface::set_presentation_transform(self, id, m)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_presentation_size(
+  self,
+  id,
+  s,
+) {
+  GtkSurface::set_presentation_size(self, id, s)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_presentation_paint_parts(
+  self,
+  id,
+  bg,
+  radius,
+  bw,
+  bc,
+) {
+  self.set_presentation_paint(
+    id,
+    background?=bg,
+    corner_radius?=radius,
+    border_width?=bw,
+    border_color?=bc,
+  )
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn reset_presentation_paint(
+  self,
+  id,
+) {
+  GtkSurface::reset_presentation_paint(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_presentation_interactive(
+  self,
+  id,
+  on,
+) {
+  GtkSurface::set_presentation_interactive(self, id, on)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn request_frame(
+  self,
+  cb,
+) {
+  GtkSurface::request_frame(self, cb)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn reduce_motion(self) {
+  GtkSurface::reduce_motion(self)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for GtkSurface with fn set_motion_ops(
+  self,
+  ops,
+) {
+  GtkSurface::set_motion_ops(self, ops)
+}

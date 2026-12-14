@@ -7,8 +7,6 @@ import {
 }
 
 // Values
-pub fn attach(@HostGtk.GtkSurface) -> @HostMotionSampler.PresentationMotion
-
 pub fn surface_target(@HostGtk.GtkSurface) -> @HostMotionSampler.PresentationTarget
 
 // Errors

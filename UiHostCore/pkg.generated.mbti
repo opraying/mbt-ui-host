@@ -1054,3 +1054,16 @@ pub(open) trait NativeViewHost {
   fn has_custom_view(Self, String) -> Bool
   fn custom_view_names(Self) -> Array[String]
 }
+
+pub(open) trait PresentationHost {
+  fn model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
+  fn set_presentation_opacity(Self, Int32, Double?) -> Unit
+  fn set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
+  fn set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
+  fn set_presentation_paint_parts(Self, Int32, (Double, Double, Double, Double)?, Double?, Double?, (Double, Double, Double, Double)?) -> Unit
+  fn reset_presentation_paint(Self, Int32) -> Unit
+  fn set_presentation_interactive(Self, Int32, Bool) -> Unit
+  fn request_frame(Self, (Double) -> Unit) -> Unit
+  fn reduce_motion(Self) -> Bool
+  fn set_motion_ops(Self, HostMotionOps[Int32]?) -> Unit
+}

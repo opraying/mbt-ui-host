@@ -7,8 +7,6 @@ import {
 }
 
 // Values
-pub fn attach(@HostAndroid.AndroidSurface) -> @HostMotionSampler.PresentationMotion
-
 pub fn surface_target(@HostAndroid.AndroidSurface) -> @HostMotionSampler.PresentationTarget
 
 // Errors

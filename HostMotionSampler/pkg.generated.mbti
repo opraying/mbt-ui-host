@@ -12,6 +12,8 @@ import {
 // Values
 pub fn curve_of_transition(@UiHostCore.AnimTransition) -> @MotionCurve.Curve
 
+pub fn[S : @UiHostCore.PresentationHost] presentation_target(S) -> PresentationTarget
+
 // Errors
 
 // Types and methods
@@ -21,6 +23,7 @@ pub struct PresentationMotion {
 }
 pub fn PresentationMotion::active_keyframe_animation(Self, Int32) -> String?
 pub fn PresentationMotion::advance(Self, Double) -> Bool
+pub fn[S : @UiHostCore.PresentationHost] PresentationMotion::attach(S) -> Self
 pub fn PresentationMotion::has_active(Self) -> Bool
 pub fn PresentationMotion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
 pub fn PresentationMotion::new(PresentationTarget) -> Self

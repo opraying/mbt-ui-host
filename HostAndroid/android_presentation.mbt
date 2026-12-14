@@ -313,3 +313,96 @@ pub fn AndroidSurface::set_presentation_interactive(
   guard self.nodes.get(id) is Some(node) else { return }
   with_jni_frame(fn() { node.outer_view().set_enabled(interactive) })
 }
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn model_frame_of(
+  self,
+  id,
+) {
+  AndroidSurface::model_frame_of(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_presentation_opacity(
+  self,
+  id,
+  v,
+) {
+  AndroidSurface::set_presentation_opacity(self, id, v)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_presentation_transform(
+  self,
+  id,
+  m,
+) {
+  AndroidSurface::set_presentation_transform(self, id, m)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_presentation_size(
+  self,
+  id,
+  s,
+) {
+  AndroidSurface::set_presentation_size(self, id, s)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_presentation_paint_parts(
+  self,
+  id,
+  bg,
+  radius,
+  bw,
+  bc,
+) {
+  self.set_presentation_paint(
+    id,
+    background?=bg,
+    corner_radius?=radius,
+    border_width?=bw,
+    border_color?=bc,
+  )
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn reset_presentation_paint(
+  self,
+  id,
+) {
+  AndroidSurface::reset_presentation_paint(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_presentation_interactive(
+  self,
+  id,
+  on,
+) {
+  AndroidSurface::set_presentation_interactive(self, id, on)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn request_frame(
+  self,
+  cb,
+) {
+  AndroidSurface::request_frame(self, cb)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn reduce_motion(
+  self,
+) {
+  AndroidSurface::reduce_motion(self)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for AndroidSurface with fn set_motion_ops(
+  self,
+  ops,
+) {
+  AndroidSurface::set_motion_ops(self, ops)
+}

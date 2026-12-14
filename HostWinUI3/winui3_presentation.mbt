@@ -229,3 +229,96 @@ pub fn WinUI3Surface::set_presentation_interactive(
     _ => ()
   }
 }
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn model_frame_of(
+  self,
+  id,
+) {
+  WinUI3Surface::model_frame_of(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_presentation_opacity(
+  self,
+  id,
+  v,
+) {
+  WinUI3Surface::set_presentation_opacity(self, id, v)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_presentation_transform(
+  self,
+  id,
+  m,
+) {
+  WinUI3Surface::set_presentation_transform(self, id, m)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_presentation_size(
+  self,
+  id,
+  s,
+) {
+  WinUI3Surface::set_presentation_size(self, id, s)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_presentation_paint_parts(
+  self,
+  id,
+  bg,
+  radius,
+  bw,
+  bc,
+) {
+  self.set_presentation_paint(
+    id,
+    background?=bg,
+    corner_radius?=radius,
+    border_width?=bw,
+    border_color?=bc,
+  )
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn reset_presentation_paint(
+  self,
+  id,
+) {
+  WinUI3Surface::reset_presentation_paint(self, id)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_presentation_interactive(
+  self,
+  id,
+  on,
+) {
+  WinUI3Surface::set_presentation_interactive(self, id, on)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn request_frame(
+  self,
+  cb,
+) {
+  WinUI3Surface::request_frame(self, cb)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn reduce_motion(
+  self,
+) {
+  WinUI3Surface::reduce_motion(self)
+}
+
+///|
+pub impl @UiHostCore.PresentationHost for WinUI3Surface with fn set_motion_ops(
+  self,
+  ops,
+) {
+  WinUI3Surface::set_motion_ops(self, ops)
+}

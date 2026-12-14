@@ -7,8 +7,6 @@ import {
 }
 
 // Values
-pub fn attach(@HostWin32.Win32Surface) -> @HostMotionSampler.PresentationMotion
-
 pub fn surface_target(@HostWin32.Win32Surface) -> @HostMotionSampler.PresentationTarget
 
 // Errors

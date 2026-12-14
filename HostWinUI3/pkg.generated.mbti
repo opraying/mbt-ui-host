@@ -95,6 +95,7 @@ pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn WinUI3Surface::snapshot_json(Self) -> @json.Json
 pub fn WinUI3Surface::text_by_testid(Self, String) -> String?
 pub impl @UiHostCore.NativeViewHost for WinUI3Surface
+pub impl @UiHostCore.PresentationHost for WinUI3Surface
 
 // Type aliases
 

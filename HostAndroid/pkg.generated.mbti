@@ -86,6 +86,7 @@ pub fn AndroidSurface::set_presentation_transform(Self, Int32, (Double, Double, 
 pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?
 pub impl @UiHostCore.NativeViewHost for AndroidSurface
+pub impl @UiHostCore.PresentationHost for AndroidSurface
 
 // Type aliases
 

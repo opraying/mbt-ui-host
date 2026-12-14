@@ -92,6 +92,7 @@ pub fn Win32Surface::toggle_testid(Self, String, Bool) -> Bool
 pub fn Win32Surface::vibrate_count(Self) -> Int32
 pub fn Win32Surface::window(Self) -> @Winuser.Window
 pub impl @UiHostCore.NativeViewHost for Win32Surface
+pub impl @UiHostCore.PresentationHost for Win32Surface
 
 // Type aliases
 

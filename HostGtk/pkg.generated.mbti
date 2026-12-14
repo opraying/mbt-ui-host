@@ -87,6 +87,7 @@ pub fn GtkSurface::set_presentation_transform(Self, Int32, (Double, Double, Doub
 pub fn GtkSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn GtkSurface::widget_of(Self, Int32) -> @Gtk.Widget?
 pub impl @UiHostCore.NativeViewHost for GtkSurface
+pub impl @UiHostCore.PresentationHost for GtkSurface
 
 pub struct PangoCanvasText {
   // private fields
