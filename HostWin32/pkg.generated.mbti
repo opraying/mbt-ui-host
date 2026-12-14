@@ -67,15 +67,24 @@ pub fn Win32Surface::hwnd_of(Self, Int32) -> UInt64?
 pub fn Win32Surface::is_dark_mode(Self) -> Bool
 pub fn Win32Surface::last_clipboard(Self) -> String
 pub fn Win32Surface::last_shared(Self) -> String
+pub fn Win32Surface::model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
 pub fn Win32Surface::new(@Winuser.Window, device_hub? : @UiHostCore.HostDeviceHub) -> Self
 pub fn Win32Surface::node_by_testid(Self, String) -> Int32?
 pub fn Win32Surface::node_clips_to_bounds(Self, Int32) -> Bool
+pub fn Win32Surface::reduce_motion(Self) -> Bool
+pub fn Win32Surface::request_frame(Self, (Double) -> Unit) -> Unit
+pub fn Win32Surface::reset_presentation_paint(Self, Int32) -> Unit
 pub fn Win32Surface::root_id(Self) -> Int32
 pub fn Win32Surface::scroll_testid(Self, String, Double, Double) -> Bool
 pub fn Win32Surface::select_testid(Self, String, String) -> Bool
 pub fn Win32Surface::set_dark_mode(Self, Bool) -> Bool
 pub fn Win32Surface::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
 pub fn Win32Surface::set_num_testid(Self, String, Double) -> Bool
+pub fn Win32Surface::set_presentation_interactive(Self, Int32, Bool) -> Unit
+pub fn Win32Surface::set_presentation_opacity(Self, Int32, Double?) -> Unit
+pub fn Win32Surface::set_presentation_paint(Self, Int32, background? : (Double, Double, Double, Double), corner_radius? : Double, border_width? : Double, border_color? : (Double, Double, Double, Double)) -> Unit
+pub fn Win32Surface::set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
+pub fn Win32Surface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn Win32Surface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn Win32Surface::snapshot_json(Self) -> @json.Json
 pub fn Win32Surface::text_by_testid(Self, String) -> String?

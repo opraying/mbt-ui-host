@@ -242,15 +242,18 @@ fn Win32Surface::apply_node_frame(
       }
     None => (0.0, 0.0)
   }
+  let (w, h, translate_x, translate_y, scale_x, scale_y) = self.presented_frame(
+    node,
+  )
   let (px_x, px_y, px_w, px_h) = compute_win32_frame_px(
     x=node.frame_x,
     y=node.frame_y,
-    w=node.frame_w,
-    h=node.frame_h,
-    translate_x=node.translate_x,
-    translate_y=node.translate_y,
-    scale_x=node.scale_x,
-    scale_y=node.scale_y,
+    w~,
+    h~,
+    translate_x~,
+    translate_y~,
+    scale_x~,
+    scale_y~,
     scroll_x~,
     scroll_y~,
     dpi_scale=self.dpi_scale,

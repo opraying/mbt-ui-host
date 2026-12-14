@@ -36,6 +36,8 @@ pub struct Win32Surface {
   priv env_listeners : Array[(Bool, Bool) -> Unit]
   priv mut share_handler : ((String) -> Bool)?
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  // Overrides of animating nodes (`win32_presentation.mbt`).
+  priv presentations : Map[Int32, Win32Presentation]
   priv mut relayout_cb : (() -> Unit)?
   priv mut last_clipboard : String
   priv mut last_shared : String
@@ -104,6 +106,7 @@ pub fn Win32Surface::new(
     env_listeners: [],
     share_handler: None,
     motion_ops: None,
+    presentations: Map([]),
     relayout_cb: None,
     last_clipboard: "",
     last_shared: "",
