@@ -337,6 +337,16 @@ pub fn Context2D::line_width(self : Context2D) -> Double {
 }
 
 ///|
+pub fn Context2D::miter_limit(self : Context2D) -> Double {
+  self.state.miter_limit
+}
+
+///|
+pub fn Context2D::line_dash_offset(self : Context2D) -> Double {
+  self.state.dash_offset
+}
+
+///|
 pub fn Context2D::set_line_cap(
   self : Context2D,
   cap : @UiCanvas.LineCap,
@@ -1231,6 +1241,7 @@ pub fn Context2D::draw_image_rgba(
   dy : Double,
   dw? : Double,
   dh? : Double,
+  premultiplied~ : Bool = false,
 ) -> Bool {
   self.builder.draw_bitmap_rgba(
     dx,
@@ -1241,6 +1252,7 @@ pub fn Context2D::draw_image_rgba(
     height,
     rgba,
     alpha=self.state.alpha,
+    premultiplied~,
   )
 }
 
@@ -1254,6 +1266,7 @@ pub fn Context2D::put_image_data(
   height : Int32,
   dx : Double,
   dy : Double,
+  premultiplied~ : Bool = false,
 ) -> Bool {
   guard self.state.ctm.invert() is Some(inv) else { return false }
   self.builder.save()
@@ -1266,6 +1279,7 @@ pub fn Context2D::put_image_data(
     width,
     height,
     rgba,
+    premultiplied~,
   )
   self.builder.restore()
   ok
