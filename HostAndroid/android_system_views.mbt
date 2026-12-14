@@ -721,6 +721,7 @@ fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
     ("date_picker", fn() { self.make_android_date_picker_spec() }),
     ("glass_view", fn() { self.make_android_glass_view_spec() }),
     ("switch", fn() { self.make_android_switch_spec() }),
+    ("canvas", fn() { self.make_android_canvas_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {
