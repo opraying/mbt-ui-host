@@ -240,11 +240,15 @@ fn MockNativeHost::measure_mock_leaf(
             _ => ""
           }
           let natural_w = text.length().to_double() * char_w
-          // Respect explicit NoWrap (rich_text wrap=NoWrap / truncate):
+          // Respect explicit NoWrap (rich_text wrap=NoWrap / truncate max_lines=1):
           // height stays single-line; width negotiation is the layout's job.
           let nowrap = match n.props.get("wrap") {
             Some(Wrap(NoWrap)) => true
-            _ => false
+            _ =>
+              match self.visuals.get(node_id) {
+                Some(v) => v.text.max_lines == 1
+                None => false
+              }
           }
           let content_avail : Double? = match avail_w {
             Some(aw) => {

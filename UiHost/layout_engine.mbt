@@ -2712,9 +2712,17 @@ fn[Node] readonly_layout_style_for(
     } else {
       Some(Map([("state", live.data_state)]))
     }
+    let use_legacy = live.legacy_style_prop_count > 0
+    let base_patch = if use_legacy {
+      base_patch_from_legacy_props(live.kind, live.props)
+    } else {
+      None
+    }
+    let default_align_center = !use_legacy &&
+      (live.kind == RowButton || live.kind == Link)
     let resolved = style_state.engine.resolve(
       class_str=live.class_name,
-      base_patch?=base_patch_from_legacy_props(live.kind, live.props),
+      base_patch?,
       inherited=base_inh,
       states=node_state_mask(live, style_state.window_active, false),
       position=live.last_pos_mask,
@@ -2722,6 +2730,7 @@ fn[Node] readonly_layout_style_for(
       default_chrome=default_chrome_for_kind(live.kind, live.props),
       chrome_override?=live.chrome_override,
       default_row=default_row_for_kind(live.kind, live.props),
+      default_align_center~,
     )
     Some(resolved.layout)
   } else {

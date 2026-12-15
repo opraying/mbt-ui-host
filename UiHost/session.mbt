@@ -70,6 +70,8 @@ pub struct HostNode[Node] {
   priv mut sticky_pinned : Bool
   priv mut refresh_child_count : Int32
   priv mut vp_dep : Int32
+  priv mut has_pos_variant : Bool
+  priv mut legacy_style_prop_count : Int32
   priv mut host_view_alive : Bool
   priv mut last_style_epoch : UInt64
   priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
@@ -609,6 +611,8 @@ fn[Node] UiHostSession::new_internal(
     sticky_pinned: false,
     refresh_child_count: 0,
     vp_dep: 0,
+    has_pos_variant: false,
+    legacy_style_prop_count: 0,
     host_view_alive: true,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
@@ -2423,6 +2427,8 @@ pub fn[Node] UiHostSession::create_host_node(
     sticky_pinned: false,
     refresh_child_count: 0,
     vp_dep: 0,
+    has_pos_variant: false,
+    legacy_style_prop_count: 0,
     host_view_alive: materialize,
     last_style_epoch: 0UL,
     last_passthrough_inherited: None,
@@ -3159,6 +3165,39 @@ pub fn[Node] UiHostSession::destroy_node(
 ///|
 
 ///|
+fn is_legacy_style_prop_key(key : String) -> Bool {
+  match key {
+    "width"
+    | "height"
+    | "min_width"
+    | "max_width"
+    | "min_height"
+    | "max_height"
+    | "padding"
+    | "spacing"
+    | "row_gap"
+    | "column_gap"
+    | "flex_grow"
+    | "grow"
+    | "flex_shrink"
+    | "align"
+    | "fill_cross"
+    | "custom:__box_col"
+    | "justify"
+    | "wrap"
+    | "corner_radius"
+    | "opacity"
+    | "font_size"
+    | "font_weight"
+    | "translate_x"
+    | "translate_y"
+    | "scale_x"
+    | "scale_y" => true
+    _ => false
+  }
+}
+
+///|
 fn is_mutable_native_prop(kind : @UiHostCore.NativeKind, key : String) -> Bool {
   if is_controlled_prop_key(kind, key) {
     return true
@@ -3181,6 +3220,9 @@ pub fn[Node] UiHostSession::set_prop_on_node(
     return
   }
   self.batch_nodes_patched.val += 1
+  if is_legacy_style_prop_key(key) && !live.props.contains(key) {
+    live.legacy_style_prop_count += 1
+  }
   if key == "testid" || prop is TestId(_) {
     self.unindex_node_current_testid(live)
   }
@@ -3436,11 +3478,22 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   if key == "testid" {
     self.unindex_node_current_testid(live)
   }
+  if is_legacy_style_prop_key(key) &&
+    live.props.contains(key) &&
+    live.legacy_style_prop_count > 0 {
+    live.legacy_style_prop_count -= 1
+  }
   live.props.remove(key)
   let raw_key = if key.has_prefix("custom:") {
     key[7:].to_owned()
   } else {
-    live.props.remove("custom:" + key)
+    let custom_k = "custom:" + key
+    if is_legacy_style_prop_key(custom_k) &&
+      live.props.contains(custom_k) &&
+      live.legacy_style_prop_count > 0 {
+      live.legacy_style_prop_count -= 1
+    }
+    live.props.remove(custom_k)
     key
   }
   if key == "custom:__motion_transition" ||

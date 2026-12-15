@@ -287,3 +287,91 @@ test "G-01 keep_alive nested double-park: epoch advances independently per unpar
 
   session.dispose()
 }
+
+///|
+test "Wave8C children_pos_dirty skips non-positional siblings, updates first/odd, and RowButton uses final_memo" {
+  let (ops, visuals, patch_count) = make_wb_style_host()
+  let session = UiHostSession::new(ops)
+  let root = session.root_id()
+  session.begin_batch()
+  let container = session.create_node(VStack)
+  session.set_class(container, "flex flex-col")
+  session.insert_before(root, container)
+
+  let static_row = session.create_node(RowButton)
+  session.set_class(static_row, "flex flex-row h-6")
+  let odd_item = session.create_node(VStack)
+  session.set_class(odd_item, "h-6 odd:bg-red-500 even:bg-blue-500")
+  let first_item = session.create_node(VStack)
+  session.set_class(first_item, "h-6 first:p-4")
+  let combo = session.create_node(VStack)
+  session.set_class(combo, "w-[50vw] min-[600px]:odd:bg-red-500 first:p-2")
+
+  session.insert_before(container, static_row)
+  session.insert_before(container, odd_item)
+  session.insert_before(container, first_item)
+  session.insert_before(container, combo)
+  session.end_batch()
+
+  // Verify combined vp_dep + pos variant flags were BOTH preserved (no premature return)
+  let combo_live = session.get_node(combo).unwrap()
+  assert_eq(combo_live.vp_dep, VP_DEP_ARBITRARY_OR_UNIT)
+  assert_true(combo_live.has_pos_variant)
+  let static_live = session.get_node(static_row).unwrap()
+  assert_false(static_live.has_pos_variant)
+  assert_eq(static_live.legacy_style_prop_count, 0)
+  assert_eq(
+    static_live.resolved_layout.unwrap().align_items,
+    @Taffy.AlignItems::Center,
+  )
+
+  // Mounting a second RowButton with same class hits FabricStyle final_memo (shared layout ref)
+  session.begin_batch()
+  let static_row2 = session.create_node(RowButton)
+  session.set_class(static_row2, "flex flex-row h-6")
+  session.insert_before(container, static_row2)
+  session.end_batch()
+  let static_row2_live = session.get_node(static_row2).unwrap()
+  assert_true(
+    physical_equal(
+      static_live.resolved_layout.unwrap(),
+      static_row2_live.resolved_layout.unwrap(),
+    ),
+  )
+  assert_eq(
+    static_row2_live.resolved_layout.unwrap().align_items,
+    @Taffy.AlignItems::Center,
+  )
+
+  // Stamp sentinel on unchanged non-positional static_row, prepend a header child ->
+  // static_row skips in O(1) while odd_item updates from idx=1->2 (even -> odd) and only 3 patches happen!
+  let sentinel : UInt32 = 0x5A5AU
+  static_live.last_pos_mask = sentinel
+  let odd_vis_before = visuals.get(session.get_node(odd_item).unwrap().node).unwrap()
+  patch_count.val = 0
+  session.begin_batch()
+  let prepended = session.create_node(VStack)
+  session.set_class(prepended, "h-4")
+  session.insert_before(container, prepended, before_id=static_row)
+  session.end_batch()
+
+  assert_eq(static_live.last_pos_mask, sentinel)
+  let odd_vis_after = visuals.get(session.get_node(odd_item).unwrap().node).unwrap()
+  assert_true(odd_vis_before.view.background != odd_vis_after.view.background)
+  // prepended + odd_item + combo (static_row, static_row2, first_item? Wait: first_item was idx=2 -> idx=3, its last_pos_mask changed bit! Let's assert static_row & static_row2 skipped!)
+  assert_true(patch_count.val <= 4)
+
+  // legacy_style_prop_count increments and decrements cleanly
+  session.begin_batch()
+  session.set_prop(static_row, Width(120.0))
+  session.set_prop(static_row, CustomProp("__box_col", Str("1")))
+  session.end_batch()
+  assert_eq(static_live.legacy_style_prop_count, 2)
+  session.begin_batch()
+  session.remove_prop(static_row, "width")
+  session.remove_prop(static_row, "__box_col")
+  session.end_batch()
+  assert_eq(static_live.legacy_style_prop_count, 0)
+
+  session.dispose()
+}

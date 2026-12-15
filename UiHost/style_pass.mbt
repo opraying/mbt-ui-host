@@ -407,6 +407,15 @@ const VP_DEP_STD_BREAKPOINTS : Int32 = 1
 const VP_DEP_ARBITRARY_OR_UNIT : Int32 = 2
 
 ///|
+const VP_DEP_MASK : Int32 = 3
+
+///|
+const CLASS_FLAG_POS_VARIANT : Int32 = 4
+
+///|
+const CLASS_FLAGS_CACHE_MAX : Int32 = 4096
+
+///|
 fn std_breakpoint_bucket(vw : Double) -> Int32 {
   if vw < 640.0 {
     0
@@ -448,12 +457,13 @@ fn utility_has_viewport_unit(util : StringView) -> Bool {
 }
 
 ///|
-fn classify_token_viewport_dep(tok : StringView) -> Int32 {
+fn classify_token_flags(tok : StringView) -> Int32 {
   let len = tok.length()
   if len == 0 {
     return VP_DEP_NONE
   }
   let mut dep = VP_DEP_NONE
+  let mut pos_flag = 0
   let mut seg_start = 0
   let mut bracket_depth = 0
   for i in 0..<len {
@@ -469,38 +479,45 @@ fn classify_token_viewport_dep(tok : StringView) -> Int32 {
       if seg.has_prefix("min-[") ||
         seg.has_prefix("max-[") ||
         seg.has_prefix("@") {
-        return VP_DEP_ARBITRARY_OR_UNIT
-      }
-      match seg {
-        "sm"
-        | "md"
-        | "lg"
-        | "xl"
-        | "2xl"
-        | "max-sm"
-        | "max-md"
-        | "max-lg"
-        | "max-xl"
-        | "max-2xl" => dep = VP_DEP_STD_BREAKPOINTS
-        _ => ()
+        dep = VP_DEP_ARBITRARY_OR_UNIT
+      } else {
+        match seg {
+          "sm"
+          | "md"
+          | "lg"
+          | "xl"
+          | "2xl"
+          | "max-sm"
+          | "max-md"
+          | "max-lg"
+          | "max-xl"
+          | "max-2xl" =>
+            if VP_DEP_STD_BREAKPOINTS > dep {
+              dep = VP_DEP_STD_BREAKPOINTS
+            }
+          "first" | "last" | "only" | "odd" | "even" =>
+            pos_flag = CLASS_FLAG_POS_VARIANT
+          _ => ()
+        }
       }
       seg_start = i + 1
     }
   }
   let util = tok.clamped_view(start=seg_start, end=len)
-  if utility_has_viewport_unit(util) {
-    return VP_DEP_ARBITRARY_OR_UNIT
+  if dep != VP_DEP_ARBITRARY_OR_UNIT && utility_has_viewport_unit(util) {
+    dep = VP_DEP_ARBITRARY_OR_UNIT
   }
-  dep
+  dep | pos_flag
 }
 
 ///|
-fn classify_class_viewport_dep(class_str : String) -> Int32 {
+fn classify_class_flags(class_str : String) -> Int32 {
   let len = class_str.length()
   if len == 0 {
     return VP_DEP_NONE
   }
   let mut dep = VP_DEP_NONE
+  let mut pos_flag = 0
   let mut i = 0
   while i < len {
     while i < len {
@@ -529,15 +546,40 @@ fn classify_class_viewport_dep(class_str : String) -> Int32 {
       i += 1
     }
     let tok = class_str.clamped_view(start~, end=i)
-    let td = classify_token_viewport_dep(tok)
-    if td == VP_DEP_ARBITRARY_OR_UNIT {
-      return VP_DEP_ARBITRARY_OR_UNIT
-    }
+    let tf = classify_token_flags(tok)
+    let td = tf & VP_DEP_MASK
     if td > dep {
       dep = td
     }
+    if (tf & CLASS_FLAG_POS_VARIANT) != 0 {
+      pos_flag = CLASS_FLAG_POS_VARIANT
+    }
+    if dep == VP_DEP_ARBITRARY_OR_UNIT && pos_flag != 0 {
+      return VP_DEP_ARBITRARY_OR_UNIT | CLASS_FLAG_POS_VARIANT
+    }
   }
-  dep
+  dep | pos_flag
+}
+
+///|
+fn[Node] cached_class_flags(
+  style_state : StyleState[Node],
+  class_str : String,
+) -> Int32 {
+  if class_str.is_empty() {
+    return 0
+  }
+  match style_state.class_flags_cache.get(class_str) {
+    Some(flags) => flags
+    None => {
+      if style_state.class_flags_cache.length() >= CLASS_FLAGS_CACHE_MAX {
+        style_state.class_flags_cache.clear()
+      }
+      let flags = classify_class_flags(class_str)
+      style_state.class_flags_cache[class_str] = flags
+      flags
+    }
+  }
 }
 
 ///|
@@ -570,6 +612,7 @@ priv struct StyleState[Node] {
   scoped_engines : Map[String, (@FabricStyle.StyleEngine, Bool?)]
   transitions : @FabricStyle.TransitionTracker
   animated_overrides : Map[Int32, AnimatedChannelOverrides]
+  class_flags_cache : Map[String, Int32]
   pending_visual_applies : Array[
     (HostNode[Node], @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch),
   ]
@@ -618,6 +661,7 @@ fn[Node] StyleState::new(
     scoped_engines: Map([]),
     transitions: @FabricStyle.TransitionTracker::new(),
     animated_overrides: Map([]),
+    class_flags_cache: Map([]),
     pending_visual_applies: [],
     pending_motion_visuals: [],
     pending_motion_keyframes: [],
@@ -1290,9 +1334,17 @@ fn[Node] resolve_single_styled_node(
   } else {
     Some(Map([("state", live.data_state)]))
   }
+  let use_legacy = live.legacy_style_prop_count > 0
+  let base_patch = if use_legacy {
+    base_patch_from_legacy_props(live.kind, live.props)
+  } else {
+    None
+  }
+  let default_align_center = !use_legacy &&
+    (live.kind == RowButton || live.kind == Link)
   let resolved = node_engine.resolve(
     class_str=live.class_name,
-    base_patch?=base_patch_from_legacy_props(live.kind, live.props),
+    base_patch?,
     inherited=node_inherited,
     states=node_state_mask(live, style_state.window_active, focus_within),
     position=pos_mask,
@@ -1300,6 +1352,7 @@ fn[Node] resolve_single_styled_node(
     default_chrome=default_chrome_for_kind(live.kind, live.props),
     chrome_override?=live.chrome_override,
     default_row=default_row_for_kind(live.kind, live.props),
+    default_align_center~,
   )
   live.last_child_inherited = Some(resolved.child_inherited)
   update_node_tracked_states(
@@ -1581,7 +1634,7 @@ fn[Node] resolve_style_subtree(
     // G-01 fast path: skip completely untouched subtrees in O(1).
     if !force_subtree &&
       !epoch_stale &&
-      !parent_pos_dirty &&
+      (!parent_pos_dirty || !live.has_pos_variant) &&
       !live.node_style_dirty &&
       !live.descendant_style_dirty {
       continue
@@ -1601,7 +1654,9 @@ fn[Node] resolve_style_subtree(
     } else {
       pos_mask = pos_mask | @Tailwind.TW_POS_EVEN
     }
-    let pos_changed = parent_pos_dirty && live.last_pos_mask != pos_mask
+    let pos_changed = parent_pos_dirty &&
+      live.has_pos_variant &&
+      live.last_pos_mask != pos_mask
     let (node_engine, node_inherited, node_scope) = match live.theme_scope {
       Some(scope) =>
         match style_state.scoped_engines.get(scope) {
@@ -2124,6 +2179,7 @@ fn[Node] make_fabric_style_driver(
       }
       live.tracked_states = 0U
       update_node_vp_dep(style_state, live, VP_DEP_NONE)
+      live.has_pos_variant = false
       style_state.transitions.remove_node(live.id)
       style_state.animated_overrides.remove(live.id)
     },
@@ -2141,6 +2197,7 @@ fn[Node] make_fabric_style_driver(
       style_state.pending_motion_visuals.clear()
       style_state.pending_motion_keyframes.clear()
       style_state.z_dirty_parents.clear()
+      style_state.class_flags_cache.clear()
       style_state.focus_within_tracked_count = 0
     },
     reset_patches_applied: fn() { style_state.patches_applied = 0 },
@@ -2230,10 +2287,13 @@ fn[Node] make_fabric_style_driver(
       }
     },
     on_class_changed: fn(live, s) {
-      update_node_vp_dep(style_state, live, classify_class_viewport_dep(s))
+      let flags = cached_class_flags(style_state, s)
+      update_node_vp_dep(style_state, live, flags & VP_DEP_MASK)
+      live.has_pos_variant = (flags & CLASS_FLAG_POS_VARIANT) != 0
     },
     clear_node_vp_dep: fn(live) {
       update_node_vp_dep(style_state, live, VP_DEP_NONE)
+      live.has_pos_variant = false
     },
     allows_pointer_event: style_allows_pointer_event,
     visuals_transition_of: fn(live) {
