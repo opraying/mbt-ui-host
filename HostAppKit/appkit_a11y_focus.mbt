@@ -510,7 +510,11 @@ fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
   // Clear only previously linked key-view members (O(K), not O(all_nodes)).
   for old_id in self.key_view_loop_members {
     match self.nodes.get(old_id) {
-      Some(old_node) => focusable_view(old_node).set_next_key_view(None)
+      Some(old_node) =>
+        if old_node.has_key_view_link {
+          focusable_view(old_node).set_next_key_view(None)
+          old_node.has_key_view_link = false
+        }
       None => ()
     }
   }
@@ -555,15 +559,21 @@ fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
   let n = ordered.length()
   if n == 1 {
     match self.nodes.get(ordered[0]) {
-      Some(only) => focusable_view(only).set_next_key_view(None)
+      Some(only) =>
+        if only.has_key_view_link {
+          focusable_view(only).set_next_key_view(None)
+          only.has_key_view_link = false
+        }
       None => ()
     }
   } else if n >= 2 {
     for i in 0..<n {
       let next_i = (i + 1) % n
       match (self.nodes.get(ordered[i]), self.nodes.get(ordered[next_i])) {
-        (Some(cur_n), Some(next_n)) =>
+        (Some(cur_n), Some(next_n)) => {
           focusable_view(cur_n).set_next_key_view(Some(focusable_view(next_n)))
+          cur_n.has_key_view_link = true
+        }
         _ => ()
       }
     }

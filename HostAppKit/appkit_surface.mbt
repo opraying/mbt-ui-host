@@ -133,6 +133,7 @@ priv struct AppKitNode {
   mut tab_index_override : Bool
   mut tab_index_focusable : Bool
   mut tab_index_val : Int32?
+  mut has_key_view_link : Bool
   mut aria_role : String
   mut aria_label : String
   mut aria_checked : String
@@ -200,6 +201,7 @@ priv struct AppKitNode {
   mut last_wrap_avail : Double
   mut last_wrap_w : Double
   mut last_wrap_h : Double
+  mut last_wrap_upper : Double
   mut text_raw_baseline : Double?
   rich_runs : Array[AppKitRichRun]
   mut rich_raw : String
@@ -298,7 +300,7 @@ fn AppKitNodeTable::remove(self : AppKitNodeTable, id : Int32) -> Unit {
       self.dense[id] = None
       self.count -= 1
       while self.dense.length() > 0 &&
-        self.dense.unsafe_get(self.dense.length() - 1) is None {
+            self.dense.unsafe_get(self.dense.length() - 1) is None {
         ignore(self.dense.pop())
       }
     }
@@ -526,6 +528,7 @@ fn make_base_node(
     tab_index_override: false,
     tab_index_focusable: false,
     tab_index_val: None,
+    has_key_view_link: false,
     aria_role: "",
     aria_label: "",
     aria_checked: "",
@@ -583,6 +586,7 @@ fn make_base_node(
     last_wrap_avail: -1.0,
     last_wrap_w: -1.0,
     last_wrap_h: -1.0,
+    last_wrap_upper: -1.0,
     text_raw_baseline: None,
     rich_runs: [],
     rich_raw: "",
@@ -1672,7 +1676,8 @@ fn AppKitSurface::queue_batched_frame(
     let next_rects = FixedArray::make(next_cap * 4, 0.0)
     let next_flags = FixedArray::make(next_cap, 0)
     let next_refs : FixedArray[@AppKit.NSView?] = FixedArray::make(
-      next_cap, None,
+      next_cap,
+      None,
     )
     for i in 0..<n {
       next_ptrs[i] = self.batch_frame_ptrs[i]

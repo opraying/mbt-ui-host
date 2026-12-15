@@ -822,8 +822,10 @@ fn AppKitSurface::detach_node_inner(
 ) -> Unit {
   let old_parent_id = node.parent_id
   if old_parent_id >= 0 {
+    let mut old_parent_had_overflow = false
     match self.nodes.get(old_parent_id) {
       Some(parent) => {
+        old_parent_had_overflow = parent.has_overflow_hit_descendant
         remove_child_from_node(parent, node_id)
         remove_child_id(parent.logical_children, node_id)
       }
@@ -832,12 +834,19 @@ fn AppKitSurface::detach_node_inner(
     node.parent_id = -1
     self.invalidate_scroll_ancestor_subtree(node_id)
     self.mark_ancestor_row_button_ax_dirty(old_parent_id)
-    if old_parent_id > 0 {
+    if old_parent_id > 0 && old_parent_had_overflow {
       self.sync_overflow_hit_upward(old_parent_id)
     }
   }
-  focusable_view(node).set_next_key_view(None)
-  self.key_view_loop_dirty = true
+  if node.has_key_view_link {
+    focusable_view(node).set_next_key_view(None)
+    node.has_key_view_link = false
+    self.key_view_loop_dirty = true
+  } else if is_native_key_view_kind(node.kind) ||
+    node.tab_index_focusable ||
+    !node.logical_children.is_empty() {
+    self.key_view_loop_dirty = true
+  }
   node.view.remove_from_superview()
   self.release_subtree_layer_contents(node)
 }
@@ -1110,10 +1119,13 @@ fn AppKitSurface::destroy_node_inner(
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }
-  if is_native_key_view_kind(node.kind) ||
+  if node.has_key_view_link {
+    focusable_view(node).set_next_key_view(None)
+    node.has_key_view_link = false
+    self.key_view_loop_dirty = true
+  } else if is_native_key_view_kind(node.kind) ||
     node.tab_index_focusable ||
     !node.logical_children.is_empty() {
-    focusable_view(node).set_next_key_view(None)
     self.key_view_loop_dirty = true
   }
   teardown_clip_container(node)
@@ -1349,10 +1361,13 @@ fn AppKitSurface::prepare_for_recycle(
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }
-  if is_native_key_view_kind(node.kind) ||
+  if node.has_key_view_link {
+    focusable_view(node).set_next_key_view(None)
+    node.has_key_view_link = false
+    self.key_view_loop_dirty = true
+  } else if is_native_key_view_kind(node.kind) ||
     node.tab_index_focusable ||
     !node.logical_children.is_empty() {
-    focusable_view(node).set_next_key_view(None)
     self.key_view_loop_dirty = true
   }
   node.pan_enabled = false

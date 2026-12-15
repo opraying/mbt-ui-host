@@ -56,8 +56,11 @@ pub struct HostNode[Node] {
   priv mut descendant_layout_dirty : Bool
   priv mut children_pos_dirty : Bool
   priv mut layout_children_dirty : Bool
-  priv mut last_parent_origin : (Double, Double)?
-  priv mut last_self_origin : (Double, Double)?
+  priv mut last_parent_ox : Double
+  priv mut last_parent_oy : Double
+  priv mut last_self_ox : Double
+  priv mut last_self_oy : Double
+  priv mut has_layout_transition_prop : Bool
   priv mut last_ancestor_styled : Bool
   priv mut z_order_dirty : Bool
   priv mut has_custom_z_order : Bool
@@ -592,8 +595,11 @@ fn[Node] UiHostSession::new_internal(
     descendant_layout_dirty: false,
     children_pos_dirty: false,
     layout_children_dirty: false,
-    last_parent_origin: None,
-    last_self_origin: None,
+    last_parent_ox: 0.0 / 0.0,
+    last_parent_oy: 0.0 / 0.0,
+    last_self_ox: 0.0 / 0.0,
+    last_self_oy: 0.0 / 0.0,
+    has_layout_transition_prop: false,
     last_ancestor_styled: false,
     z_order_dirty: false,
     has_custom_z_order: false,
@@ -2396,8 +2402,11 @@ pub fn[Node] UiHostSession::create_host_node(
     descendant_layout_dirty: false,
     children_pos_dirty: false,
     layout_children_dirty: false,
-    last_parent_origin: None,
-    last_self_origin: None,
+    last_parent_ox: 0.0 / 0.0,
+    last_parent_oy: 0.0 / 0.0,
+    last_self_ox: 0.0 / 0.0,
+    last_self_oy: 0.0 / 0.0,
+    has_layout_transition_prop: false,
     last_ancestor_styled: false,
     z_order_dirty: false,
     has_custom_z_order: false,
@@ -3183,6 +3192,9 @@ pub fn[Node] UiHostSession::set_prop_on_node(
     }
     _ => live.props[key] = prop
   }
+  if key == "custom:__motion_transition" || key == "custom:__motion_layout" {
+    live.has_layout_transition_prop = true
+  }
   // B-P1-16: direct-prop bypass for animated visual channels. Write straight to
   // the host view and record an override so `run_style_pass` never clobbers it,
   // without dirtying `style_state` or triggering a full cascade/layout pass.
@@ -3413,6 +3425,15 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   } else {
     live.props.remove("custom:" + key)
     key
+  }
+  if key == "custom:__motion_transition" ||
+    key == "custom:__motion_layout" ||
+    raw_key == "__motion_transition" ||
+    raw_key == "__motion_layout" {
+    live.has_layout_transition_prop = live.props.contains(
+        "custom:__motion_transition",
+      ) ||
+      live.props.contains("custom:__motion_layout")
   }
   if raw_key == "value" {
     live.last_edit_val = None
@@ -4487,8 +4508,11 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
     live.focus_visible = false
     live.tracked_states = 0U
     live.last_frame = None
-    live.last_parent_origin = None
-    live.last_self_origin = None
+    live.last_parent_ox = 0.0 / 0.0
+    live.last_parent_oy = 0.0 / 0.0
+    live.last_self_ox = 0.0 / 0.0
+    live.last_self_oy = 0.0 / 0.0
+    live.has_layout_transition_prop = false
     live.last_reported_layout = None
     live.last_scroll_size = None
     live.last_scroll_inner_w = -1.0

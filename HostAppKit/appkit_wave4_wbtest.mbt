@@ -1292,3 +1292,82 @@ test "Wave4E [P2-2] free_node_ids recycles destroyed IDs inside dense table" {
 
   surface.close()
 }
+
+///|
+test "Wave5A [P3] two-sided multi-line width bracket hits both growing and shrinking inside [w, upper)" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let p = surface.create_node(Paragraph)
+  surface.set_prop(
+    p,
+    Text("The quick brown fox jumps over the lazy dog in a crisp layout."),
+  )
+  let node = surface.nodes.get(p).unwrap()
+
+  let (w0, h0) = measure_static_label(surface, node, Some(180.0))
+  assert_true(node.last_wrap_upper > 180.0)
+  assert_true(w0 <= 180.0)
+
+  // Clear cross-node surface cache so hits must come from node's two-sided bracket.
+  surface.text_measure_hot.clear()
+  surface.text_measure_warm.clear()
+
+  let mid_shrink = (w0 + 180.0) * 0.5
+  if mid_shrink >= w0 {
+    let hit_s = label_measures_lookup(node, mid_shrink)
+    assert_eq(hit_s, Some((w0, h0)))
+  }
+  let mid_grow = 180.0 + (node.last_wrap_upper - 180.0) * 0.5
+  let hit_g = label_measures_lookup(node, mid_grow)
+  assert_eq(hit_g, Some((w0, h0)))
+
+  // Beyond upper bound misses node bracket.
+  assert_eq(label_measures_lookup(node, node.last_wrap_upper + 0.5), None)
+
+  // text_max_lines > 1 opts out of bracket shortcut as required.
+  node.text_max_lines = 2
+  assert_eq(label_measures_lookup(node, mid_grow), None)
+
+  surface.close()
+}
+
+///|
+test "Wave5A [P4] has_key_view_link lifecycle and detach_node overflow_hit fast skip" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let parent = surface.create_node(VStack)
+  let b1 = surface.create_node(Button)
+  let b2 = surface.create_node(Button)
+  let box = surface.create_node(VStack)
+  surface.insert_before(0, parent, None)
+  surface.insert_before(parent, b1, None)
+  surface.insert_before(parent, b2, None)
+  surface.insert_before(parent, box, None)
+  surface.commit()
+
+  let nb1 = surface.nodes.get(b1).unwrap()
+  let nb2 = surface.nodes.get(b2).unwrap()
+  let nbox = surface.nodes.get(box).unwrap()
+  assert_true(nb1.has_key_view_link)
+  assert_true(nb2.has_key_view_link)
+  assert_false(nbox.has_key_view_link)
+
+  // Detaching non-overflowing child leaves parent overflow_hit false;
+  // detaching overflowing child clears parent overflow_hit.
+  surface.set_frame(parent, 0.0, 0.0, 100.0, 100.0)
+  surface.set_frame(b1, 0.0, 0.0, 50.0, 30.0)
+  surface.set_frame(box, 80.0, 0.0, 50.0, 30.0)
+  surface.commit()
+  let nparent = surface.nodes.get(parent).unwrap()
+  assert_true(nparent.has_overflow_hit_descendant)
+
+  surface.detach_node(b1)
+  assert_false(nb1.has_key_view_link)
+  assert_true(nparent.has_overflow_hit_descendant)
+
+  surface.detach_node(box)
+  assert_false(nparent.has_overflow_hit_descendant)
+
+  surface.destroy_node(b2)
+  assert_false(surface.nodes.get(b2) is Some(_))
+
+  surface.close()
+}

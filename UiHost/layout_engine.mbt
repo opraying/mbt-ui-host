@@ -129,6 +129,46 @@ fn[Node] LayoutEngine::new(
 }
 
 ///|
+const UI_PIXEL_GRID_EPS : Double = 1.0e-4
+
+///|
+#inline
+fn ui_snap_pixel_floor(v : Double, ratio : Double) -> Double {
+  let scaled = v * ratio
+  let nearest = scaled.round()
+  if (scaled - nearest).abs() <= UI_PIXEL_GRID_EPS {
+    nearest
+  } else {
+    scaled.floor()
+  }
+}
+
+///|
+#inline
+fn ui_snap_pixel_ceil(v : Double, ratio : Double) -> Double {
+  let scaled = v * ratio
+  let nearest = scaled.round()
+  if (scaled - nearest).abs() <= UI_PIXEL_GRID_EPS {
+    nearest
+  } else {
+    scaled.ceil()
+  }
+}
+
+///|
+#inline
+fn ui_text_pixel_span(from : Double, size : Double, ratio : Double) -> Double {
+  let scaled_size = size * ratio
+  let nearest_size = scaled_size.round()
+  if (scaled_size - nearest_size).abs() <= UI_PIXEL_GRID_EPS {
+    nearest_size / ratio
+  } else {
+    (ui_snap_pixel_ceil(from + size, ratio) - ui_snap_pixel_floor(from, ratio)) /
+    ratio
+  }
+}
+
+///|
 fn[Node] resolve_node_frame_transition(
   engine : LayoutEngine[Node],
   live : HostNode[Node],
@@ -137,7 +177,11 @@ fn[Node] resolve_node_frame_transition(
   if engine.reduce_motion || engine.active_pan_id == Some(live.id) {
     return None
   }
-  let (view_tr, view_layout) = node_view_motion_transition(live.props)
+  let (view_tr, view_layout) = if live.has_layout_transition_prop {
+    node_view_motion_transition(live.props)
+  } else {
+    (None, false)
+  }
   match view_tr {
     Some(Immediate) => None
     Some(tr) if view_layout => Some(tr)
@@ -417,7 +461,9 @@ fn[Node] detach_layout_node(
   engine : LayoutEngine[Node],
   live : HostNode[Node],
 ) -> Unit {
-  engine.active_frame_anims.remove(live.id)
+  if !engine.active_frame_anims.is_empty() {
+    engine.active_frame_anims.remove(live.id)
+  }
   engine.node_by_id.remove(live.id)
   if (live.kind == Grid || live.kind == ZStack) &&
     engine.post_adjust_node_count > 0 {
@@ -439,8 +485,10 @@ fn[Node] detach_layout_node(
     None => ()
   }
   live.last_frame = None
-  live.last_parent_origin = None
-  live.last_self_origin = None
+  live.last_parent_ox = 0.0 / 0.0
+  live.last_parent_oy = 0.0 / 0.0
+  live.last_self_ox = 0.0 / 0.0
+  live.last_self_oy = 0.0 / 0.0
   live.last_scroll_size = None
   live.last_scroll_inner_w = -1.0
   live.last_scroll_inner_h = -1.0
@@ -1564,13 +1612,14 @@ fn[Node] apply_rounded_frames_direct(
   for live in nodes {
     match live.layout_id {
       Some(lid) => {
-        let origin_same = match live.last_parent_origin {
-          Some((px, py)) =>
-            @Taffy.same_snap(
-              px, py, parent_unrounded_x, parent_unrounded_y, scale,
-            )
-          None => false
-        }
+        let origin_same = !live.last_parent_ox.is_nan() &&
+          @Taffy.same_snap(
+            live.last_parent_ox,
+            live.last_parent_oy,
+            parent_unrounded_x,
+            parent_unrounded_y,
+            scale,
+          )
         let needs_report = (live.has_events || live.layout_listener is Some(_)) &&
           live.last_reported_layout is None
         let sub_stale = match live.sub_layout_id {
@@ -1593,36 +1642,88 @@ fn[Node] apply_rounded_frames_direct(
         let raw = engine.tree.unrounded_layout(lid)
         let is_text_leaf = engine.tree.child_count(lid) == 0 &&
           engine.tree.get_node_context(lid) is Some(_)
-        let box_ = @Taffy.round_box_cumulative_with(
-          raw,
-          parent_unrounded_x,
-          parent_unrounded_y,
-          scale,
-          is_text=is_text_leaf,
-        )
-        live.last_parent_origin = Some((parent_unrounded_x, parent_unrounded_y))
-        let next_frame = @Taffy.Rect::new(
-          x=box_.x,
-          y=box_.y,
-          w=box_.width,
-          h=box_.height,
-        )
-        live.natural_frame = Some(next_frame)
-        if (live.has_events || live.layout_listener is Some(_)) &&
-          live.last_reported_layout != Some(next_frame) {
-          live.last_reported_layout = Some(next_frame)
-          engine.pending_layout_reports.push((live, next_frame))
+        let (bx, by, bw, bh) = if !(scale > 0.0) {
+          (raw.x, raw.y, raw.width, raw.height)
+        } else if is_text_leaf {
+          let abs_rx = parent_unrounded_x + raw.x
+          let abs_ry = parent_unrounded_y + raw.y
+          (
+            ui_snap_pixel_floor(raw.x, scale) / scale,
+            ui_snap_pixel_floor(raw.y, scale) / scale,
+            ui_text_pixel_span(abs_rx, raw.width, scale),
+            ui_text_pixel_span(abs_ry, raw.height, scale),
+          )
+        } else {
+          let abs_rx = parent_unrounded_x + raw.x
+          let abs_ry = parent_unrounded_y + raw.y
+          (
+            @Taffy.span(parent_unrounded_x, abs_rx, scale),
+            @Taffy.span(parent_unrounded_y, abs_ry, scale),
+            @Taffy.span(abs_rx, abs_rx + raw.width, scale),
+            @Taffy.span(abs_ry, abs_ry + raw.height, scale),
+          )
         }
+        live.last_parent_ox = parent_unrounded_x
+        live.last_parent_oy = parent_unrounded_y
         let prev_saved_frame = live.last_frame
-        let frame_changed = prev_saved_frame != Some(next_frame)
+        let frame_changed = match prev_saved_frame {
+          Some(pf) => pf.x != bx || pf.y != by || pf.w != bw || pf.h != bh
+          None => true
+        }
+        let mut cached_next_frame : @Taffy.Rect? = None
+        let natural_same = match live.natural_frame {
+          Some(nf) => nf.x == bx && nf.y == by && nf.w == bw && nf.h == bh
+          None => false
+        }
+        if !natural_same {
+          if !frame_changed {
+            live.natural_frame = prev_saved_frame
+          } else {
+            let nf = @Taffy.Rect::new(x=bx, y=by, w=bw, h=bh)
+            cached_next_frame = Some(nf)
+            live.natural_frame = cached_next_frame
+          }
+        }
+        if live.has_events || live.layout_listener is Some(_) {
+          let report_same = match live.last_reported_layout {
+            Some(lr) => lr.x == bx && lr.y == by && lr.w == bw && lr.h == bh
+            None => false
+          }
+          if !report_same {
+            let rf = match cached_next_frame {
+              Some(f) => f
+              None => {
+                let f = @Taffy.Rect::new(x=bx, y=by, w=bw, h=bh)
+                cached_next_frame = Some(f)
+                f
+              }
+            }
+            live.last_reported_layout = Some(rf)
+            engine.pending_layout_reports.push((live, rf))
+          }
+        }
         if frame_changed {
+          let next_frame = match cached_next_frame {
+            Some(f) => f
+            None => {
+              let f = @Taffy.Rect::new(x=bx, y=by, w=bw, h=bh)
+              cached_next_frame = Some(f)
+              f
+            }
+          }
           let is_first_frame = prev_saved_frame is None
-          let mut prev_frame = match engine.active_frame_anims.get(live.id) {
-            Some(existing) => Some(sample_frame_anim(existing, scale))
-            None => prev_saved_frame
+          let mut prev_frame = if !engine.active_frame_anims.is_empty() {
+            match engine.active_frame_anims.get(live.id) {
+              Some(existing) => Some(sample_frame_anim(existing, scale))
+              None => prev_saved_frame
+            }
+          } else {
+            prev_saved_frame
           }
           let mut matched_tr : @UiHostCore.AnimTransition? = None
-          if is_first_frame && !engine.reduce_motion {
+          if is_first_frame &&
+            !engine.reduce_motion &&
+            !engine.matched_exits.is_empty() {
             match node_matched_geometry_spec(live.props) {
               Some((gid, mtr_opt)) =>
                 match engine.matched_exits.get(gid) {
@@ -1653,30 +1754,37 @@ fn[Node] apply_rounded_frames_direct(
           let is_tiny_delta = match prev_frame {
             Some(from) =>
               if matched_tr is Some(_) {
-                from == next_frame
+                from.x == bx && from.y == by && from.w == bw && from.h == bh
               } else {
-                (next_frame.x - from.x).abs() <= 4.0 &&
-                (next_frame.y - from.y).abs() <= 4.0 &&
-                next_frame.w == from.w &&
-                next_frame.h == from.h
+                (bx - from.x).abs() <= 4.0 &&
+                (by - from.y).abs() <= 4.0 &&
+                bw == from.w &&
+                bh == from.h
               }
             None => true
           }
+          let has_any_tx_source = live.has_layout_transition_prop ||
+            layout_anim is Some(_) ||
+            engine.pending_tx_anim is Some(_) ||
+            (match live.committed_visuals {
+              Some(vis) => vis.transition_layout
+              None => false
+            })
           let eff_tr = match matched_tr {
             Some(tr) => Some(tr)
-            None => resolve_node_frame_transition(engine, live, layout_anim)
+            None =>
+              if has_any_tx_source {
+                resolve_node_frame_transition(engine, live, layout_anim)
+              } else {
+                None
+              }
           }
           match (host.motion, eff_tr, prev_frame) {
             (Some(m), Some(tr), Some(from)) if !is_tiny_delta => {
-              engine.active_frame_anims.remove(live.id)
-              apply_node_frame(
-                host,
-                live,
-                next_frame.x,
-                next_frame.y,
-                next_frame.w,
-                next_frame.h,
-              )
+              if !engine.active_frame_anims.is_empty() {
+                engine.active_frame_anims.remove(live.id)
+              }
+              apply_node_frame(host, live, bx, by, bw, bh)
               (m.animate_frame)(
                 live.node,
                 sanitize_rect(from),
@@ -1696,32 +1804,26 @@ fn[Node] apply_rounded_frames_direct(
                     easing: cfg.easing,
                   }
                 _ => {
-                  engine.active_frame_anims.remove(live.id)
-                  apply_node_frame(
-                    host,
-                    live,
-                    next_frame.x,
-                    next_frame.y,
-                    next_frame.w,
-                    next_frame.h,
-                  )
+                  if !engine.active_frame_anims.is_empty() {
+                    engine.active_frame_anims.remove(live.id)
+                  }
+                  apply_node_frame(host, live, bx, by, bw, bh)
                 }
               }
             _ => {
-              engine.active_frame_anims.remove(live.id)
-              apply_node_frame(
-                host,
-                live,
-                next_frame.x,
-                next_frame.y,
-                next_frame.w,
-                next_frame.h,
-              )
+              if !engine.active_frame_anims.is_empty() {
+                engine.active_frame_anims.remove(live.id)
+              }
+              apply_node_frame(host, live, bx, by, bw, bh)
               if is_first_frame && matched_tr is None && !engine.reduce_motion {
                 match (host.motion, node_presence_enter_spec(live.props)) {
                   (Some(m), Some((fx, ptr_opt))) => {
                     let enter_tr = ptr_opt.unwrap_or(
-                      resolve_node_frame_transition(engine, live, layout_anim).unwrap_or(
+                      (if has_any_tx_source {
+                        resolve_node_frame_transition(engine, live, layout_anim)
+                      } else {
+                        None
+                      }).unwrap_or(
                         @UiHostCore.anim_timing(
                           duration_ms=200.0,
                           easing=EaseOut,
@@ -1739,16 +1841,18 @@ fn[Node] apply_rounded_frames_direct(
         engine.tree.emitted(lid)
         let child_unrounded_x = parent_unrounded_x + raw.x
         let child_unrounded_y = parent_unrounded_y + raw.y
-        let self_origin_shifted = match live.last_self_origin {
-          Some((sx, sy)) =>
-            !@Taffy.same_snap(
-              sx, sy, child_unrounded_x, child_unrounded_y, scale,
-            )
-          None => true
-        }
-        live.last_self_origin = Some((child_unrounded_x, child_unrounded_y))
-        let abs_x = parent_abs_x + box_.x
-        let abs_y = parent_abs_y + box_.y
+        let self_origin_shifted = live.last_self_ox.is_nan() ||
+          !@Taffy.same_snap(
+            live.last_self_ox,
+            live.last_self_oy,
+            child_unrounded_x,
+            child_unrounded_y,
+            scale,
+          )
+        live.last_self_ox = child_unrounded_x
+        live.last_self_oy = child_unrounded_y
+        let abs_x = parent_abs_x + bx
+        let abs_y = parent_abs_y + by
         let child_force_emit = force_emit || self_origin_shifted
         let is_display_none = match live.resolved_layout {
           Some(rl) => rl.display == DisplayNone
@@ -1766,8 +1870,8 @@ fn[Node] apply_rounded_frames_direct(
                 host,
                 engine,
                 live,
-                box_.width,
-                box_.height,
+                bw,
+                bh,
                 abs_x,
                 abs_y,
                 vw,
@@ -1793,7 +1897,7 @@ fn[Node] apply_rounded_frames_direct(
                 host,
                 engine,
                 live,
-                @Taffy.Rect::new(x=abs_x, y=abs_y, w=box_.width, h=box_.height),
+                @Taffy.Rect::new(x=abs_x, y=abs_y, w=bw, h=bh),
                 vw,
                 vh,
                 scale,

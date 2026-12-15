@@ -721,6 +721,7 @@ fn clear_label_measures(node : AppKitNode) -> Unit {
   node.last_wrap_avail = -1.0
   node.last_wrap_w = -1.0
   node.last_wrap_h = -1.0
+  node.last_wrap_upper = -1.0
   if !node.label_measures.is_empty() {
     node.label_measures.clear()
   }
@@ -800,7 +801,7 @@ fn label_measures_lookup(node : AppKitNode, key : Double) -> (Double, Double)? {
         node.text_max_lines <= 0 &&
         node.last_wrap_avail > 0.0 &&
         key >= node.last_wrap_w &&
-        key <= node.last_wrap_avail
+        (key <= node.last_wrap_avail || key < node.last_wrap_upper)
       ) {
       return Some((node.last_wrap_w, node.last_wrap_h))
     }
@@ -823,6 +824,7 @@ fn label_measures_store(
   w : Double,
   h : Double,
   also_unconstrained : Bool,
+  wrap_upper~ : Double = -1.0,
 ) -> Unit {
   if key < 0.0 || also_unconstrained {
     node.unwrapped_w = w
@@ -832,6 +834,11 @@ fn label_measures_store(
     node.last_wrap_avail = key
     node.last_wrap_w = w
     node.last_wrap_h = h
+    node.last_wrap_upper = if wrap_upper > key + 0.5 {
+      wrap_upper - 0.5
+    } else {
+      key
+    }
     if !also_unconstrained {
       if node.label_measures.length() >= 8 {
         node.label_measures.clear()
@@ -887,15 +894,20 @@ fn measure_static_label(
     }
     flush_label_text(node)
     let lh = node.text_eff_line_height
+    let mut raw_upper = -1.0
     let (raw_w, raw_h) = match node.label_attr {
-      Some(attr) if !node.label_shown.is_empty() => {
-        let sz = if key > 0.0 {
-          node.view.static_text_measure(attr, width=key)
+      Some(attr) if !node.label_shown.is_empty() =>
+        if key > 0.0 {
+          let (mw, mh, upper) = node.view.static_text_measure_bracket(
+            attr,
+            width=key,
+          )
+          raw_upper = upper
+          (mw, mh)
         } else {
-          node.view.static_text_measure(attr)
+          let sz = node.view.static_text_measure(attr)
+          (sz.width, sz.height)
         }
-        (sz.width, sz.height)
-      }
       _ => (0.0, 0.0)
     }
     let w = ceil_to_scale_eps(raw_w, scale)
@@ -928,7 +940,7 @@ fn measure_static_label(
       )
     }
     let unwrapped_ok = key < 0.0 || (single_line_fit && raw_w < key - 0.5)
-    label_measures_store(node, key, w, h, unwrapped_ok)
+    label_measures_store(node, key, w, h, unwrapped_ok, wrap_upper=raw_upper)
     surface.text_measure_cache_put(cache_key, (w, h, unwrapped_ok))
     if single_line_fit && key > 0.0 && raw_w < key - 0.5 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
@@ -942,15 +954,20 @@ fn measure_static_label(
     None => ()
   }
   let lh = node.text_eff_line_height
+  let mut raw_upper = -1.0
   let (raw_w, raw_h) = match node.label_attr {
-    Some(attr) if !node.label_shown.is_empty() => {
-      let sz = if key > 0.0 {
-        node.view.static_text_measure(attr, width=key)
+    Some(attr) if !node.label_shown.is_empty() =>
+      if key > 0.0 {
+        let (mw, mh, upper) = node.view.static_text_measure_bracket(
+          attr,
+          width=key,
+        )
+        raw_upper = upper
+        (mw, mh)
       } else {
-        node.view.static_text_measure(attr)
+        let sz = node.view.static_text_measure(attr)
+        (sz.width, sz.height)
       }
-      (sz.width, sz.height)
-    }
     _ => (0.0, 0.0)
   }
   let w = ceil_to_scale_eps(raw_w, scale)
@@ -983,7 +1000,7 @@ fn measure_static_label(
     )
   }
   let unwrapped_ok = key < 0.0 || (single_line_fit && raw_w < key - 0.5)
-  label_measures_store(node, key, w, h, unwrapped_ok)
+  label_measures_store(node, key, w, h, unwrapped_ok, wrap_upper=raw_upper)
   (w, h)
 }
 
