@@ -771,6 +771,14 @@ fn build_text_measure_key(
 }
 
 ///|
+fn text_has_newline(s : String) -> Bool {
+  s.contains("\n") ||
+  s.contains("\r") ||
+  s.contains("\u{2028}") ||
+  s.contains("\u{2029}")
+}
+
+///|
 fn label_measures_lookup(node : AppKitNode, key : Double) -> (Double, Double)? {
   if key < 0.0 {
     if node.unwrapped_w >= 0.0 {
@@ -780,7 +788,12 @@ fn label_measures_lookup(node : AppKitNode, key : Double) -> (Double, Double)? {
     if node.unwrapped_w >= 0.0 && key >= node.unwrapped_w {
       return Some((node.unwrapped_w, node.unwrapped_h))
     }
-    if node.last_wrap_avail == key {
+    if node.last_wrap_avail == key ||
+      (
+        node.last_wrap_avail > 0.0 &&
+        key >= node.last_wrap_w &&
+        key <= node.last_wrap_avail
+      ) {
       return Some((node.last_wrap_w, node.last_wrap_h))
     }
   }
@@ -869,9 +882,9 @@ fn measure_static_label(
     let (raw_w, raw_h) = match node.label_attr {
       Some(attr) if !node.label_shown.is_empty() => {
         let sz = if key > 0.0 {
-          @AppKit.static_text_size(attr, width=key)
+          node.view.static_text_measure(attr, width=key)
         } else {
-          @AppKit.static_text_size(attr)
+          node.view.static_text_measure(attr)
         }
         (sz.width, sz.height)
       }
@@ -892,6 +905,12 @@ fn measure_static_label(
       }
       align_line_height_to_scale(lines * lh, scale)
     } else if raw_h > 0.0 {
+      if !text_has_newline(node.label_shown) {
+        let nat_lh = appkit_font_natural_line_height(appkit_label_font(node))
+        if nat_lh > 0.0 && raw_h <= nat_lh * 1.45 {
+          single_line_fit = true
+        }
+      }
       ceil_to_scale_eps(raw_h, scale)
     } else {
       single_line_fit = true
@@ -918,9 +937,9 @@ fn measure_static_label(
   let (raw_w, raw_h) = match node.label_attr {
     Some(attr) if !node.label_shown.is_empty() => {
       let sz = if key > 0.0 {
-        @AppKit.static_text_size(attr, width=key)
+        node.view.static_text_measure(attr, width=key)
       } else {
-        @AppKit.static_text_size(attr)
+        node.view.static_text_measure(attr)
       }
       (sz.width, sz.height)
     }
@@ -941,6 +960,12 @@ fn measure_static_label(
     }
     align_line_height_to_scale(lines * lh, scale)
   } else if raw_h > 0.0 {
+    if !text_has_newline(node.label_shown) && !text_has_newline(node.rich_raw) {
+      let nat_lh = appkit_font_natural_line_height(appkit_label_font(node))
+      if nat_lh > 0.0 && raw_h <= nat_lh * 1.45 {
+        single_line_fit = true
+      }
+    }
     ceil_to_scale_eps(raw_h, scale)
   } else {
     single_line_fit = true
@@ -949,7 +974,8 @@ fn measure_static_label(
       scale,
     )
   }
-  label_measures_store(node, key, w, h, single_line_fit)
+  let unwrapped_ok = single_line_fit || key < 0.0
+  label_measures_store(node, key, w, h, unwrapped_ok)
   (w, h)
 }
 
@@ -1042,6 +1068,12 @@ fn measure_label_text(
     }
     align_line_height_to_scale(lines * lh, scale)
   } else {
+    if sz.height > 0.0 && !text_has_newline(node.label_shown) {
+      let nat_lh = appkit_font_natural_line_height(appkit_label_font(node))
+      if nat_lh > 0.0 && sz.height <= nat_lh * 1.45 {
+        single_line_fit = true
+      }
+    }
     ceil_to_scale_eps(sz.height, scale)
   }
   let unwrapped_ok = single_line_fit || avail_key < 0.0
