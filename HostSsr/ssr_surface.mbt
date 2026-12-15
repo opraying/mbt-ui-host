@@ -907,7 +907,13 @@ fn SsrSurface::render_node_html(
       } else {
         ["uin-row-button"]
       }
-      if node.checked && !node.attrs.contains("aria-selected") {
+      let role_forbids_selected = match node.attrs.get("role") {
+        Some("switch" | "checkbox" | "radio") => true
+        _ => false
+      }
+      if node.checked &&
+        !role_forbids_selected &&
+        !node.attrs.contains("aria-selected") {
         node.set_attr("aria-selected", "true")
       }
       write_common_attrs(buf, node, append_class_list(base, node))

@@ -340,7 +340,13 @@ fn DomNativeSurface::set_prop(
             set_attr_safe(inp, "aria-checked", if b { "true" } else { "false" })
           }
         DRowButton(btn) => {
-          set_attr_safe(btn, "aria-selected", if b { "true" } else { "false" })
+          let role_opt = btn.get_attribute("role") catch { _ => None }
+          match role_opt {
+            Some("switch" | "checkbox" | "radio") =>
+              remove_attr_safe(btn, "aria-selected")
+            _ =>
+              set_attr_safe(btn, "aria-selected", if b { "true" } else { "false" })
+          }
           if b {
             add_class(btn, "uin-row-button-selected")
           } else {
@@ -718,7 +724,17 @@ fn DomNativeSurface::set_prop(
               attr_name == "role" ||
               attr_name.has_prefix("aria-") =>
               remove_attr_safe(target_el, attr_name)
-            Some(val_str) => set_attr_safe(target_el, attr_name, val_str)
+            Some(val_str) => {
+              set_attr_safe(target_el, attr_name, val_str)
+              if attr_name == "role" &&
+                (
+                  val_str == "switch" ||
+                  val_str == "checkbox" ||
+                  val_str == "radio"
+                ) {
+                remove_attr_safe(target_el, "aria-selected")
+              }
+            }
             None => remove_attr_safe(target_el, attr_name)
           }
           if attr_name == "data-state" {
