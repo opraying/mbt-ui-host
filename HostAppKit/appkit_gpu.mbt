@@ -43,6 +43,11 @@ priv struct AppKitGpuNative {
   mut iosurface_id : UInt32
   /// Dedicated presentation layer of the installed batch renderer
   mut batch_layer : @QuartzCore.CAMetalLayer?
+  mut surf_front : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_back : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_px : (Int32, Int32)
+  mut layer_scale : Double
+  mut layer_gravity_set : Bool
 }
 
 ///|
@@ -70,6 +75,43 @@ fn AppKitGpuNative::drop_batch_layer(self : AppKitGpuNative) -> Unit {
   }
 }
 
+fn AppKitGpuNative::release_surfaces(self : AppKitGpuNative) -> Unit {
+  match self.surf_front {
+    Some(s) => s.release()
+    None => ()
+  }
+  match self.surf_back {
+    Some(s) => s.release()
+    None => ()
+  }
+  self.surf_front = None
+  self.surf_back = None
+  self.surf_px = (0, 0)
+}
+
+///|
+fn AppKitGpuNative::present_iosurface(
+  self : AppKitGpuNative,
+  surf : @Objc2Runtime.CFRetained[@IOSurface.IOSurface],
+  scale : Double,
+) -> Unit {
+  let layer = self.metal_layer.as_calayer()
+  let need_gravity = !self.layer_gravity_set
+  let need_scale = self.layer_scale != scale
+  @QuartzCore.CATransaction::without_actions(fn() {
+    if need_gravity {
+      layer.set_contents_gravity("resize")
+    }
+    if need_scale {
+      layer.set_contents_scale(scale)
+    }
+    surf.with_raw(fn(raw) { layer.set_contents_iosurface(Some(raw)) })
+  })
+  self.layer_gravity_set = true
+  self.layer_scale = scale
+  self.iosurface_id = 0U
+}
+
 ///|
 /// The batch renderer's own `CAMetalLayer`, a full-size sublayer of the
 /// view's layer. A layer whose `contents` CoreGraphics frames were assigned
@@ -80,6 +122,10 @@ fn AppKitGpuNative::batch_layer(
   h : Double,
   scale : Double,
 ) -> @QuartzCore.CAMetalLayer {
+  self.release_surfaces()
+  self.layer_gravity_set = false
+  self.layer_scale = 0.0
+  self.iosurface_id = 0U
   let bl = match self.batch_layer {
     Some(bl) => bl
     None => {
@@ -110,6 +156,10 @@ fn AppKitGpuNative::set_contents_rgba(
   ph : Int32,
   rgba : Bytes,
 ) -> Bool {
+  self.release_surfaces()
+  self.layer_gravity_set = false
+  self.layer_scale = 0.0
+  self.iosurface_id = 0U
   match @CoreGraphics.CGImage::create_rgba8(pw, ph, rgba, premultiplied=true) {
     Some(cg) => {
       let layer = self.metal_layer.as_calayer()
@@ -126,6 +176,9 @@ fn AppKitGpuNative::set_contents_rgba(
 
 ///|
 fn AppKitGpuNative::clear_contents(self : AppKitGpuNative) -> Unit {
+  self.release_surfaces()
+  self.layer_gravity_set = false
+  self.layer_scale = 0.0
   self.iosurface_id = 0U
   @QuartzCore.CATransaction::without_actions(fn() {
     self.metal_layer.as_calayer().set_contents(None)
@@ -137,6 +190,10 @@ fn AppKitGpuNative::bind_iosurface(
   self : AppKitGpuNative,
   sid : UInt32,
 ) -> Bool {
+  self.drop_batch_layer()
+  self.release_surfaces()
+  self.layer_gravity_set = false
+  self.layer_scale = 0.0
   if present_iosurface_id_on_layer(
       self.metal_layer.as_calayer(),
       sid,
@@ -187,18 +244,97 @@ fn appkit_gpu_present_batch(
       n.drop_batch_layer()
       let dw = w.round().to_int().max(1)
       let dh = h.round().to_int().max(1)
-      match @HostAppleCg.render_hdb1_to_cg_image(dw, dh, b, scale~) {
-        Some((ops, cg)) => {
-          let layer = n.metal_layer.as_calayer()
-          @QuartzCore.CATransaction::without_actions(fn() {
-            layer.set_contents_gravity("resize")
-            layer.set_contents_scale(scale)
-            cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
-          })
-          cg.release()
-          Ok(ops)
+      let px = (
+        (dw.to_double() * scale).round().to_int().max(1),
+        (dh.to_double() * scale).round().to_int().max(1),
+      )
+      if n.surf_px != px {
+        n.release_surfaces()
+        n.surf_px = px
+      }
+      let fallback_cgimage = fn() {
+        n.release_surfaces()
+        n.layer_gravity_set = false
+        n.layer_scale = 0.0
+        n.iosurface_id = 0U
+        match @HostAppleCg.render_hdb1_to_cg_image(dw, dh, b, scale~) {
+          Some((ops, cg)) => {
+            let layer = n.metal_layer.as_calayer()
+            @QuartzCore.CATransaction::without_actions(fn() {
+              layer.set_contents_gravity("resize")
+              layer.set_contents_scale(scale)
+              cg.with_raw(fn(raw) { layer.set_contents_cgimage(Some(raw)) })
+            })
+            cg.release()
+            Ok(ops)
+          }
+          None => {
+            n.clear_contents()
+            Err("failed to rasterize HDB1 batch")
+          }
         }
-        None => Err("failed to rasterize HDB1 batch")
+      }
+      match n.surf_front {
+        None =>
+          match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+            Some(fresh) =>
+              match
+                @HostAppleCg.render_hdb1_to_iosurface(
+                  dw,
+                  dh,
+                  b,
+                  fresh,
+                  scale~,
+                ) {
+                Some(ops) => {
+                  n.surf_front = Some(fresh)
+                  n.present_iosurface(fresh, scale)
+                  Ok(ops)
+                }
+                None => {
+                  fresh.release()
+                  n.clear_contents()
+                  Err("failed to rasterize HDB1 batch")
+                }
+              }
+            None => fallback_cgimage()
+          }
+        Some(front) => {
+          let back_opt = match n.surf_back {
+            Some(existing) => Some(existing)
+            None =>
+              match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+                Some(allocated) => {
+                  n.surf_back = Some(allocated)
+                  Some(allocated)
+                }
+                None => None
+              }
+          }
+          match back_opt {
+            Some(back) =>
+              match
+                @HostAppleCg.render_hdb1_to_iosurface(
+                  dw,
+                  dh,
+                  b,
+                  back,
+                  scale~,
+                ) {
+                Some(ops) => {
+                  n.surf_front = Some(back)
+                  n.surf_back = Some(front)
+                  n.present_iosurface(back, scale)
+                  Ok(ops)
+                }
+                None => {
+                  n.clear_contents()
+                  Err("failed to rasterize HDB1 batch")
+                }
+              }
+            None => fallback_cgimage()
+          }
+        }
       }
     },
   )
@@ -375,6 +511,7 @@ pub fn register_gpu_view(
   let default_device = @Metal.mtl_create_system_default_device()
   let has_device = default_device is Some(_)
   let free = fn(n : AppKitGpuNative) {
+    n.release_surfaces()
     n.drop_batch_layer()
     let layer = n.metal_layer.as_calayer()
     @QuartzCore.CATransaction::without_actions(fn() { layer.set_contents(None) })
@@ -405,6 +542,11 @@ pub fn register_gpu_view(
         contents_gravity: "resizeAspect",
         iosurface_id: 0U,
         batch_layer: None,
+        surf_front: None,
+        surf_back: None,
+        surf_px: (0, 0),
+        layer_scale: 0.0,
+        layer_gravity_set: false,
       }
       (id, true)
     },
@@ -428,9 +570,9 @@ pub fn register_gpu_view(
         layer.set_masks_to_bounds(true)
         layer.set_frame_rect(0.0, 0.0, w, h)
       })
-      ignore(
-        n.metal_layer.update_drawable_size_if_changed(w, h, scale, n.size_cache),
-      )
+      if n.metal_layer.update_drawable_size_if_changed(w, h, scale, n.size_cache) {
+        n.layer_scale = 0.0
+      }
       Some(@UiGpu.gpu_pixel_size(w, h, scale))
     },
     present_batch=fn(v, hdb1) {
@@ -482,6 +624,7 @@ pub fn register_gpu_view(
         CustomProp("contents_gravity", Str(g)) => {
           let eff = if g.is_empty() { "resizeAspect" } else { g }
           n.contents_gravity = eff
+          n.layer_gravity_set = false
           @QuartzCore.CATransaction::without_actions(fn() {
             n.metal_layer.as_calayer().set_contents_gravity(eff)
           })
