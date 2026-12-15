@@ -4,41 +4,22 @@ fn DomNativeSurface::build_widget_for_kind(
   kind : @UiHostCore.NativeKind,
 ) -> DomWidgetKind {
   match kind {
-    Root | VStack => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-vstack")
-      DContainer(el)
-    }
-    HStack => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-hstack")
-      DContainer(el)
-    }
-    ZStack => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-zstack")
-      DContainer(el)
-    }
+    Root | VStack => DContainer(create_el_with_class(self.doc, "div", "uin-vstack"))
+    HStack => DContainer(create_el_with_class(self.doc, "div", "uin-hstack"))
+    ZStack => DContainer(create_el_with_class(self.doc, "div", "uin-zstack"))
     Grid => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-grid")
+      let el = create_el_with_class(self.doc, "div", "uin-grid")
       set_style(el, "display", "grid")
       DContainer(el)
     }
-    Scroll => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-scroll")
-      DContainer(el)
-    }
+    Scroll => DContainer(create_el_with_class(self.doc, "div", "uin-scroll"))
     Spacer => {
-      let el = create_el_or_abort(self.doc, "div")
-      el.set_class_name("uin-spacer")
+      let el = create_el_with_class(self.doc, "div", "uin-spacer")
       set_attr_safe(el, "aria-hidden", "true")
       DContainer(el)
     }
     Divider => {
-      let el = create_el_or_abort(self.doc, "hr")
-      el.set_class_name("uin-divider")
+      let el = create_el_with_class(self.doc, "hr", "uin-divider")
       set_attr_safe(el, "role", "separator")
       set_attr_safe(el, "aria-orientation", "horizontal")
       DDivider(el)
@@ -63,37 +44,25 @@ fn DomNativeSurface::build_widget_for_kind(
       }
       DPopover(wrap, btn, panel)
     }
-    Label => {
-      let el = create_el_or_abort(self.doc, "span")
-      el.set_class_name("uin-label")
-      DText(el)
-    }
-    Paragraph => {
-      let el = create_el_or_abort(self.doc, "p")
-      el.set_class_name("uin-paragraph")
-      DText(el)
-    }
+    Label => DText(create_el_with_class(self.doc, "span", "uin-label"))
+    Paragraph => DText(create_el_with_class(self.doc, "p", "uin-paragraph"))
     Heading(level) => {
       let lvl = if level < 1 { 1 } else if level > 6 { 6 } else { level }
-      let el = create_el_or_abort(self.doc, "h\{lvl}")
-      el.set_class_name("uin-heading uin-h\{lvl}")
-      DText(el)
+      DText(
+        create_el_with_class(self.doc, "h\{lvl}", "uin-heading uin-h\{lvl}"),
+      )
     }
-    Link => {
-      let el = create_el_or_abort(self.doc, "a")
-      el.set_class_name("uin-link")
-      DLink(el)
-    }
-    Form => {
-      let el = create_el_or_abort(self.doc, "form")
-      el.set_class_name("uin-form")
-      DForm(el)
-    }
+    Link => DLink(create_el_with_class(self.doc, "a", "uin-link"))
+    Form => DForm(create_el_with_class(self.doc, "form", "uin-form"))
     Landmark(lk) => {
       let tag = lk.tag()
-      let el = create_el_or_abort(self.doc, tag)
-      el.set_class_name("uin-vstack uin-landmark uin-landmark-" + tag)
-      DContainer(el)
+      DContainer(
+        create_el_with_class(
+          self.doc,
+          tag,
+          "uin-vstack uin-landmark uin-landmark-" + tag,
+        ),
+      )
     }
     Icon => {
       let el = create_el_or_abort(self.doc, "span")
@@ -456,26 +425,14 @@ fn DomNativeSurface::insert_before(
     Some(aid) =>
       match self.nodes.get(aid) {
         Some(a) =>
-          ignore(
-            parent_host.insert_before(
-              child_el.as_node(),
-              a.outer_el().as_node(),
-            ),
-          ) catch {
-            _ =>
-              ignore(parent_host.append_child(child_el.as_node())) catch {
-                _ => ()
-              }
-          }
-        None =>
-          ignore(parent_host.append_child(child_el.as_node())) catch {
-            _ => ()
-          }
+          dom_insert_before_js(
+            parent_host.as_any(),
+            child_el.as_any(),
+            a.outer_el().as_any(),
+          )
+        None => dom_append_child_js(parent_host.as_any(), child_el.as_any())
       }
-    None =>
-      ignore(parent_host.append_child(child_el.as_node())) catch {
-        _ => ()
-      }
+    None => dom_append_child_js(parent_host.as_any(), child_el.as_any())
   }
 }
 
@@ -505,7 +462,7 @@ fn DomNativeSurface::detach_node(
     return
   }
   match self.nodes.get(child_id) {
-    Some(node) => node.outer_el().remove() catch { _ => () }
+    Some(node) => dom_remove_if_connected_js(node.outer_el().as_any())
     None => ()
   }
 }
@@ -515,8 +472,8 @@ fn DomNativeSurface::destroy_node(self : DomNativeSurface, id : Int32) -> Unit {
   if id == 0 {
     return
   }
-  self.detach_node(id)
   if self.hydrating {
+    self.detach_node(id)
     self.staged_nodes.remove(id)
     self.nodes.remove(id)
     return
@@ -525,6 +482,7 @@ fn DomNativeSurface::destroy_node(self : DomNativeSurface, id : Int32) -> Unit {
     Some(n) => n
     None => return
   }
+  dom_remove_if_connected_js(node.outer_el().as_any())
   node.disposed = true
   node.listener = None
   for sub in node.subs {

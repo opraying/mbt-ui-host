@@ -57,6 +57,7 @@ priv struct DomNode {
   mut color_class : String?
   mut variant_class : String?
   mut last_user_class : String
+  mut is_adopted : Bool
   mut is_composing : Bool
   mut testid : String
   mut pre_hydration_val : String?
@@ -221,18 +222,60 @@ extern "js" fn remove_class_fast_js(el : @JsRuntime.Any, cls : String) -> Unit =
   #|}
 
 ///|
+extern "js" fn dom_append_child_js(
+  parent : @JsRuntime.Any,
+  child : @JsRuntime.Any,
+) -> Unit =
+  #|(parent, child) => {
+  #|  if (parent && child) parent.appendChild(child);
+  #|}
+
+///|
+extern "js" fn dom_insert_before_js(
+  parent : @JsRuntime.Any,
+  child : @JsRuntime.Any,
+  anchor : @JsRuntime.Any,
+) -> Unit =
+  #|(parent, child, anchor) => {
+  #|  if (!parent || !child) return;
+  #|  try {
+  #|    parent.insertBefore(child, anchor);
+  #|  } catch (_e) {
+  #|    parent.appendChild(child);
+  #|  }
+  #|}
+
+///|
+extern "js" fn dom_remove_if_connected_js(el : @JsRuntime.Any) -> Unit =
+  #|(el) => {
+  #|  if (!el) return;
+  #|  if (el.nodeType === 1) {
+  #|    if (el.isConnected) el.remove();
+  #|  } else if (typeof el.remove === "function") {
+  #|    el.remove();
+  #|  }
+  #|}
+
+///|
 extern "js" fn sync_user_classes_js(
   el : @JsRuntime.Any,
   prev : String,
   next : String,
+  is_fresh : Bool,
 ) -> Unit =
-  #|(el, prev, next) => {
+  #|(el, prev, next, isFresh) => {
   #|  if (!el || prev === next) return;
   #|  const cl = el.classList;
   #|  if (!prev) {
+  #|    const isStrClass = typeof el.className === "string";
+  #|    if (isFresh && isStrClass && el.nodeType === 1) {
+  #|      if (!next) return;
+  #|      const cur = el.className;
+  #|      el.className = cur ? cur + " " + next : next;
+  #|      return;
+  #|    }
   #|    const clean = next.trim();
   #|    if (!clean) return;
-  #|    const isStrClass = typeof el.className === "string";
   #|    const cur = isStrClass ? el.className : "";
   #|    if (isStrClass && (cur === clean || cur.endsWith(" " + clean))) return;
   #|    const rawToks = clean.split(/\s+/);
@@ -359,10 +402,42 @@ fn replace_dom_class(
 }
 
 ///|
+extern "js" fn create_el_fast_js(
+  doc : @JsRuntime.Any,
+  tag : String,
+) -> @Dom.Element =
+  #|(doc, tag) => doc.createElement(tag)
+
+///|
+extern "js" fn create_el_with_class_js(
+  doc : @JsRuntime.Any,
+  tag : String,
+  cls : String,
+) -> @Dom.Element =
+  #|(doc, tag, cls) => {
+  #|  const el = doc.createElement(tag);
+  #|  if (cls) {
+  #|    if (el.nodeType === 1) el.className = cls;
+  #|    else if (el.classList) {
+  #|      const toks = cls.split(" ");
+  #|      for (let i = 0; i < toks.length; i++) if (toks[i]) el.classList.add(toks[i]);
+  #|    } else el.className = cls;
+  #|  }
+  #|  return el;
+  #|}
+
+///|
 fn create_el_or_abort(doc : @Dom.Document, tag : String) -> @Dom.Element {
-  doc.create_element(tag) catch {
-    err => abort("DomNativeSurface: create_element(\{tag}) failed: \{err}")
-  }
+  create_el_fast_js(doc.as_any(), tag)
+}
+
+///|
+fn create_el_with_class(
+  doc : @Dom.Document,
+  tag : String,
+  cls : String,
+) -> @Dom.Element {
+  create_el_with_class_js(doc.as_any(), tag, cls)
 }
 
 ///|
@@ -578,6 +653,7 @@ fn new_dom_node(
     color_class: None,
     variant_class: None,
     last_user_class: "",
+    is_adopted: false,
     is_composing: false,
     testid: "",
     pre_hydration_val: None,

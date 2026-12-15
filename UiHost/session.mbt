@@ -2621,16 +2621,20 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   } else {
     None
   }
+  let parent_detached = parent.id != 0 && parent.parent is None
   let same_parent = match child.parent {
     Some(old_p) => old_p.id == parent.id
     None => false
   }
   if same_parent {
-    for i = 0; i < parent.children.length(); i = i + 1 {
+    // Check from the tail first so reverse-order subtree unmount is O(1) instead of O(N^2).
+    let mut i = parent.children.length() - 1
+    while i >= 0 {
       if parent.children[i].id == child.id {
         ignore(parent.children.remove(i))
         break
       }
+      i -= 1
     }
   }
   child.parent = None
@@ -2644,25 +2648,29 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   if parent.has_custom_z_order {
     let ord = parent.native_child_order
     if same_parent {
-      for i = 0; i < ord.length(); i = i + 1 {
+      let mut i = ord.length() - 1
+      while i >= 0 {
         if ord[i] == child.id {
           ignore(ord.remove(i))
           break
         }
+        i -= 1
       }
     }
-    match self.style_driver {
-      Some(sd) => (sd.mark_z_dirty)(parent)
-      None => ()
+    if !parent_detached {
+      match self.style_driver {
+        Some(sd) => (sd.mark_z_dirty)(parent)
+        None => ()
+      }
     }
   }
-  if effective_z_index(child) != 0 {
+  if !parent_detached && effective_z_index(child) != 0 {
     match self.style_driver {
       Some(sd) => (sd.propagate_z_upward)(parent)
       None => ()
     }
   }
-  if child.host_view_alive && !self.reduce_motion_val {
+  if !parent_detached && child.host_view_alive && !self.reduce_motion_val {
     match (self.host.motion, self.layout_driver, self.host_flip) {
       (Some(m), Some(d), _) => {
         let (ax, ay) = child_parent_origin.unwrap_or((0.0, 0.0))
@@ -2675,19 +2683,21 @@ pub fn[Node] UiHostSession::remove_child_nodes(
   if child.host_view_alive {
     (self.host.detach_node)(child.node)
   }
-  parent.children_pos_dirty = true
-  parent.layout_children_dirty = true
-  parent.descendant_layout_dirty = true
-  mark_descendant_style_dirty(parent)
-  mark_node_layout_dirty(parent)
-  match self.layout_driver {
-    Some(d) => {
-      (d.mark_children_dirty)()
-      (d.mark_needs_layout)()
+  if !parent_detached {
+    parent.children_pos_dirty = true
+    parent.layout_children_dirty = true
+    parent.descendant_layout_dirty = true
+    mark_descendant_style_dirty(parent)
+    mark_node_layout_dirty(parent)
+    match self.layout_driver {
+      Some(d) => {
+        (d.mark_children_dirty)()
+        (d.mark_needs_layout)()
+      }
+      None => ()
     }
-    None => ()
+    self.mark_style_dirty()
   }
-  self.mark_style_dirty()
 }
 
 ///|

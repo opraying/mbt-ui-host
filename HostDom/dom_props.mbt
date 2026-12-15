@@ -666,7 +666,12 @@ fn DomNativeSurface::set_prop(
     }
     ClassName(cls) =>
       if self.css_native && node.last_user_class != cls {
-        sync_user_classes_js(outer.as_any(), node.last_user_class, cls)
+        sync_user_classes_js(
+          outer.as_any(),
+          node.last_user_class,
+          cls,
+          !node.is_adopted,
+        )
         node.last_user_class = cls
       }
     CustomProp(ck, cv) =>

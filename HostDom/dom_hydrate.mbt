@@ -311,6 +311,7 @@ fn DomNativeSurface::hydrate_children_into(
         None => {
           let widget = self.adopt_widget_from_el(dom_el, st.kind)
           let node = new_dom_node(st.kind, widget)
+          node.is_adopted = true
           match widget {
             DInput(inp) => {
               let cur = dom_str_prop_js(inp.as_any(), "value")

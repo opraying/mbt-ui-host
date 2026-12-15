@@ -275,8 +275,7 @@ fn[Node] collect_host_layout_flip(
         (true, Some((gid, _)), _) => hf.matched_exits.contains(gid)
         (true, None, _) => false
         (false, _, Some(_)) => true
-        (false, Some(_), _) => true
-        (false, None, None) => false
+        (false, _, None) => false
       }
       if need_measure {
         match (m.presentation_frame)(live.node) {
