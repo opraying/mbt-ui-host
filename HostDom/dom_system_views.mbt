@@ -19,10 +19,13 @@ priv struct DomSystemView {
   mut max : Double
   mut date_mode : String
   mut syncing : Bool
+  mut is_composing : Bool
+  doc : @Dom.Document
 }
 
 ///|
 fn new_dom_system_view(
+  doc : @Dom.Document,
   input : @Dom.Element,
   label? : @Dom.Element,
 ) -> DomSystemView {
@@ -38,6 +41,8 @@ fn new_dom_system_view(
     max: 1.0e300,
     date_mode: "date",
     syncing: false,
+    is_composing: false,
+    doc,
   }
 }
 
@@ -67,12 +72,12 @@ fn dom_input_value(el : @Dom.Element) -> String {
 
 ///|
 fn DomSystemView::write_value(self : DomSystemView, v : String) -> Unit {
-  if dom_input_value(self.input) == v {
+  if self.is_composing {
     return
   }
   let prev = self.syncing
   self.syncing = true
-  self.input.as_any().set_prop("value", @JsRuntime.any(v))
+  ignore(set_dom_input_value_preserving_selection(self.doc, self.input, v))
   self.syncing = prev
 }
 
@@ -170,18 +175,20 @@ fn DomNativeSurface::make_dom_text_area_spec(
 ) -> @UiHostCore.HostCustomViewSpec[Int32] {
   self.system_view_spec(
     fn() {
-      let ta = create_el_or_abort(self.doc, "textarea")
-      ta.set_class_name("uin-input uin-text-area")
+      let ta = self.take_adopted_or_create_el("textarea")
+      add_class(ta, "uin-input")
+      add_class(ta, "uin-text-area")
       set_attr_safe(ta, "role", "textbox")
       set_attr_safe(ta, "aria-multiline", "true")
-      (ta, new_dom_system_view(ta))
+      (ta, new_dom_system_view(self.doc, ta))
     },
     fn(st) {
-      [
-        st.input.on("input", fn(_ev) {
-          st.fire(Edit(dom_input_value(st.input)))
-        }),
-      ]
+      attach_dom_ime_listeners(
+        st.input,
+        fn() { st.is_composing },
+        fn(v) { st.is_composing = v },
+        fn(v) { st.fire(Edit(v)) },
+      )
     },
     fn(st, prop) {
       match prop {
@@ -215,7 +222,7 @@ fn DomNativeSurface::make_dom_radio_spec(
       ignore(lbl.append_child(text.as_node())) catch {
         _ => ()
       }
-      (lbl, new_dom_system_view(inp, label=text))
+      (lbl, new_dom_system_view(self.doc, inp, label=text))
     },
     fn(st) {
       [
@@ -266,7 +273,7 @@ fn DomNativeSurface::make_dom_stepper_spec(
       set_attr_safe(inp, "min", "0")
       set_attr_safe(inp, "max", "100")
       set_attr_safe(inp, "step", "1")
-      let st = new_dom_system_view(inp)
+      let st = new_dom_system_view(self.doc, inp)
       st.min = 0.0
       st.max = 100.0
       (inp, st)
@@ -319,7 +326,7 @@ fn DomNativeSurface::make_dom_date_picker_spec(
     fn() {
       let inp = create_el_or_abort(self.doc, "input")
       inp.set_class_name("uin-input uin-date-picker")
-      let st = new_dom_system_view(inp)
+      let st = new_dom_system_view(self.doc, inp)
       st.sync_date()
       (inp, st)
     },
@@ -370,7 +377,7 @@ fn DomNativeSurface::make_dom_color_well_spec(
       let inp = create_el_or_abort(self.doc, "input")
       inp.set_class_name("uin-color-well")
       set_attr_safe(inp, "type", "color")
-      (inp, new_dom_system_view(inp))
+      (inp, new_dom_system_view(self.doc, inp))
     },
     fn(st) {
       [
@@ -403,7 +410,7 @@ fn DomNativeSurface::make_dom_glass_view_spec(
     fn() {
       let el = create_el_or_abort(self.doc, "div")
       el.set_class_name("uin-vstack uin-glass")
-      (el, new_dom_system_view(el))
+      (el, new_dom_system_view(self.doc, el))
     },
     fn(_) { [] },
     fn(st, prop) {
@@ -444,7 +451,7 @@ fn DomNativeSurface::make_dom_switch_spec(
       ignore(lbl.append_child(text.as_node())) catch {
         _ => ()
       }
-      (lbl, new_dom_system_view(inp, label=text))
+      (lbl, new_dom_system_view(self.doc, inp, label=text))
     },
     fn(st) {
       [

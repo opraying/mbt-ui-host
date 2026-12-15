@@ -7,6 +7,8 @@ priv enum DomWidgetKind {
   DIcon(@Dom.Element)
   DButton(@Dom.Element)
   DRowButton(@Dom.Element)
+  DLink(@Dom.Element)
+  DForm(@Dom.Element)
   DCheckbox(@Dom.Element, @Dom.Element, @Dom.Element) // label, input, span
   DSwitch(@Dom.Element, @Dom.Element, @Dom.Element) // label, input, span
   DSegmented(@Dom.Element, Array[(String, @Dom.Element)])
@@ -19,7 +21,7 @@ priv enum DomWidgetKind {
 ///|
 priv struct DomNode {
   kind : @UiHostCore.NativeKind
-  widget : DomWidgetKind
+  mut widget : DomWidgetKind
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
   subs : Array[@JsRuntime.Subscription]
   tracked_subs : Array[@JsRuntime.Subscription]
@@ -54,18 +56,37 @@ priv struct DomNode {
   mut role_class : String?
   mut color_class : String?
   mut variant_class : String?
+  user_classes : Array[String]
+  mut is_composing : Bool
   mut testid : String
+  mut pre_hydration_val : String?
+  mut pre_hydration_checked : Bool?
+}
+
+///|
+priv struct StagedDomNode {
+  kind : @UiHostCore.NativeKind
+  mut parent : Int32?
+  children : Array[Int32]
+  props : Array[@UiHostCore.HostProp]
+  mut listener : ((@UiHostCore.HostEvent) -> Unit)?
+  custom_el : @Dom.Element?
+}
+
+///|
+fn new_staged_dom_node(
+  kind : @UiHostCore.NativeKind,
+  custom_el? : @Dom.Element,
+) -> StagedDomNode {
+  { kind, parent: None, children: [], props: [], listener: None, custom_el, }
 }
 
 ///|
 /// Semantic HTML5 / Browser DOM host surface for `opraying/ui-native`.
-///
-/// Renders all 22 `@UiHostCore.NativeKind` widgets as accessible HTML5 elements
-/// styled via CSS custom properties so any `@UiNative` application runs in Web
-/// browsers with zero application code changes.
 pub struct DomNativeSurface {
   priv doc : @Dom.Document
   priv container : @Dom.Element
+  priv css_native : Bool
   priv mut next_id : Int32
   priv nodes : Map[Int32, DomNode]
   priv testids : Map[String, Int32]
@@ -73,6 +94,9 @@ pub struct DomNativeSurface {
   priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv env_unsubs : Array[() -> Unit]
+  priv mut adopt_el_override : @Dom.Element?
+  priv mut hydrating : Bool
+  priv staged_nodes : Map[Int32, StagedDomNode]
   priv mut closed : Bool
 }
 
@@ -86,6 +110,8 @@ fn DomNode::outer_el(self : DomNode) -> @Dom.Element {
     DIcon(el) => el
     DButton(el) => el
     DRowButton(el) => el
+    DLink(el) => el
+    DForm(el) => el
     DCheckbox(lbl, _, _) => lbl
     DSwitch(lbl, _, _) => lbl
     DSegmented(el, _) => el
@@ -202,14 +228,153 @@ fn create_el_or_abort(doc : @Dom.Document, tag : String) -> @Dom.Element {
 }
 
 ///|
-fn ensure_theme_stylesheet(doc : @Dom.Document) -> Unit {
-  let existing = doc.get_element_by_id(DOM_STYLE_ELEMENT_ID) catch { _ => None }
-  if existing is Some(_) {
-    return
+fn DomNativeSurface::take_adopted_or_create_el(
+  self : DomNativeSurface,
+  tag : String,
+) -> @Dom.Element {
+  match self.adopt_el_override {
+    Some(el) => {
+      self.adopt_el_override = None
+      return el
+    }
+    None => ()
+  }
+  create_el_or_abort(self.doc, tag)
+}
+
+///|
+extern "js" fn dom_str_prop_js(el : @JsRuntime.Any, name : String) -> String =
+  #|(el, name) => (el && el[name] !== undefined && el[name] !== null ? String(el[name]) : "")
+
+///|
+extern "js" fn dom_bool_prop_js(el : @JsRuntime.Any, name : String) -> Bool =
+  #|(el, name) => !!(el && el[name])
+
+///|
+extern "js" fn dom_clone_el_swap_js(
+  from_el : @JsRuntime.Any,
+  to_el : @JsRuntime.Any,
+  copy_type : Bool,
+) -> Unit =
+  #|(fromEl, toEl, copyType) => {
+  #|  if (!fromEl || !toEl) return;
+  #|  toEl.className = fromEl.className || "";
+  #|  if (fromEl.style && toEl.style && fromEl.style.cssText) {
+  #|    toEl.style.cssText = fromEl.style.cssText;
+  #|  }
+  #|  if (fromEl.attributes) {
+  #|    for (let i = 0; i < fromEl.attributes.length; i++) {
+  #|      const a = fromEl.attributes[i];
+  #|      if (!a || a.name === "class" || a.name === "style") continue;
+  #|      if (!copyType && a.name === "type") continue;
+  #|      try { toEl.setAttribute(a.name, a.value); } catch (_) {}
+  #|    }
+  #|  }
+  #|  if ("value" in fromEl && "value" in toEl && typeof fromEl.value === "string") {
+  #|    toEl.value = fromEl.value;
+  #|  }
+  #|  while (fromEl.firstChild) {
+  #|    toEl.appendChild(fromEl.firstChild);
+  #|  }
+  #|  if (fromEl.parentNode) {
+  #|    fromEl.parentNode.replaceChild(toEl, fromEl);
+  #|  }
+  #|}
+
+///|
+fn read_dom_input_value(el : @Dom.Element) -> String {
+  let v = el.as_any().get_prop("value")
+  if @JsRuntime.is_nullish(v) {
+    ""
+  } else {
+    v.to_string()
+  }
+}
+
+///|
+fn attach_dom_ime_listeners(
+  el : @Dom.Element,
+  is_composing : () -> Bool,
+  set_composing : (Bool) -> Unit,
+  on_edit : (String) -> Unit,
+) -> Array[@JsRuntime.Subscription] {
+  [
+    el.on("compositionstart", fn(_ev) { set_composing(true) }),
+    el.on("compositionend", fn(_ev) {
+      set_composing(false)
+      on_edit(read_dom_input_value(el))
+    }),
+    el.on("blur", fn(_ev) { set_composing(false) }),
+    el.on("input", fn(_ev) {
+      if !is_composing() {
+        on_edit(read_dom_input_value(el))
+      }
+    }),
+  ]
+}
+
+///|
+fn set_dom_input_value_preserving_selection(
+  doc : @Dom.Document,
+  el : @Dom.Element,
+  next_val : String,
+) -> Bool {
+  let cur = read_dom_input_value(el)
+  if cur == next_val {
+    return false
+  }
+  let doc_any = doc.as_any()
+  let active_any = doc_any.get_prop("activeElement")
+  let el_any = el.as_any()
+  let is_focused = !@JsRuntime.is_nullish(active_any) && active_any == el_any
+  let mut sel_start : Int32 = -1
+  let mut sel_end : Int32 = -1
+  if is_focused {
+    let ss = el_any.get_prop("selectionStart")
+    let se = el_any.get_prop("selectionEnd")
+    if !@JsRuntime.is_nullish(ss) && !@JsRuntime.is_nullish(se) {
+      sel_start = @JsRuntime.from_any(ss)
+      sel_end = @JsRuntime.from_any(se)
+    }
+  }
+  el_any.set_prop("value", @JsRuntime.any(next_val))
+  if is_focused && sel_start >= 0 && sel_end >= 0 {
+    let max_len = next_val.length()
+    let clamped_start = if sel_start > max_len { max_len } else { sel_start }
+    let clamped_end = if sel_end > max_len { max_len } else { sel_end }
+    if !@JsRuntime.is_nullish(el_any.get_prop("setSelectionRange")) {
+      ignore(
+        el_any.call("setSelectionRange", [
+          @JsRuntime.any(clamped_start),
+          @JsRuntime.any(clamped_end),
+        ]),
+      )
+    }
+  }
+  true
+}
+
+///|
+fn upsert_style_element(
+  doc : @Dom.Document,
+  id : String,
+  css : String,
+  tw_attr~ : Bool = false,
+) -> Unit {
+  let existing = doc.get_element_by_id(id) catch { _ => None }
+  match existing {
+    Some(el) => {
+      el.set_text_content(css)
+      return
+    }
+    None => ()
   }
   let style_el = doc.create_element("style") catch { _ => return }
-  set_attr_safe(style_el, "id", DOM_STYLE_ELEMENT_ID)
-  style_el.set_text_content(dom_theme_css())
+  set_attr_safe(style_el, "id", id)
+  if tw_attr {
+    set_attr_safe(style_el, "data-uin-tw", "1")
+  }
+  style_el.set_text_content(css)
   let head_any = doc.as_any().get_prop("head")
   if !@JsRuntime.is_nullish(head_any) {
     ignore(head_any.call("appendChild", [style_el.as_any()]))
@@ -222,6 +387,15 @@ fn ensure_theme_stylesheet(doc : @Dom.Document) -> Unit {
       None => ()
     }
   }
+}
+
+///|
+fn ensure_theme_stylesheet(doc : @Dom.Document) -> Unit {
+  let existing = doc.get_element_by_id(DOM_STYLE_ELEMENT_ID) catch { _ => None }
+  if existing is Some(_) {
+    return
+  }
+  upsert_style_element(doc, DOM_STYLE_ELEMENT_ID, dom_theme_css())
 }
 
 ///|
@@ -265,7 +439,11 @@ fn new_dom_node(
     role_class: None,
     color_class: None,
     variant_class: None,
+    user_classes: [],
+    is_composing: false,
     testid: "",
+    pre_hydration_val: None,
+    pre_hydration_checked: None,
   }
 }
 
@@ -340,23 +518,7 @@ fn px(v : Double) -> String {
 
 ///|
 fn dom_grid_tracks_css(tracks : Array[@UiHostCore.GridTrack]) -> String {
-  if tracks.is_empty() {
-    return ""
-  }
-  let buf = StringBuilder()
-  for i in 0..<tracks.length() {
-    if i > 0 {
-      buf.write_string(" ")
-    }
-    match tracks[i] {
-      Px(v) => buf.write_string("\{v}px")
-      Fr(v) => buf.write_string("\{v}fr")
-      Percent(v) => buf.write_string("\{v}%")
-      Auto => buf.write_string("auto")
-      MinMaxPxFr(a, b) => buf.write_string("minmax(\{a}px, \{b}fr)")
-    }
-  }
-  buf.to_string()
+  @UiHostCore.grid_tracks_to_css(tracks)
 }
 
 ///|
@@ -478,6 +640,7 @@ fn install_outside_dismiss(
 pub fn DomNativeSurface::new(
   doc : @Dom.Document,
   container : @Dom.Element,
+  css_native~ : Bool = false,
 ) -> DomNativeSurface {
   ensure_theme_stylesheet(doc)
   add_class(container, "uin-root")
@@ -490,6 +653,7 @@ pub fn DomNativeSurface::new(
   let surface : DomNativeSurface = {
     doc,
     container,
+    css_native,
     next_id: 1,
     nodes,
     testids: Map([]),
@@ -497,10 +661,99 @@ pub fn DomNativeSurface::new(
     motion_ops: None,
     device_hub: None,
     env_unsubs: [],
+    adopt_el_override: None,
+    hydrating: false,
+    staged_nodes: Map([]),
     closed: false,
   }
   surface.register_system_views()
   surface
+}
+
+///|
+/// Create a CSS-Native `DomNativeSurface` that applies Tailwind utility classes
+/// directly via DOM `classList` diffing instead of JS runtime style cascades.
+pub fn DomNativeSurface::new_css_native(
+  doc : @Dom.Document,
+  container : @Dom.Element,
+  css? : String,
+) -> DomNativeSurface {
+  let surface = DomNativeSurface::new(doc, container, css_native=true)
+  match css {
+    Some(sheet) => surface.apply_css_stylesheet(sheet)
+    None => ()
+  }
+  surface
+}
+
+///|
+/// Idempotently install or update the compiled Tailwind / custom CSS stylesheet
+/// in `<head>` (`#opraying-ui-native-tw-styles`).
+pub fn DomNativeSurface::apply_css_stylesheet(
+  self : DomNativeSurface,
+  css : String,
+) -> Unit {
+  upsert_style_element(self.doc, DOM_TW_STYLE_ELEMENT_ID, css, tw_attr=true)
+}
+
+///|
+/// Build a `@UiHostCore.HostOps[Int32]` table for CSS-Native mode without binding
+/// `apply_visuals` or `apply_layout`, enabling `moonc` DCE of Taffy & FabricStyle.
+pub fn DomNativeSurface::host_ops_css_native(
+  self : DomNativeSurface,
+) -> @UiHostCore.HostOps[Int32] {
+  @UiHostCore.HostOps::make(
+    root_node=fn() { 0 },
+    create_node=fn(kind) { self.create_node(kind) },
+    insert_before=fn(parent, child, anchor) {
+      self.insert_before(parent, child, anchor)
+    },
+    detach_node=fn(child) { self.detach_node(child) },
+    destroy_node=fn(id) { self.destroy_node(id) },
+    set_prop=fn(id, prop) { self.set_prop(id, prop) },
+    set_listener=fn(id, cb) { self.set_listener(id, cb) },
+    run_host_effect=fn(kind, target, arg) {
+      self.run_host_effect(kind, target, arg)
+    },
+    set_window_title=fn(title) { self.doc.set_title(title) },
+    schedule_flush=fn(flush_cb) {
+      @JsRuntime.queue_microtask(
+        @JsRuntime.from_fn0(fn() { if !self.closed { flush_cb() } }),
+      )
+    },
+    schedule_frame=fn(frame_cb) { self.schedule_frame(frame_cb) },
+    viewport_size=fn() { self.viewport_size() },
+    custom_views=self.custom_views,
+    motion?=self.motion_ops,
+    surface=surface_slot.pack(self),
+    engine_layout=false,
+  )
+}
+
+///|
+/// Attach a CSS-Native `UiHostSession[Int32]` into a browser DOM container
+/// without bundling `@Taffy` or `@FabricStyle`.
+pub fn mount_session_css_native(
+  doc : @Dom.Document,
+  container : @Dom.Element,
+  device_hub? : @UiHostCore.HostDeviceHub,
+  css? : String,
+  setup? : (DomNativeSurface) -> Unit,
+) -> (DomNativeSurface, @UiHost.UiHostSession[Int32]) {
+  let surface = DomNativeSurface::new_css_native(doc, container, css?)
+  match device_hub {
+    Some(hub) => surface.attach_device_hub(hub)
+    None => ()
+  }
+  match setup {
+    Some(f) => f(surface)
+    None => ()
+  }
+  let session = @UiHost.UiHostSession::new_css_native(
+    surface.host_ops_css_native(),
+    device?=device_hub,
+  )
+  (surface, session)
 }
 
 ///|
@@ -565,6 +818,12 @@ pub fn DomNativeSurface::register_view(
   let id = self.next_id
   self.next_id += 1
   self.nodes[id] = new_dom_node(Custom("external"), DContainer(el))
+  if self.hydrating {
+    self.staged_nodes[id] = new_staged_dom_node(
+      Custom("external"),
+      custom_el=el,
+    )
+  }
   id
 }
 
@@ -913,6 +1172,32 @@ pub fn DomNativeSurface::set_appearance(
 }
 
 ///|
+pub fn DomNativeSurface::set_dark_mode(
+  self : DomNativeSurface,
+  dark : Bool,
+) -> Unit {
+  let theme = if dark { "dark" } else { "light" }
+  set_attr_safe(self.container, "data-uin-theme", theme)
+  set_attr_safe(self.container, "data-theme", theme)
+  if dark {
+    add_class(self.container, "dark")
+  } else {
+    remove_class(self.container, "dark")
+  }
+  match self.doc.document_element() {
+    Some(root_el) => {
+      set_attr_safe(root_el, "data-theme", theme)
+      if dark {
+        add_class(root_el, "dark")
+      } else {
+        remove_class(root_el, "dark")
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 /// Override the active CSS theme on this surface (`"light"`, `"dark"`, or `"system"`).
 pub fn DomNativeSurface::set_theme(
   self : DomNativeSurface,
@@ -920,8 +1205,16 @@ pub fn DomNativeSurface::set_theme(
 ) -> Unit {
   if theme == "light" || theme == "dark" {
     set_attr_safe(self.container, "data-uin-theme", theme)
+    set_attr_safe(self.container, "data-theme", theme)
+    if theme == "dark" {
+      add_class(self.container, "dark")
+    } else {
+      remove_class(self.container, "dark")
+    }
   } else {
     remove_attr_safe(self.container, "data-uin-theme")
+    remove_attr_safe(self.container, "data-theme")
+    remove_class(self.container, "dark")
   }
   self.sync_device_hub_env()
 }

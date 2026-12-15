@@ -2913,11 +2913,18 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
   if self.disposed.val {
     return Map([])
   }
-  guard self.layout_driver is Some(_) else {
-    return self.snapshot_layout_rects()
+  match self.layout_driver {
+    Some(d) => (d.compute_fresh_rects)(self.root_live.children)
+    None => self.snapshot_layout_rects()
   }
-  let host = self.host
-  let style_state = self.style_state
+}
+
+///|
+fn[Node] compute_fresh_layout_rects_impl(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+  root_children : Array[HostNode[Node]],
+) -> Map[Int32, @Taffy.Rect] {
   let (vw, vh, scale) = (host.viewport_size)()
   let safe_insets = (host.titlebar_safe_insets)()
   let scratch = @Taffy.LayoutTree::new()
@@ -3020,7 +3027,7 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
     out
   }
   let top_ids = build_subtree(
-    self.root_live.children,
+    root_children,
     Root,
     false,
     Stretch,
@@ -3478,8 +3485,8 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
       measure_fn,
     ),
   )
-  post_adjust_fresh(self.root_live.children)
-  collect_rounded_rects(self.root_live.children, 0.0, 0.0, 0.0, 0.0)
+  post_adjust_fresh(root_children)
+  collect_rounded_rects(root_children, 0.0, 0.0, 0.0, 0.0)
   rects
 }
 
@@ -3503,8 +3510,15 @@ priv struct LayoutDriver[Node] {
   set_pending_anim : (@UiHostCore.LayoutAnimationConfig) -> Unit
   set_pending_tx_anim : (@UiHostCore.AnimTransition?) -> Unit
   set_motion_context : (Bool, Int32?) -> Unit
-  record_matched_exit : (String, @Taffy.Rect) -> Unit
+  record_matched_exits : (
+    @UiHostCore.HostMotionOps[Node],
+    HostNode[Node],
+    Double,
+    Double,
+  ) -> Unit
   measure_content : (Array[HostNode[Node]], Double, Double?) -> (Double, Double)
+  measure_readonly : (Array[HostNode[Node]], Double, Double) -> (Double, Double)
+  compute_fresh_rects : (Array[HostNode[Node]]) -> Map[Int32, @Taffy.Rect]
   layout_pass_count : () -> Int32
   dispose : () -> Unit
 }
@@ -3548,8 +3562,50 @@ fn[Node] sync_all_layout_children(
 }
 
 ///|
+fn[Node] record_engine_matched_exits(
+  m : @UiHostCore.HostMotionOps[Node],
+  eng : LayoutEngine[Node],
+  cur : HostNode[Node],
+  parent_abs_x : Double,
+  parent_abs_y : Double,
+) -> Unit {
+  if !cur.host_view_alive || cur.disposed {
+    return
+  }
+  let local_rect = match (m.presentation_frame)(cur.node) {
+    Some(rect) => Some(rect)
+    None => cur.last_frame
+  }
+  match (node_matched_geometry_spec(cur.props), local_rect) {
+    (Some((gid, _)), Some(lr)) =>
+      eng.matched_exits[gid] = @Taffy.Rect::new(
+        x=lr.x + parent_abs_x,
+        y=lr.y + parent_abs_y,
+        w=lr.w,
+        h=lr.h,
+      )
+    _ => ()
+  }
+  if !cur.children.is_empty() {
+    let (next_abs_x, next_abs_y) = match local_rect {
+      Some(lr) => (parent_abs_x + lr.x, parent_abs_y + lr.y)
+      None => (parent_abs_x, parent_abs_y)
+    }
+    let (scroll_x, scroll_y) = if cur.kind == Scroll {
+      (next_abs_x - cur.scroll_offset_x, next_abs_y - cur.scroll_offset_y)
+    } else {
+      (next_abs_x, next_abs_y)
+    }
+    for child in cur.children {
+      record_engine_matched_exits(m, eng, child, scroll_x, scroll_y)
+    }
+  }
+}
+
+///|
 fn[Node] make_taffy_layout_driver(
   host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
 ) -> LayoutDriver[Node] {
   let eng = LayoutEngine::new(host)
   {
@@ -3599,9 +3655,17 @@ fn[Node] make_taffy_layout_driver(
       eng.reduce_motion = rm
       eng.active_pan_id = pan_id
     },
-    record_matched_exit: fn(gid, rect) { eng.matched_exits[gid] = rect },
+    record_matched_exits: fn(m, cur, ax, ay) {
+      record_engine_matched_exits(m, eng, cur, ax, ay)
+    },
     measure_content: fn(children, max_width, max_height) {
       measure_content_size(host, eng, children, max_width, max_height)
+    },
+    measure_readonly: fn(children, width, height) {
+      measure_tree_readonly(host, style_state, children, width, height)
+    },
+    compute_fresh_rects: fn(children) {
+      compute_fresh_layout_rects_impl(host, style_state, children)
     },
     layout_pass_count: fn() { eng.layout_pass_count },
     dispose: fn() {

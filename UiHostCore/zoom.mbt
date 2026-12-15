@@ -147,6 +147,14 @@ pub fn HostEvent::as_zoom(self : HostEvent) -> ZoomGesture? {
 /// Parse either CSS cursor tokens (`col-resize`, `grab`, `grabbing`, `ew-resize`,
 /// `pointer`) or AppKit-style camelCase names (`colResize`, `openHand`, `closedHand`,
 /// `pointingHand`) into `@FabricStyle.CursorMode`.
+pub fn cursor_token_to_css(token : String) -> String? {
+  match parse_cursor_mode(token) {
+    Some(cm) => Some(cm.to_css())
+    None => None
+  }
+}
+
+///|
 pub fn parse_cursor_mode(token : String) -> @FabricStyle.CursorMode? {
   match token {
     "auto" => Some(Auto)

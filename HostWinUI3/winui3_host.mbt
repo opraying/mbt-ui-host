@@ -16,6 +16,7 @@ fn WinUI3Surface::create_node(
     ),
     @Win32Runtime.Win32Failure,
   ] = try {
+    let kind = kind.native_fallback_kind()
     match kind {
       Root | VStack | HStack | ZStack | Grid | Spacer | RowButton | Popover => {
         let (border, kids, outer, outer_fe) = make_border_canvas()

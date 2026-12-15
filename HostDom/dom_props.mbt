@@ -81,6 +81,13 @@ fn DomNativeSurface::set_prop(
   id : Int32,
   prop : @UiHostCore.HostProp,
 ) -> Unit {
+  if self.hydrating {
+    match self.staged_nodes.get(id) {
+      Some(st) => st.props.push(prop)
+      None => ()
+    }
+    return
+  }
   let node = match self.nodes.get(id) {
     Some(n) => n
     None => return
@@ -293,20 +300,15 @@ fn DomNativeSurface::set_prop(
     }
     Value(v) =>
       match node.widget {
-        DInput(inp) => {
-          let prev = node.syncing
-          node.syncing = true
-          let cur_any = inp.as_any().get_prop("value")
-          let cur = if @JsRuntime.is_nullish(cur_any) {
-            ""
-          } else {
-            cur_any.to_string()
+        DInput(inp) =>
+          if node.pre_hydration_val is Some(_) {
+            inp.as_any().set_prop("defaultValue", @JsRuntime.any(v))
+          } else if !node.is_composing {
+            let prev = node.syncing
+            node.syncing = true
+            ignore(set_dom_input_value_preserving_selection(self.doc, inp, v))
+            node.syncing = prev
           }
-          if cur != v {
-            inp.as_any().set_prop("value", @JsRuntime.any(v))
-          }
-          node.syncing = prev
-        }
         _ => ()
       }
     NumValue(v) => {
@@ -327,10 +329,13 @@ fn DomNativeSurface::set_prop(
       let prev = node.syncing
       node.syncing = true
       match node.widget {
-        DCheckbox(_, inp, _) | DSwitch(_, inp, _) => {
-          inp.as_any().set_prop("checked", @JsRuntime.any(b))
-          set_attr_safe(inp, "aria-checked", if b { "true" } else { "false" })
-        }
+        DCheckbox(_, inp, _) | DSwitch(_, inp, _) =>
+          if node.pre_hydration_checked is Some(_) {
+            inp.as_any().set_prop("defaultChecked", @JsRuntime.any(b))
+          } else {
+            inp.as_any().set_prop("checked", @JsRuntime.any(b))
+            set_attr_safe(inp, "aria-checked", if b { "true" } else { "false" })
+          }
         DRowButton(btn) => {
           set_attr_safe(btn, "aria-selected", if b { "true" } else { "false" })
           if b {
@@ -496,7 +501,12 @@ fn DomNativeSurface::set_prop(
     ScaleY(sy) => set_style(outer, "transform", "scaleY(\{sy})")
     ImageSource(src) =>
       match src {
-        FilePath(p) => set_attr_safe(outer, "src", p)
+        FilePath(p) =>
+          if !@UiHostCore.is_dangerous_url(p) {
+            set_attr_safe(outer, "src", p)
+          } else {
+            remove_attr_safe(outer, "src")
+          }
         Symbol(s) => {
           let glyph = sf_symbol_to_glyph(s)
           set_attr_safe(outer, "alt", s)
@@ -543,18 +553,74 @@ fn DomNativeSurface::set_prop(
       // `UiKitSystem.secure_field`: a TextField carrying `__secure`.
       match node.widget {
         DInput(inp) =>
-          set_attr_safe(
-            inp,
-            "type",
-            if secure {
-              "password"
-            } else if node.kind == SearchField {
-              "search"
-            } else {
-              "text"
-            },
-          )
+          if dom_tag_lower_js(inp.as_any()) != "textarea" {
+            set_attr_safe(
+              inp,
+              "type",
+              if secure {
+                "password"
+              } else if node.kind == SearchField {
+                "search"
+              } else {
+                "text"
+              },
+            )
+          }
         _ => ()
+      }
+    CustomProp("__multiline", Bool(ml)) =>
+      match node.widget {
+        DInput(inp) => {
+          let next_tag = if ml { "textarea" } else { "input" }
+          if dom_tag_lower_js(inp.as_any()) != next_tag {
+            for sub in node.subs {
+              sub.cancel()
+            }
+            node.subs.clear()
+            let next_el = create_el_or_abort(self.doc, next_tag)
+            dom_clone_el_swap_js(inp.as_any(), next_el.as_any(), !ml)
+            if ml {
+              remove_class(next_el, "uin-text-field")
+              add_class(next_el, "uin-text-area")
+              remove_attr_safe(next_el, "type")
+              set_attr_safe(next_el, "aria-multiline", "true")
+            } else {
+              remove_class(next_el, "uin-text-area")
+              add_class(next_el, "uin-text-field")
+              remove_attr_safe(next_el, "aria-multiline")
+              if (next_el.get_attribute("type") catch { _ => None }) is None {
+                set_attr_safe(next_el, "type", "text")
+              }
+            }
+            set_attr_safe(next_el, "role", "textbox")
+            node.widget = DInput(next_el)
+            self.wire_widget_events(node)
+          }
+        }
+        _ => ()
+      }
+    CustomProp("__html_tag", Str(raw)) =>
+      match @UiHostCore.sanitize_semantic_html_tag(raw) {
+        Some(tag) =>
+          match node.widget {
+            DContainer(_) | DText(_) =>
+              if dom_tag_lower_js(outer.as_any()) != tag {
+                let next_el = create_el_or_abort(self.doc, tag)
+                dom_clone_el_swap_js(outer.as_any(), next_el.as_any(), true)
+                let next_widget = match node.widget {
+                  DContainer(_) => DomWidgetKind::DContainer(next_el)
+                  _ => DomWidgetKind::DText(next_el)
+                }
+                for sub in node.subs {
+                  sub.cancel()
+                }
+                node.subs.clear()
+                node.widget = next_widget
+                self.wire_widget_events(node)
+              }
+            _ => ()
+          }
+        None => ()
       }
     CustomProp("cursor", Str(raw)) =>
       set_style(
@@ -591,15 +657,110 @@ fn DomNativeSurface::set_prop(
         None => ()
       }
     }
+    ClassName(cls) =>
+      if self.css_native {
+        let next_classes : Array[String] = []
+        let next_seen : Map[String, Bool] = Map([])
+        for tok in cls.split(" ") {
+          let s = tok.to_owned()
+          if !s.is_empty() && !next_seen.contains(s) {
+            next_seen[s] = true
+            next_classes.push(s)
+          }
+        }
+        for old_cls in node.user_classes {
+          if !next_seen.contains(old_cls) {
+            remove_class(outer, old_cls)
+          }
+        }
+        let prev_seen : Map[String, Bool] = Map([])
+        for old_cls in node.user_classes {
+          prev_seen[old_cls] = true
+        }
+        node.user_classes.clear()
+        for next_cls in next_classes {
+          if !prev_seen.contains(next_cls) {
+            add_class(outer, next_cls)
+          }
+          node.user_classes.push(next_cls)
+        }
+      }
+    CustomProp(ck, cv) =>
+      match @UiHostCore.map_custom_html_attr(ck) {
+        Some(attr_name) => {
+          let str_opt : String? = match cv {
+            Str(s) =>
+              if (
+                  attr_name == "href" ||
+                  attr_name == "src" ||
+                  attr_name == "action" ||
+                  attr_name == "formaction" ||
+                  attr_name == "poster" ||
+                  attr_name == "data"
+                ) &&
+                @UiHostCore.is_dangerous_url(s) {
+                Option::None
+              } else {
+                Some(s)
+              }
+            Num(n) => Some(n.to_string())
+            Bool(true) =>
+              if attr_name.has_prefix("aria-") ||
+                attr_name == "contenteditable" ||
+                attr_name == "spellcheck" ||
+                attr_name == "draggable" {
+                Some("true")
+              } else {
+                Some("")
+              }
+            Bool(false) | Bytes(_) => Option::None
+          }
+          let target_el = match node.widget {
+            DCheckbox(_, inp, _) | DSwitch(_, inp, _) if attr_name ==
+              "aria-checked" ||
+              attr_name == "disabled" => inp
+            _ => outer
+          }
+          match str_opt {
+            Some("") if attr_name == "href" ||
+              attr_name == "src" ||
+              attr_name == "action" ||
+              attr_name == "formaction" ||
+              attr_name == "role" ||
+              attr_name.has_prefix("aria-") =>
+              remove_attr_safe(target_el, attr_name)
+            Some(val_str) => set_attr_safe(target_el, attr_name, val_str)
+            None => remove_attr_safe(target_el, attr_name)
+          }
+          if attr_name == "data-state" {
+            if str_opt == Some("selected") {
+              set_attr_safe(outer, "data-selected", "")
+            } else {
+              remove_attr_safe(outer, "data-selected")
+            }
+            if str_opt == Some("open") {
+              set_attr_safe(outer, "data-open", "")
+            } else {
+              remove_attr_safe(outer, "data-open")
+            }
+          } else if attr_name == "aria-selected" {
+            if str_opt == Some("true") {
+              set_attr_safe(outer, "data-selected", "")
+            } else if (outer.get_attribute("data-state") catch { _ => None }) !=
+              Some("selected") {
+              remove_attr_safe(outer, "data-selected")
+            }
+          }
+        }
+        None => ()
+      }
     PanAxis(_)
     | PanCapture(_)
     | PanCancelable(_)
     | PressedSurface(_)
     | HoverSurface(_)
     | PressedOpacity(_)
-    | ClassName(_)
-    | Chrome(_)
-    | CustomProp(_, _) => ()
+    | Chrome(_) => ()
   }
 }
 
@@ -609,6 +770,13 @@ fn DomNativeSurface::set_listener(
   id : Int32,
   listener : ((@UiHostCore.HostEvent) -> Unit)?,
 ) -> Unit {
+  if self.hydrating {
+    match self.staged_nodes.get(id) {
+      Some(st) => st.listener = listener
+      None => ()
+    }
+    return
+  }
   match self.nodes.get(id) {
     Some(node) => node.listener = listener
     None => ()

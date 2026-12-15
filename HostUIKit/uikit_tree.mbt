@@ -25,8 +25,17 @@ fn UIKitSurface::create_node(
   }
 
   let zero_rect = @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0)
+  let kind = kind.native_fallback_kind()
   let node : UIKitNode = match kind {
-    Root | VStack | HStack | ZStack | Grid | Spacer | Custom(_) => {
+    Root
+    | VStack
+    | HStack
+    | ZStack
+    | Grid
+    | Spacer
+    | Form
+    | Landmark(_)
+    | Custom(_) => {
       let v = @UIKit.UIView::new_with_frame(zero_rect)
       make_base_node(id, kind, v)
     }
@@ -108,7 +117,7 @@ fn UIKitSurface::create_node(
       configure_uibutton_style(self, n, anchor)
       n
     }
-    Label | Paragraph => {
+    Label | Paragraph | Heading(_) => {
       let container = @UIKit.UIView::new_with_frame(zero_rect)
       container.set_user_interaction_enabled(false)
       let lbl = @UIKit.UILabel::new_with_frame(zero_rect)
@@ -205,7 +214,7 @@ fn UIKitSurface::create_node(
       configure_uibutton_style(self, n, btn)
       n
     }
-    RowButton => {
+    RowButton | Link => {
       let container = @UIKit.UIView::new_with_frame(zero_rect)
       let hit = @UIKit.UIButton::button_with_type(@UIKit.UIButtonType::custom())
       hit.as_uiview().set_frame(zero_rect)

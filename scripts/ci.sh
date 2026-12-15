@@ -8,8 +8,39 @@ cd "${REPO_ROOT}"
 ./scripts/check-fmt.sh
 ./scripts/check-canvas-coverage.sh
 
+native_check_pkgs=(
+  UiHostCore
+  UiHost
+  UiGuest
+  UiCanvas
+  UiCanvas2D
+  UiCanvasWebGPU
+  UiGpu
+  UiGpuView
+  UiVideo
+  UiWebView
+  HostClock
+  HostTesting
+  HostMotionCommon
+  HostMotionSampler
+  HostMotionGtk
+  HostUIKit
+  HostAndroid
+  HostMotionAndroid
+  HostSegoeIcons
+  HostWinUI3
+  HostMotionWinUI3
+  HostWebGPU
+  HostSsr
+)
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  native_check_pkgs+=(HostAppleCg HostAppKit HostAppKitTesting HostMotionAppKit HostMotionUIKit)
+else
+  native_check_pkgs+=(HostGtk)
+fi
+
 echo "==> [check] native (MBT_TARGET=macos)"
-MBT_TARGET=macos moon check --deny-warn --target native
+MBT_TARGET=macos moon check --deny-warn --target native "${native_check_pkgs[@]}"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   apple_cc="${APPLE_CC:-${REPO_ROOT}/../mbt-objc2/scripts/apple-cc/cc}"
@@ -24,7 +55,9 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 fi
 
 echo "==> [check] js (MBT_TARGET=js)"
-MBT_TARGET=js moon check --deny-warn --target js
+MBT_TARGET=js moon check --deny-warn --target js \
+  UiHostCore UiHost UiGuest UiCanvas UiCanvas2D UiCanvasWebGPU UiGpu UiGpuView UiVideo UiWebView \
+  HostClock HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
 
 # Every package whose tests run on this machine's native target. The
 # Windows / Android hosts and their motion drivers test their pure logic
@@ -50,6 +83,7 @@ native_pkgs=(
   HostWinUI3
   HostMotionWinUI3
   HostWebGPU
+  HostSsr
 )
 if [[ "$(uname -s)" == "Darwin" ]]; then
   native_pkgs+=(HostAppleCg HostAppKit HostAppKitTesting HostMotionAppKit HostMotionUIKit)
@@ -61,6 +95,6 @@ echo "==> [test] native debug"
 MBT_TARGET=macos moon test --target native "${native_pkgs[@]}"
 
 echo "==> [test] js debug"
-MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest UiCanvas UiCanvasWebGPU UiGpu HostClock HostTesting HostDom HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
+MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest UiCanvas UiCanvasWebGPU UiGpu HostClock HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
 
 echo "ui-host ci: PASS"

@@ -245,6 +245,9 @@ fn node_uses_host_measure(kind : @UiHostCore.NativeKind) -> Bool {
     | Grid
     | Scroll
     | RowButton
+    | Link
+    | Form
+    | Landmark(_)
     | Spacer
     | Divider
     | RefreshControl => false
@@ -831,7 +834,7 @@ fn default_row_for_kind(
 ) -> Bool {
   match kind {
     HStack => true
-    RowButton =>
+    RowButton | Link =>
       !(props.get("custom:__box_col") is Some(CustomProp(_, Str("1"))))
     Scroll =>
       match props.get("horizontal") {
@@ -888,7 +891,7 @@ fn base_patch_from_legacy_props(
   props : Map[String, @UiHostCore.HostProp],
 ) -> @FabricStyle.StylePatch? {
   if props.is_empty() {
-    if kind == RowButton {
+    if kind == RowButton || kind == Link {
       return Some({
         ..@FabricStyle.StylePatch::empty(),
         align_items: Override(Center),
@@ -1073,13 +1076,15 @@ fn base_patch_from_legacy_props(
     }
   }
   if !has_align {
-    if kind == RowButton && !is_box_col {
+    if (kind == RowButton || kind == Link) && !is_box_col {
       align_items = match fill_cross_opt {
         Some(true) => Override(Stretch)
         _ => Override(Center)
       }
       has_any = true
-    } else if (kind == VStack || kind == HStack) &&
+    } else if (
+        kind == VStack || kind == HStack || kind == Form || kind is Landmark(_)
+      ) &&
       fill_cross_opt == Some(false) {
       align_items = Override(FlexStart)
       has_any = true
@@ -1256,7 +1261,7 @@ fn should_apply_host_layout(
     return true
   }
   match kind {
-    Label | Paragraph | TextField | Custom(_) => true
+    Label | Paragraph | Heading(_) | TextField | Custom(_) => true
     _ => false
   }
 }
@@ -1659,7 +1664,7 @@ fn[Node] resolve_style_subtree(
       !live.last_rich_resolved.is_empty()
     let apply_inherited_label = !self_styled &&
       has_inherited_text &&
-      (live.kind == Label || live.kind == Paragraph)
+      (live.kind == Label || live.kind == Paragraph || live.kind is Heading(_))
     if !self_styled && !apply_inherited_label {
       live.last_node_inherited = None
       live.last_child_inherited = None
@@ -1823,7 +1828,7 @@ fn[Node] run_targeted_style_pass(
     !live.last_rich_resolved.is_empty()
   let apply_inherited_label = !self_styled &&
     inherited_has_text_overrides(node_inherited) &&
-    (live.kind == Label || live.kind == Paragraph)
+    (live.kind == Label || live.kind == Paragraph || live.kind is Heading(_))
   if !self_styled && !apply_inherited_label {
     return false
   }
@@ -1978,4 +1983,287 @@ fn[Node] step_style_transitions(
     }
   }
   style_state.transitions.has_active()
+}
+
+///|
+priv struct StyleDriver[Node] {
+  mark_full_dirty : () -> Unit
+  mark_dirty : () -> Unit
+  is_dirty : () -> Bool
+  style_epoch : () -> UInt64
+  set_dark : (Bool) -> Unit
+  set_window_active : (Bool) -> Unit
+  set_reduce_motion : (Bool) -> Unit
+  set_rtl : (Bool) -> Unit
+  set_safe_area : ((Double, Double, Double, Double)) -> Unit
+  set_design : (@TailwindTokens.DesignSystemSpec) -> Unit
+  set_scoped_design : (String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit
+  vp_breakpoint_node_count : () -> Int32
+  vp_unit_node_count : () -> Int32
+  run_pass : (
+    (() -> Unit)?,
+    (HostNode[Node]) -> Unit,
+    HostNode[Node],
+    HostNode[Node]?,
+  ) -> Bool
+  run_targeted_pass : ((() -> Unit)?, (HostNode[Node]) -> Unit, HostNode[Node]) -> Bool
+  sync_z_order : () -> Unit
+  has_dirty_z_parents : () -> Bool
+  mark_z_dirty : (HostNode[Node]) -> Unit
+  propagate_z_upward : (HostNode[Node]) -> Unit
+  finalize_visuals : () -> Unit
+  has_active_transitions : () -> Bool
+  step_transitions : (Map[Int32, HostNode[Node]], Double) -> Bool
+  focus_within_tracked_count : () -> Int32
+  remove_node_tracking : (HostNode[Node]) -> Unit
+  clear_transient_state : () -> Unit
+  clear_dispose_state : () -> Unit
+  reset_patches_applied : () -> Unit
+  patches_applied : () -> Int32
+  set_commit_motion_context : (@UiHostCore.AnimTransition?, Int32?) -> Unit
+  clear_pending_tx_anim : () -> Unit
+  set_animated_override : (HostNode[Node], @UiHostCore.HostProp) -> Bool
+  clear_animated_override : (HostNode[Node], String) -> Bool
+  on_class_changed : (HostNode[Node], String) -> Unit
+  clear_node_vp_dep : (HostNode[Node]) -> Unit
+  allows_pointer_event : (HostNode[Node]) -> Bool
+  visuals_transition_of : (HostNode[Node]) -> (
+    Bool,
+    @UiHostCore.AnimTransition?,
+  )
+  paint_color_swatch : (Node, String) -> Unit
+}
+
+///|
+fn[Node] node_pointer_events(
+  live : HostNode[Node],
+) -> @FabricStyle.PointerEventsMode {
+  match live.committed_visuals {
+    Some(vis) => vis.view.pointer_events.unwrap_or(Auto)
+    None => Auto
+  }
+}
+
+///|
+fn[Node] style_allows_pointer_event(live : HostNode[Node]) -> Bool {
+  if !node_pointer_events(live).allows_self_hit() {
+    return false
+  }
+  let mut cur = live.parent
+  while cur is Some(p) {
+    if !node_pointer_events(p).allows_children_hit() {
+      return false
+    }
+    cur = p.parent
+  }
+  true
+}
+
+///|
+fn[Node] make_fabric_style_driver(
+  host : @UiHostCore.HostOps[Node],
+  style_state : StyleState[Node],
+) -> StyleDriver[Node] {
+  {
+    mark_full_dirty: fn() { mark_full_style_dirty(style_state) },
+    mark_dirty: fn() { style_state.dirty = true },
+    is_dirty: fn() { style_state.dirty },
+    style_epoch: fn() { style_state.style_epoch },
+    set_dark: fn(v) { style_state.dark = v },
+    set_window_active: fn(v) { style_state.window_active = v },
+    set_reduce_motion: fn(v) { style_state.reduce_motion = v },
+    set_rtl: fn(v) { style_state.rtl = v },
+    set_safe_area: fn(v) { style_state.safe_area = v },
+    set_design: fn(d) { style_state.engine.set_design(d) },
+    set_scoped_design: fn(scope, d, dark_opt) {
+      match style_state.scoped_engines.get(scope) {
+        Some((eng, _)) => {
+          eng.set_design(d)
+          style_state.scoped_engines[scope] = (eng, dark_opt)
+        }
+        None =>
+          style_state.scoped_engines[scope] = (
+            @FabricStyle.StyleEngine::new(design=d),
+            dark_opt,
+          )
+      }
+    },
+    vp_breakpoint_node_count: fn() { style_state.vp_breakpoint_node_count },
+    vp_unit_node_count: fn() { style_state.vp_unit_node_count },
+    run_pass: fn(
+      mark_needs_layout,
+      ensure_listener,
+      root_live,
+      active_focused,
+    ) {
+      run_style_pass(
+        host, style_state, mark_needs_layout, ensure_listener, root_live, active_focused,
+      )
+    },
+    run_targeted_pass: fn(mark_needs_layout, ensure_listener, changed) {
+      run_targeted_style_pass(
+        host, style_state, mark_needs_layout, ensure_listener, changed,
+      )
+    },
+    sync_z_order: fn() { sync_z_order_parents(host, style_state) },
+    has_dirty_z_parents: fn() { !style_state.z_dirty_parents.is_empty() },
+    mark_z_dirty: fn(parent) { mark_z_order_dirty(style_state, parent) },
+    propagate_z_upward: fn(parent) {
+      propagate_z_index_upward(style_state, parent)
+    },
+    finalize_visuals: fn() { finalize_pending_visuals(host, style_state) },
+    has_active_transitions: fn() { style_state.transitions.has_active() },
+    step_transitions: fn(nodes_by_id, dt_ms) {
+      step_style_transitions(host, style_state, nodes_by_id, dt_ms)
+    },
+    focus_within_tracked_count: fn() { style_state.focus_within_tracked_count },
+    remove_node_tracking: fn(live) {
+      if (live.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
+        style_state.focus_within_tracked_count > 0 {
+        style_state.focus_within_tracked_count -= 1
+      }
+      live.tracked_states = 0U
+      update_node_vp_dep(style_state, live, VP_DEP_NONE)
+      style_state.transitions.remove_node(live.id)
+      style_state.animated_overrides.remove(live.id)
+    },
+    clear_transient_state: fn() {
+      style_state.transitions.clear()
+      style_state.pending_visual_applies.clear()
+      style_state.pending_motion_visuals.clear()
+      style_state.z_dirty_parents.clear()
+      style_state.focus_within_tracked_count = 0
+    },
+    clear_dispose_state: fn() {
+      style_state.transitions.clear()
+      style_state.animated_overrides.clear()
+      style_state.pending_visual_applies.clear()
+      style_state.pending_motion_visuals.clear()
+      style_state.pending_motion_keyframes.clear()
+      style_state.z_dirty_parents.clear()
+      style_state.focus_within_tracked_count = 0
+    },
+    reset_patches_applied: fn() { style_state.patches_applied = 0 },
+    patches_applied: fn() { style_state.patches_applied },
+    set_commit_motion_context: fn(tx, pan_id) {
+      style_state.pending_tx_anim = tx
+      style_state.active_pan_id = pan_id
+    },
+    clear_pending_tx_anim: fn() { style_state.pending_tx_anim = None },
+    set_animated_override: fn(live, prop) {
+      let ov = match style_state.animated_overrides.get(live.id) {
+        Some(existing) => existing
+        None => AnimatedChannelOverrides::empty()
+      }
+      let matched = match prop {
+        Opacity(v) => {
+          ov.opacity = Some(v)
+          true
+        }
+        TranslateX(v) => {
+          ov.translate_x = Some(v)
+          true
+        }
+        TranslateY(v) => {
+          ov.translate_y = Some(v)
+          true
+        }
+        ScaleX(v) => {
+          ov.scale_x = Some(v)
+          true
+        }
+        ScaleY(v) => {
+          ov.scale_y = Some(v)
+          true
+        }
+        _ => false
+      }
+      if matched {
+        style_state.animated_overrides[live.id] = ov
+        match live.committed_visuals {
+          Some(vis) => {
+            let prev_eff = effective_z_index(live)
+            let prev_sc = node_creates_stacking_context(live)
+            live.committed_visuals = Some(apply_animated_overrides(vis, ov))
+            sync_node_z_after_change(style_state, live, prev_eff, prev_sc)
+            if !style_state.z_dirty_parents.is_empty() {
+              sync_z_order_parents(host, style_state)
+            }
+          }
+          None => ()
+        }
+      }
+      matched
+    },
+    clear_animated_override: fn(live, key) {
+      match style_state.animated_overrides.get(live.id) {
+        Some(ov) => {
+          let cleared = match key {
+            "opacity" => {
+              ov.opacity = None
+              true
+            }
+            "translate_x" => {
+              ov.translate_x = None
+              true
+            }
+            "translate_y" => {
+              ov.translate_y = None
+              true
+            }
+            "scale_x" => {
+              ov.scale_x = None
+              true
+            }
+            "scale_y" => {
+              ov.scale_y = None
+              true
+            }
+            _ => false
+          }
+          if cleared && ov.is_empty() {
+            style_state.animated_overrides.remove(live.id)
+          }
+          cleared
+        }
+        None => false
+      }
+    },
+    on_class_changed: fn(live, s) {
+      update_node_vp_dep(style_state, live, classify_class_viewport_dep(s))
+    },
+    clear_node_vp_dep: fn(live) {
+      update_node_vp_dep(style_state, live, VP_DEP_NONE)
+    },
+    allows_pointer_event: style_allows_pointer_event,
+    visuals_transition_of: fn(live) {
+      match live.committed_visuals {
+        Some(vis) if vis.transition_layout =>
+          (true, tailwind_visuals_transition(vis))
+        _ => (false, None)
+      }
+    },
+    paint_color_swatch: fn(swatch, text) {
+      paint_fabric_color_swatch(host, swatch, text)
+    },
+  }
+}
+
+///|
+fn[Node] paint_fabric_color_swatch(
+  host : @UiHostCore.HostOps[Node],
+  swatch : Node,
+  text : String,
+) -> Unit {
+  guard @TailwindTokens.RgbaColor::parse(text) is Some(color) else { return }
+  let vis : @FabricStyle.NodeVisuals = {
+    ..@FabricStyle.NodeVisuals::default(),
+    view: {
+      ..@FabricStyle.ViewVisuals::default(),
+      background: color,
+      corner_radii: Some(@TailwindTokens.CornerRadiiSpec::all(4.0)),
+    },
+  }
+  let (patch, _) = @FabricStyle.diff_visuals(None, vis)
+  (host.apply_visuals)(swatch, vis, patch)
 }

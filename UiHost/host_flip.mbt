@@ -48,6 +48,7 @@ fn[Node] resolve_host_frame_transition(
   live : HostNode[Node],
   pending_tx_anim : @UiHostCore.AnimTransition?,
   layout_anim : @UiHostCore.LayoutAnimationConfig?,
+  visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
 ) -> @UiHostCore.AnimTransition? {
   if reduce_motion || active_pan_id == Some(live.id) {
     return None
@@ -57,14 +58,18 @@ fn[Node] resolve_host_frame_transition(
     Some(Immediate) => None
     Some(tr) if view_layout => Some(tr)
     _ => {
-      match live.committed_visuals {
-        Some(vis) if vis.transition_layout =>
-          match tailwind_visuals_transition(vis) {
-            Some(Immediate) => return None
-            Some(tr) => return Some(tr)
-            None => ()
+      match visuals_transition {
+        Some(get_vt) => {
+          let (tx_layout, vt_opt) = get_vt(live)
+          if tx_layout {
+            match vt_opt {
+              Some(Immediate) => return None
+              Some(tr) => return Some(tr)
+              None => ()
+            }
           }
-        _ => ()
+        }
+        None => ()
       }
       match pending_tx_anim {
         Some(Immediate) => None
@@ -146,12 +151,19 @@ fn[Node] run_host_layout_flip_pass(
   reduce_motion : Bool,
   active_pan_id : Int32?,
   pending_tx_anim : @UiHostCore.AnimTransition?,
+  visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
 ) -> Unit {
   let layout_anim = hf.pending_layout_anim
   hf.pending_layout_anim = None
   if !reduce_motion {
     walk_host_layout_flip(
-      m, hf, nodes, active_pan_id, pending_tx_anim, layout_anim,
+      m,
+      hf,
+      nodes,
+      active_pan_id,
+      pending_tx_anim,
+      layout_anim,
+      visuals_transition?,
     )
   }
   hf.matched_exits.clear()
@@ -165,12 +177,18 @@ fn[Node] walk_host_layout_flip(
   active_pan_id : Int32?,
   pending_tx_anim : @UiHostCore.AnimTransition?,
   layout_anim : @UiHostCore.LayoutAnimationConfig?,
+  visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
 ) -> Unit {
   for live in nodes {
     if !live.disposed {
       let matched_spec = node_matched_geometry_spec(live.props)
       let eff_tr = resolve_host_frame_transition(
-        false, active_pan_id, live, pending_tx_anim, layout_anim,
+        false,
+        active_pan_id,
+        live,
+        pending_tx_anim,
+        layout_anim,
+        visuals_transition?,
       )
       let mut handled_matched = false
       if matched_spec is Some(_) || eff_tr is Some(_) {
@@ -251,6 +269,7 @@ fn[Node] walk_host_layout_flip(
           active_pan_id,
           pending_tx_anim,
           layout_anim,
+          visuals_transition?,
         )
       }
     }

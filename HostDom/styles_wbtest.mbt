@@ -1,8 +1,5 @@
 ///|
-test "dom_sf_symbol_glyphs is strictly sorted and matches known entries" {
-  for i in 1..<dom_sf_symbol_glyphs.length() {
-    assert_true(dom_sf_symbol_glyphs[i - 1].0 < dom_sf_symbol_glyphs[i].0)
-  }
+test "sf_symbol_to_glyph matches known entries and CSS base layers match" {
   assert_eq(sf_symbol_to_glyph(""), "")
   assert_eq(sf_symbol_to_glyph("plus"), "+")
   assert_eq(sf_symbol_to_glyph("xmark.circle.fill"), "✕")
@@ -12,4 +9,7 @@ test "dom_sf_symbol_glyphs is strictly sorted and matches known entries" {
   assert_true(css.contains("@media (prefers-color-scheme: dark)"))
   assert_true(css.contains("[data-uin-theme=\"dark\"]"))
   assert_true(css.contains(".uin-root"))
+  let base_css = base_theme_css()
+  assert_true(base_css.contains(".flex-row > .uin-row-button"))
+  assert_true(base_css.contains(".grid > .uin-row-button"))
 }

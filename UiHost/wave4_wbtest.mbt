@@ -278,8 +278,8 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
   session.insert_before(parked_tab, parked_box)
   session.end_batch()
 
-  assert_eq(session.style_state.vp_breakpoint_node_count, 2)
-  assert_eq(session.style_state.vp_unit_node_count, 0)
+  assert_eq(session.vp_breakpoint_node_count(), 2)
+  assert_eq(session.vp_unit_node_count(), 0)
   // At 1280px (>= 1024px `lg`), parked_box starts red (`bg-red-500`).
   let parked_h = session.get_node(parked_box).unwrap().node
   assert_true(visuals.get(parked_h).unwrap().view.background.r() > 200)
@@ -296,7 +296,7 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
     session.get_node(id).unwrap().last_pos_mask = sentinel
   }
   patch_count.val = 0
-  let epoch0 = session.style_state.style_epoch
+  let epoch0 = session.style_epoch()
 
   // Resize within same breakpoint bucket [1280..1535]: 1280 -> 1320 -> 1440 -> 1500
   for next_w in [1320.0, 1440.0, 1500.0] {
@@ -305,7 +305,7 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
     session.flush()
   }
   // ZERO nodes re-styled, style_epoch unchanged!
-  assert_eq(session.style_state.style_epoch, epoch0)
+  assert_eq(session.style_epoch(), epoch0)
   assert_eq(patch_count.val, 0)
   assert_eq(session.get_node(resp_grid).unwrap().last_pos_mask, sentinel)
   for id in cards {
@@ -315,7 +315,7 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
   // Cross breakpoint: 1500 (xl, bucket 4) -> 1000 (md, bucket 2)
   vp.val = (1000.0, 820.0, 2.0)
   session.relayout()
-  let epoch1 = session.style_state.style_epoch
+  let epoch1 = session.style_epoch()
   assert_eq(epoch1, epoch0 + 1UL)
   assert_true(session.get_node(resp_grid).unwrap().last_pos_mask != sentinel)
 
@@ -334,14 +334,14 @@ test "Wave4 Issue 5: same-breakpoint resize skips run_style_pass (0 nodes restyl
   session.set_class(vw_node, "w-[50vw] h-[40px]")
   session.insert_before(root_col, vw_node)
   session.flush()
-  assert_eq(session.style_state.vp_unit_node_count, 1)
-  let epoch2 = session.style_state.style_epoch
+  assert_eq(session.vp_unit_node_count(), 1)
+  let epoch2 = session.style_epoch()
   vp.val = (900.0, 820.0, 2.0)
   session.relayout()
-  assert_eq(session.style_state.style_epoch, epoch2 + 1UL)
+  assert_eq(session.style_epoch(), epoch2 + 1UL)
 
   session.destroy_node(vw_node)
-  assert_eq(session.style_state.vp_unit_node_count, 0)
+  assert_eq(session.vp_unit_node_count(), 0)
 
   session.dispose()
 }

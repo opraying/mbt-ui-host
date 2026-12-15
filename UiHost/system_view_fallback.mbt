@@ -148,21 +148,12 @@ fn[Node] refresh_date_field(
 
 ///|
 fn[Node] paint_color_swatch(
-  host : @UiHostCore.HostOps[Node],
+  paint_swatch : ((Node, String) -> Unit)?,
   st : SystemFallbackState[Node],
 ) -> Unit {
+  guard paint_swatch is Some(f) else { return }
   guard st.parts.get(0) is Some(swatch) else { return }
-  guard @TailwindTokens.RgbaColor::parse(st.text) is Some(color) else { return }
-  let vis : @FabricStyle.NodeVisuals = {
-    ..@FabricStyle.NodeVisuals::default(),
-    view: {
-      ..@FabricStyle.ViewVisuals::default(),
-      background: color,
-      corner_radii: Some(@TailwindTokens.CornerRadiiSpec::all(4.0)),
-    },
-  }
-  let (patch, _) = @FabricStyle.diff_visuals(None, vis)
-  (host.apply_visuals)(swatch, vis, patch)
+  f(swatch, st.text)
 }
 
 ///|
@@ -199,6 +190,7 @@ fn[Node] create_system_fallback(
   host : @UiHostCore.HostOps[Node],
   name : String,
   entries : Array[SystemFallbackState[Node]],
+  paint_swatch : ((Node, String) -> Unit)?,
 ) -> Node {
   let outer_kind : @UiHostCore.NativeKind = match name {
     "text_area" | "glass_view" => VStack
@@ -305,7 +297,7 @@ fn[Node] create_system_fallback(
           match @UiHostCore.normalize_hex_color(s) {
             Some(hex) => {
               st.text = hex
-              paint_color_swatch(host, st)
+              paint_color_swatch(paint_swatch, st)
               emit_fallback_event(st, ChangeStr(hex))
             }
             None => ()
@@ -327,6 +319,7 @@ fn[Node] apply_system_fallback_prop(
   name : String,
   st : SystemFallbackState[Node],
   prop : @UiHostCore.HostProp,
+  paint_swatch : ((Node, String) -> Unit)?,
 ) -> Unit {
   st.cached_part_sizes = None
   match (name, prop) {
@@ -387,7 +380,7 @@ fn[Node] apply_system_fallback_prop(
             Some(field) => set_fallback_part(host, st, field, Value(hex))
             None => ()
           }
-          paint_color_swatch(host, st)
+          paint_color_swatch(paint_swatch, st)
         }
         None => ()
       }
@@ -524,12 +517,23 @@ pub fn[Node] system_view_fallback_spec(
   host : @UiHostCore.HostOps[Node],
   name : String,
 ) -> @UiHostCore.HostCustomViewSpec[Node]? {
+  make_system_view_fallback_spec(host, name, paint_swatch=fn(swatch, text) {
+    paint_fabric_color_swatch(host, swatch, text)
+  })
+}
+
+///|
+fn[Node] make_system_view_fallback_spec(
+  host : @UiHostCore.HostOps[Node],
+  name : String,
+  paint_swatch? : (Node, String) -> Unit,
+) -> @UiHostCore.HostCustomViewSpec[Node]? {
   guard @UiHostCore.is_system_view(name) else { return None }
   let entries : Array[SystemFallbackState[Node]] = []
   let last : Ref[SystemFallbackState[Node]?] = Ref(None)
   Some(
     @UiHostCore.HostCustomViewSpec::make(
-      create=fn() { create_system_fallback(host, name, entries) },
+      create=fn() { create_system_fallback(host, name, entries, paint_swatch) },
       attach=fn(node, emit) {
         match find_system_fallback_cached(entries, last, node) {
           Some(st) => st.emit = Some(emit)
@@ -538,7 +542,8 @@ pub fn[Node] system_view_fallback_spec(
       },
       set_prop=fn(node, prop) {
         match find_system_fallback_cached(entries, last, node) {
-          Some(st) => apply_system_fallback_prop(host, name, st, prop)
+          Some(st) =>
+            apply_system_fallback_prop(host, name, st, prop, paint_swatch)
           None => ()
         }
       },

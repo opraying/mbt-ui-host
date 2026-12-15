@@ -116,13 +116,16 @@ fn[Node] is_auditable_visible_leaf(
     | Grid
     | Scroll
     | Popover
+    | Form
+    | Landmark(_)
+    | Link
     | RowButton => false
     RefreshControl =>
       match live.props.get("checked") {
         Some(Checked(true)) => true
         _ => false
       }
-    Label | Paragraph => {
+    Label | Paragraph | Heading(_) => {
       let has_text = match live.props.get("text") {
         Some(Text(s)) => !s.is_empty()
         _ => false

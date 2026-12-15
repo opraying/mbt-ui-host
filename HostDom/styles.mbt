@@ -1,168 +1,15 @@
 ///|
-/// Shortlex-sorted `(symbol_name, unicode_glyph)` table (matching MoonBit's
-/// `String::compare` order: length first, then UTF-16 code units) for O(log N)
-/// lookup with zero `moonbit_init` overhead. Verified by `styles_wbtest.mbt`.
-let dom_sf_symbol_glyphs : ReadOnlyArray[(String, String)] = [
-  ("doc", "📄"),
-  ("map", "🗺"),
-  ("pin", "📌"),
-  ("tag", "🏷"),
-  ("bell", "🔔"),
-  ("bolt", "⚡"),
-  ("gear", "⚙"),
-  ("lock", "🔒"),
-  ("moon", "☾"),
-  ("plus", "+"),
-  ("star", "★"),
-  ("tram", "🚊"),
-  ("tray", "📥"),
-  ("clock", "◷"),
-  ("globe", "🌐"),
-  ("heart", "♥"),
-  ("house", "⌂"),
-  ("minus", "−"),
-  ("trash", "🗑"),
-  ("xmark", "✕"),
-  ("circle", "○"),
-  ("folder", "📁"),
-  ("pencil", "✎"),
-  ("person", "👤"),
-  ("sun.max", "☀"),
-  ("arrow.up", "⌃"),
-  ("bookmark", "🔖"),
-  ("calendar", "📅"),
-  ("doc.text", "📄"),
-  ("ellipsis", "⋯"),
-  ("envelope", "✉"),
-  ("map.fill", "🗺"),
-  ("pin.fill", "📌"),
-  ("sparkles", "✦"),
-  ("tag.fill", "🏷"),
-  ("terminal", ">_"),
-  ("bell.fill", "🔔"),
-  ("bolt.fill", "⚡"),
-  ("checklist", "≡"),
-  ("checkmark", "✓"),
-  ("gearshape", "⚙"),
-  ("lock.fill", "🔒"),
-  ("lock.open", "🔓"),
-  ("moon.fill", "☾"),
-  ("snowflake", "❄"),
-  ("star.fill", "★"),
-  ("tram.fill", "🚊"),
-  ("tray.fill", "📥"),
-  ("tray.full", "📥"),
-  ("archivebox", "🗄"),
-  ("arrow.down", "⌄"),
-  ("arrow.left", "‹"),
-  ("chevron.up", "⌃"),
-  ("clock.fill", "◷"),
-  ("doc.on.doc", "⧉"),
-  ("heart.fill", "♥"),
-  ("house.fill", "⌂"),
-  ("mountain.2", "⛰"),
-  ("trash.fill", "🗑"),
-  ("arrow.right", "›"),
-  ("circle.fill", "●"),
-  ("folder.fill", "📁"),
-  ("info.circle", "ⓘ"),
-  ("list.bullet", "≡"),
-  ("person.fill", "👤"),
-  ("plus.circle", "+"),
-  ("water.waves", "🌊"),
-  ("chevron.down", "⌄"),
-  ("chevron.left", "‹"),
-  ("minus.circle", "−"),
-  ("sidebar.left", "☰"),
-  ("sun.max.fill", "☀"),
-  ("xmark.circle", "✕"),
-  ("bookmark.fill", "🔖"),
-  ("chevron.right", "›"),
-  ("circle.dotted", "◌"),
-  ("doc.text.fill", "📄"),
-  ("envelope.fill", "✉"),
-  ("person.circle", "👤"),
-  ("gearshape.fill", "⚙"),
-  ("go-up-symbolic", "⌃"),
-  ("lock.open.fill", "🔓"),
-  ("wand.and.stars", "✦"),
-  ("archivebox.fill", "🗄"),
-  ("arrow.clockwise", "↻"),
-  ("ellipsis.circle", "⋯"),
-  ("folder-symbolic", "📁"),
-  ("magnifyingglass", "⌕"),
-  ("mountain.2.fill", "⛰"),
-  ("square.grid.2x2", "⊞"),
-  ("building.columns", "🏛"),
-  ("checkmark.circle", "✓"),
-  ("doc.on.clipboard", "⧉"),
-  ("go-down-symbolic", "⌄"),
-  ("go-next-symbolic", "›"),
-  ("info.circle.fill", "ⓘ"),
-  ("plus.circle.fill", "+"),
-  ("starred-symbolic", "★"),
-  ("line.3.horizontal", "☰"),
-  ("list-add-symbolic", "+"),
-  ("minus.circle.fill", "−"),
-  ("square.and.pencil", "✎"),
-  ("view-pin-symbolic", "📌"),
-  ("xmark.circle.fill", "✕"),
-  ("edit-copy-symbolic", "⧉"),
-  ("open-menu-symbolic", "☰"),
-  ("view-more-symbolic", "⋯"),
-  ("mail-inbox-symbolic", "📥"),
-  ("mail-label-symbolic", "🏷"),
-  ("questionmark.circle", "?"),
-  ("slider.horizontal.3", "☰"),
-  ("user-trash-symbolic", "🗑"),
-  ("go-previous-symbolic", "‹"),
-  ("list-remove-symbolic", "−"),
-  ("checkmark.circle.fill", "✓"),
-  ("view-refresh-symbolic", "↻"),
-  ("window-close-symbolic", "✕"),
-  ("circle.lefthalf.filled", "◐"),
-  ("document-edit-symbolic", "✎"),
-  ("emblem-system-symbolic", "⚙"),
-  ("exclamationmark.circle", "⊘"),
-  ("object-select-symbolic", "✓"),
-  ("system-search-symbolic", "⌕"),
-  ("exclamationmark.octagon", "⊘"),
-  ("text-x-generic-symbolic", "📄"),
-  ("user-bookmarks-symbolic", "🔖"),
-  ("emblem-favorite-symbolic", "♥"),
-  ("exclamationmark.triangle", "⚠"),
-  ("preferences-other-symbolic", "☰"),
-  ("arrow.triangle.2.circlepath", "↻"),
-  ("exclamationmark.triangle.fill", "⚠"),
-  ("chevron.left.forwardslash.chevron.right", ">_"),
-]
-
-///|
 /// Map an SF Symbol name (or freedesktop icon name) to a crisp Unicode glyph
 /// for zero-dependency semantic HTML5 rendering in Web browsers.
 pub fn sf_symbol_to_glyph(symbol : String) -> String {
-  if symbol.is_empty() {
-    return ""
-  }
-  let mut lo = 0
-  let mut hi = dom_sf_symbol_glyphs.length()
-  while lo < hi {
-    let mid = lo + (hi - lo) / 2
-    let (k, v) = dom_sf_symbol_glyphs[mid]
-    let cmp = symbol.compare(k)
-    if cmp == 0 {
-      return v
-    } else if cmp < 0 {
-      hi = mid
-    } else {
-      lo = mid + 1
-    }
-  }
-  "•"
+  @UiHostCore.sf_symbol_to_glyph(symbol)
 }
 
 ///|
 const DOM_STYLE_ELEMENT_ID : String = "opraying-ui-native-dom-styles"
+
+///|
+const DOM_TW_STYLE_ELEMENT_ID : String = "opraying-ui-native-tw-styles"
 
 ///|
 /// Default responsive light/dark CSS theme variables and accessible styles for
@@ -244,6 +91,7 @@ const DOM_THEME_CSS_BODY : String =
   #|.uin-safe-probe { position: fixed; top: 0; left: 0; width: 0; height: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); pointer-events: none; visibility: hidden; }
   #|.uin-vstack { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #|.uin-hstack { display: flex; flex-direction: row; align-items: center; min-width: 0; min-height: 0; }
+  #|p.uin-hstack { display: block; margin: 0; white-space: pre-wrap; word-break: break-word; }
   #|.uin-zstack { position: relative; display: grid; min-width: 0; min-height: 0; }
   #|.uin-zstack > * { grid-area: 1 / 1; }
   #|.uin-grid { display: grid; min-width: 0; min-height: 0; }
@@ -292,7 +140,7 @@ const DOM_THEME_CSS_BODY : String =
   #|.uin-row-button { display: flex; flex-direction: row; align-items: center; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
   #|.uin-row-button:hover:not(:disabled) { background: var(--uin-control-hover); }
   #|.uin-row-button-selected { background: var(--uin-bg-selected); }
-  #|.uin-hstack > .uin-row-button { width: auto; }
+  #|.uin-hstack > .uin-row-button, .flex-row > .uin-row-button, .flex-row-reverse > .uin-row-button, .uin-grid > .uin-row-button, .grid > .uin-row-button { width: auto; }
   #|.uin-checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
   #|.uin-checkbox input { accent-color: var(--uin-accent); }
   #|.uin-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
@@ -316,6 +164,16 @@ const DOM_THEME_CSS_BODY : String =
   #|.uin-color-well { width: 44px; height: 24px; padding: 0 2px; border: 1px solid var(--uin-border); border-radius: 6px; background: var(--uin-control-bg); cursor: pointer; }
   #|.uin-glass { padding: 16px; gap: 12px; border-radius: 16px; border: 1px solid var(--uin-border); background: color-mix(in srgb, var(--uin-bg-card) 55%, transparent); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
   #|.uin-glass.uin-glass-clear { background: color-mix(in srgb, var(--uin-bg-card) 18%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #|.uin-link { color: var(--uin-accent); text-decoration: none; cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; }
+  #|.uin-link:hover { text-decoration: underline; }
+  #|.uin-heading { margin: 0; font-weight: 700; line-height: 1.25; color: var(--uin-fg-primary); }
+  #|.uin-h1 { font-size: 2rem; }
+  #|.uin-h2 { font-size: 1.5rem; }
+  #|.uin-h3 { font-size: 1.25rem; }
+  #|.uin-h4 { font-size: 1.125rem; }
+  #|.uin-h5 { font-size: 1rem; }
+  #|.uin-h6 { font-size: 0.875rem; }
+  #|.uin-form { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0; }
   #|.uin-progress { accent-color: var(--uin-accent); height: 8px; border-radius: 4px; }
   #|@keyframes spin { to { transform: rotate(360deg); } }
   #|@keyframes ping { 75%, 100% { transform: scale(2); opacity: 0; } }
@@ -326,10 +184,18 @@ const DOM_THEME_CSS_BODY : String =
 ///|
 fn dom_theme_css() -> String {
   DOM_THEME_CSS_HEAD +
-  "\n@media (prefers-color-scheme: dark) {\n  :root:not([data-uin-theme=\"light\"]) {\n" +
+  "\n@media (prefers-color-scheme: dark) {\n  :root:not([data-uin-theme=\"light\"]):not([data-theme=\"light\"]) {\n" +
   DOM_DARK_THEME_VARS +
-  "\n  }\n}\n[data-uin-theme=\"dark\"] {\n" +
+  "\n  }\n}\n[data-uin-theme=\"dark\"], .dark {\n" +
   DOM_DARK_THEME_VARS +
-  "\n}\n" +
-  DOM_THEME_CSS_BODY
+  "\n}\n@layer uin-base {\n" +
+  DOM_THEME_CSS_BODY +
+  "\n}\n"
+}
+
+///|
+/// Return the built-in `@layer uin-base` CSS stylesheet string (light/dark tokens
+/// plus accessible component defaults) for SSR or custom CSS-Native pipelines.
+pub fn base_theme_css() -> String {
+  dom_theme_css()
 }

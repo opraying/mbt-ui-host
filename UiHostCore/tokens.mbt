@@ -723,6 +723,63 @@ pub impl Show for KeyboardAvoidingBehavior with fn output(self, logger) {
 }
 
 ///|
+/// Semantic landmark container kind corresponding to HTML5 landmark elements.
+#derive(Eq, Debug)
+pub(all) enum LandmarkKind {
+  Main
+  Nav
+  Header
+  Footer
+  Aside
+  Section
+  Article
+  Search
+}
+
+///|
+pub impl Show for LandmarkKind with fn output(self, logger) {
+  match self {
+    Main => logger.write_string("Main")
+    Nav => logger.write_string("Nav")
+    Header => logger.write_string("Header")
+    Footer => logger.write_string("Footer")
+    Aside => logger.write_string("Aside")
+    Section => logger.write_string("Section")
+    Article => logger.write_string("Article")
+    Search => logger.write_string("Search")
+  }
+}
+
+///|
+pub fn LandmarkKind::tag(self : LandmarkKind) -> String {
+  match self {
+    Main => "main"
+    Nav => "nav"
+    Header => "header"
+    Footer => "footer"
+    Aside => "aside"
+    Section => "section"
+    Article => "article"
+    Search => "search"
+  }
+}
+
+///|
+pub fn LandmarkKind::from_tag(tag : String) -> LandmarkKind? {
+  match tag {
+    "main" => Some(Main)
+    "nav" => Some(Nav)
+    "header" => Some(Header)
+    "footer" => Some(Footer)
+    "aside" => Some(Aside)
+    "section" => Some(Section)
+    "article" => Some(Article)
+    "search" => Some(Search)
+    _ => Option::None
+  }
+}
+
+///|
 /// Canonical native widget kind recognized by `UiNativeReconciler` and platform backends.
 #derive(Eq, Debug)
 pub(all) enum NativeKind {
@@ -741,6 +798,10 @@ pub(all) enum NativeKind {
   Image
   Button
   RowButton
+  Link
+  Heading(Int32)
+  Form
+  Landmark(LandmarkKind)
   Checkbox
   Switch
   Segmented
@@ -771,6 +832,10 @@ pub impl Show for NativeKind with fn output(self, logger) {
     Image => logger.write_string("Image")
     Button => logger.write_string("Button")
     RowButton => logger.write_string("RowButton")
+    Link => logger.write_string("Link")
+    Heading(level) => logger.write_string("Heading(\{level})")
+    Form => logger.write_string("Form")
+    Landmark(lk) => logger.write_string("Landmark(\{lk})")
     Checkbox => logger.write_string("Checkbox")
     Switch => logger.write_string("Switch")
     Segmented => logger.write_string("Segmented")
@@ -803,6 +868,10 @@ pub fn NativeKind::tag(self : NativeKind) -> String {
     Image => "ui:image"
     Button => "ui:button"
     RowButton => "ui:row_button"
+    Link => "ui:link"
+    Heading(level) => "ui:heading:\{level}"
+    Form => "ui:form"
+    Landmark(lk) => "ui:landmark:" + lk.tag()
     Checkbox => "ui:checkbox"
     Switch => "ui:switch"
     Segmented => "ui:segmented"
@@ -835,6 +904,9 @@ pub fn NativeKind::from_tag(tag : String) -> NativeKind? {
     "ui:image" => Some(Image)
     "ui:button" => Some(Button)
     "ui:row_button" => Some(RowButton)
+    "ui:link" => Some(Link)
+    "ui:heading" => Some(Heading(1))
+    "ui:form" => Some(Form)
     "ui:checkbox" => Some(Checkbox)
     "ui:switch" => Some(Switch)
     "ui:segmented" => Some(Segmented)
@@ -845,11 +917,51 @@ pub fn NativeKind::from_tag(tag : String) -> NativeKind? {
     "ui:progress" => Some(Progress)
     "ui:refresh_control" => Some(RefreshControl)
     _ =>
-      if tag.has_prefix("ui:custom:") && tag.length() > 10 {
+      if tag.has_prefix("ui:heading:") && tag.length() > 11 {
+        Some(Heading(parse_heading_level(tag[11:].to_owned())))
+      } else if tag.has_prefix("ui:landmark:") && tag.length() > 12 {
+        match LandmarkKind::from_tag(tag[12:].to_owned()) {
+          Some(lk) => Some(Landmark(lk))
+          None => Option::None
+        }
+      } else if tag.has_prefix("ui:custom:") && tag.length() > 10 {
         Some(Custom(tag[10:].to_owned()))
       } else {
         Option::None
       }
+  }
+}
+
+///|
+fn parse_heading_level(raw : String) -> Int32 {
+  let mut acc = 0
+  let mut digits = 0
+  for ch in raw {
+    if ch >= '0' && ch <= '9' {
+      acc = acc * 10 + (ch.to_int() - '0'.to_int())
+      digits += 1
+    } else {
+      break
+    }
+  }
+  if digits == 0 || acc < 1 {
+    1
+  } else if acc > 6 {
+    6
+  } else {
+    acc
+  }
+}
+
+///|
+/// Canonical native widget fallback archetype for semantic web primitives on
+/// desktop/mobile backends (`Link -> RowButton`, `Heading -> Label`, `Form|Landmark -> VStack`).
+pub fn NativeKind::native_fallback_kind(self : NativeKind) -> NativeKind {
+  match self {
+    Link => RowButton
+    Heading(_) => Label
+    Form | Landmark(_) => VStack
+    _ => self
   }
 }
 
@@ -865,6 +977,9 @@ pub fn NativeKind::is_container(self : NativeKind) -> Bool {
     | Scroll
     | Popover
     | RowButton
+    | Link
+    | Form
+    | Landmark(_)
     | Custom(_) => true
     _ => false
   }
@@ -876,6 +991,383 @@ pub fn NativeKind::is_controlled(self : NativeKind) -> Bool {
   match self {
     TextField | SearchField | Checkbox | Switch | Segmented | Slider => true
     _ => false
+  }
+}
+
+///|
+fn ascii_lower_string(s : String) -> String {
+  let buf = StringBuilder(capacity=s.length())
+  for ch in s {
+    let code = ch.to_int()
+    if code >= 0x41 && code <= 0x5A {
+      buf.write_char(Int32::unsafe_to_char(code + 32))
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Check whether a URL uses an unsafe executable scheme (`javascript:`, `vbscript:`,
+/// `data:text/html`) after stripping ASCII control characters and whitespace (#11479).
+pub fn is_dangerous_url(url : String) -> Bool {
+  let buf = StringBuilder(capacity=url.length())
+  for ch in url {
+    let code = ch.to_int()
+    if code <= 0x20 || code == 0x7F {
+      continue
+    }
+    if code >= 0x41 && code <= 0x5A {
+      buf.write_char(Int32::unsafe_to_char(code + 32))
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  let norm = buf.to_string()
+  norm.has_prefix("javascript:") ||
+  norm.has_prefix("vbscript:") ||
+  norm.has_prefix("data:text/html") ||
+  norm.has_prefix("data:image/svg+xml") ||
+  norm.has_prefix("data:application/xhtml+xml")
+}
+
+///|
+/// Validate an allowlisted semantic HTML tag name passed via `CustomProp("__html_tag", ...)`.
+pub fn sanitize_semantic_html_tag(raw : String) -> String? {
+  let tag = ascii_lower_string(raw)
+  match tag {
+    "pre"
+    | "code"
+    | "strong"
+    | "em"
+    | "ul"
+    | "ol"
+    | "li"
+    | "blockquote"
+    | "span"
+    | "p"
+    | "article"
+    | "section"
+    | "nav"
+    | "main"
+    | "header"
+    | "footer"
+    | "aside" => Some(tag)
+    _ => Option::None
+  }
+}
+
+///|
+/// Convert `Array[GridTrack]` into CSS `grid-template-*` value shared by `HostDom` and `HostSsr`.
+pub fn grid_tracks_to_css(tracks : Array[GridTrack]) -> String {
+  if tracks.is_empty() {
+    return ""
+  }
+  let buf = StringBuilder()
+  for i in 0..<tracks.length() {
+    if i > 0 {
+      buf.write_string(" ")
+    }
+    match tracks[i] {
+      Px(v) => buf.write_string("\{v}px")
+      Fr(v) => buf.write_string("\{v}fr")
+      Percent(v) => buf.write_string("\{v}%")
+      Auto => buf.write_string("auto")
+      MinMaxPxFr(a, b) => buf.write_string("minmax(\{a}px, \{b}fr)")
+    }
+  }
+  buf.to_string()
+}
+
+///|
+let shared_sf_symbol_glyphs : ReadOnlyArray[(String, String)] = [
+  ("doc", "📄"),
+  ("map", "🗺"),
+  ("pin", "📌"),
+  ("tag", "🏷"),
+  ("bell", "🔔"),
+  ("bolt", "⚡"),
+  ("gear", "⚙"),
+  ("lock", "🔒"),
+  ("moon", "☾"),
+  ("plus", "+"),
+  ("star", "★"),
+  ("tram", "🚊"),
+  ("tray", "📥"),
+  ("clock", "◷"),
+  ("globe", "🌐"),
+  ("heart", "♥"),
+  ("house", "⌂"),
+  ("minus", "−"),
+  ("trash", "🗑"),
+  ("xmark", "✕"),
+  ("circle", "○"),
+  ("folder", "📁"),
+  ("pencil", "✎"),
+  ("person", "👤"),
+  ("sun.max", "☀"),
+  ("arrow.up", "⌃"),
+  ("bookmark", "🔖"),
+  ("calendar", "📅"),
+  ("doc.text", "📄"),
+  ("ellipsis", "⋯"),
+  ("envelope", "✉"),
+  ("map.fill", "🗺"),
+  ("pin.fill", "📌"),
+  ("sparkles", "✦"),
+  ("tag.fill", "🏷"),
+  ("terminal", ">_"),
+  ("bell.fill", "🔔"),
+  ("bolt.fill", "⚡"),
+  ("checklist", "≡"),
+  ("checkmark", "✓"),
+  ("gearshape", "⚙"),
+  ("lock.fill", "🔒"),
+  ("lock.open", "🔓"),
+  ("moon.fill", "☾"),
+  ("snowflake", "❄"),
+  ("star.fill", "★"),
+  ("tram.fill", "🚊"),
+  ("tray.fill", "📥"),
+  ("tray.full", "📥"),
+  ("archivebox", "🗄"),
+  ("arrow.down", "⌄"),
+  ("arrow.left", "‹"),
+  ("chevron.up", "⌃"),
+  ("clock.fill", "◷"),
+  ("doc.on.doc", "⧉"),
+  ("heart.fill", "♥"),
+  ("house.fill", "⌂"),
+  ("mountain.2", "⛰"),
+  ("trash.fill", "🗑"),
+  ("arrow.right", "›"),
+  ("circle.fill", "●"),
+  ("folder.fill", "📁"),
+  ("info.circle", "ⓘ"),
+  ("list.bullet", "≡"),
+  ("person.fill", "👤"),
+  ("plus.circle", "+"),
+  ("water.waves", "🌊"),
+  ("chevron.down", "⌄"),
+  ("chevron.left", "‹"),
+  ("minus.circle", "−"),
+  ("sidebar.left", "☰"),
+  ("sun.max.fill", "☀"),
+  ("xmark.circle", "✕"),
+  ("bookmark.fill", "🔖"),
+  ("chevron.right", "›"),
+  ("circle.dotted", "◌"),
+  ("doc.text.fill", "📄"),
+  ("envelope.fill", "✉"),
+  ("person.circle", "👤"),
+  ("gearshape.fill", "⚙"),
+  ("go-up-symbolic", "⌃"),
+  ("lock.open.fill", "🔓"),
+  ("wand.and.stars", "✦"),
+  ("archivebox.fill", "🗄"),
+  ("arrow.clockwise", "↻"),
+  ("ellipsis.circle", "⋯"),
+  ("folder-symbolic", "📁"),
+  ("magnifyingglass", "⌕"),
+  ("mountain.2.fill", "⛰"),
+  ("square.grid.2x2", "⊞"),
+  ("building.columns", "🏛"),
+  ("checkmark.circle", "✓"),
+  ("doc.on.clipboard", "⧉"),
+  ("go-down-symbolic", "⌄"),
+  ("go-next-symbolic", "›"),
+  ("info.circle.fill", "ⓘ"),
+  ("plus.circle.fill", "+"),
+  ("starred-symbolic", "★"),
+  ("line.3.horizontal", "☰"),
+  ("list-add-symbolic", "+"),
+  ("minus.circle.fill", "−"),
+  ("square.and.pencil", "✎"),
+  ("view-pin-symbolic", "📌"),
+  ("xmark.circle.fill", "✕"),
+  ("edit-copy-symbolic", "⧉"),
+  ("open-menu-symbolic", "☰"),
+  ("view-more-symbolic", "⋯"),
+  ("mail-inbox-symbolic", "📥"),
+  ("mail-label-symbolic", "🏷"),
+  ("questionmark.circle", "?"),
+  ("slider.horizontal.3", "☰"),
+  ("user-trash-symbolic", "🗑"),
+  ("go-previous-symbolic", "‹"),
+  ("list-remove-symbolic", "−"),
+  ("checkmark.circle.fill", "✓"),
+  ("view-refresh-symbolic", "↻"),
+  ("window-close-symbolic", "✕"),
+  ("circle.lefthalf.filled", "◐"),
+  ("document-edit-symbolic", "✎"),
+  ("emblem-system-symbolic", "⚙"),
+  ("exclamationmark.circle", "⊘"),
+  ("object-select-symbolic", "✓"),
+  ("system-search-symbolic", "⌕"),
+  ("exclamationmark.octagon", "⊘"),
+  ("text-x-generic-symbolic", "📄"),
+  ("user-bookmarks-symbolic", "🔖"),
+  ("emblem-favorite-symbolic", "♥"),
+  ("exclamationmark.triangle", "⚠"),
+  ("preferences-other-symbolic", "☰"),
+  ("arrow.triangle.2.circlepath", "↻"),
+  ("exclamationmark.triangle.fill", "⚠"),
+  ("chevron.left.forwardslash.chevron.right", ">_"),
+]
+
+///|
+/// Map an SF Symbol or freedesktop icon name to a Unicode glyph shared across `HostDom` and `HostSsr`.
+pub fn sf_symbol_to_glyph(symbol : String) -> String {
+  if symbol.is_empty() {
+    return ""
+  }
+  let mut lo = 0
+  let mut hi = shared_sf_symbol_glyphs.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    let (k, v) = shared_sf_symbol_glyphs[mid]
+    let cmp = symbol.compare(k)
+    if cmp == 0 {
+      return v
+    } else if cmp < 0 {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  "•"
+}
+
+///|
+fn is_safe_html_attr_name(name : String) -> Bool {
+  if name.is_empty() {
+    return false
+  }
+  for ch in name {
+    let ok = (ch >= 'a' && ch <= 'z') ||
+      (ch >= '0' && ch <= '9') ||
+      ch == '-' ||
+      ch == '_'
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn replace_underscores_with_hyphens(s : String) -> String {
+  let buf = StringBuilder(capacity=s.length())
+  for ch in s {
+    if ch == '_' {
+      buf.write_char('-')
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Map a `CustomProp` key into a sanitized HTML/ARIA/data attribute name for
+/// DOM/SSR pass-through, rejecting `on*` inline handlers and unsafe internal keys.
+pub fn map_custom_html_attr(key : String) -> String? {
+  let raw = if key.has_prefix("custom:") {
+    key[7:].to_owned()
+  } else if key.has_prefix("attr:") {
+    key[5:].to_owned()
+  } else {
+    key
+  }
+  if raw.is_empty() || raw.has_prefix("__") || raw == "theme_scope" {
+    return Option::None
+  }
+  let low = ascii_lower_string(raw)
+  if low.has_prefix("on") {
+    return Option::None
+  }
+  let normalized = if low.has_prefix("aria_") {
+    "aria-" + replace_underscores_with_hyphens(low[5:].to_owned())
+  } else if low.has_prefix("aria-") {
+    low
+  } else if low.has_prefix("data_") {
+    "data-" + replace_underscores_with_hyphens(low[5:].to_owned())
+  } else if low.has_prefix("data-") {
+    low
+  } else {
+    match low {
+      "html_for" | "htmlfor" => "for"
+      "tab_index" | "tabindex" => "tabindex"
+      "auto_complete" | "autocomplete" => "autocomplete"
+      "auto_focus" | "autofocus" => "autofocus"
+      "read_only" | "readonly" => "readonly"
+      "max_length" | "maxlength" => "maxlength"
+      "min_length" | "minlength" => "minlength"
+      "no_validate" | "novalidate" => "novalidate"
+      "enc_type" | "enctype" => "enctype"
+      "input_mode" | "inputmode" => "inputmode"
+      "col_span" | "colspan" => "colspan"
+      "row_span" | "rowspan" => "rowspan"
+      "content_editable" | "contenteditable" => "contenteditable"
+      "spell_check" | "spellcheck" => "spellcheck"
+      _ => low
+    }
+  }
+  if !is_safe_html_attr_name(normalized) {
+    return Option::None
+  }
+  if normalized.has_prefix("aria-") || normalized.has_prefix("data-") {
+    return Some(normalized)
+  }
+  match normalized {
+    "href"
+    | "target"
+    | "rel"
+    | "download"
+    | "role"
+    | "id"
+    | "name"
+    | "type"
+    | "action"
+    | "method"
+    | "enctype"
+    | "novalidate"
+    | "autocomplete"
+    | "autofocus"
+    | "readonly"
+    | "required"
+    | "multiple"
+    | "pattern"
+    | "min"
+    | "max"
+    | "step"
+    | "minlength"
+    | "maxlength"
+    | "rows"
+    | "cols"
+    | "wrap"
+    | "for"
+    | "form"
+    | "formaction"
+    | "inputmode"
+    | "tabindex"
+    | "dir"
+    | "lang"
+    | "title"
+    | "alt"
+    | "src"
+    | "loading"
+    | "decoding"
+    | "colspan"
+    | "rowspan"
+    | "scope"
+    | "headers"
+    | "hidden"
+    | "draggable"
+    | "contenteditable"
+    | "spellcheck" => Some(normalized)
+    _ => Option::None
   }
 }
 

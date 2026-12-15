@@ -742,7 +742,7 @@ pub fn register_canvas_view(
     @UiCanvas.CANVAS_VIEW_NAME,
     @UiHostCore.HostCustomViewSpec::make(
       create=fn() {
-        let el = create_el_or_abort(surface.doc, "canvas")
+        let el = surface.take_adopted_or_create_el("canvas")
         let id = surface.register_view(el)
         let st = DomCanvasState::new(el, id)
         states[id] = st

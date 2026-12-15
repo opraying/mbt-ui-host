@@ -1,4 +1,16 @@
 ///|
+fn[Node] UiHostSession::vp_breakpoint_node_count(
+  self : UiHostSession[Node],
+) -> Int32 {
+  self.viewport_dep_counts().0
+}
+
+///|
+fn[Node] UiHostSession::vp_unit_node_count(self : UiHostSession[Node]) -> Int32 {
+  self.viewport_dep_counts().1
+}
+
+///|
 fn make_wb_style_host() -> (
   @UiHostCore.HostOps[Int32],
   Map[Int32, @FabricStyle.NodeVisuals],
@@ -95,7 +107,7 @@ test "G-01 keep_alive warm unpark: O(1) fast path skips unchanged nested descend
   }
   session.end_batch()
 
-  let epoch0 = session.style_state.style_epoch
+  let epoch0 = session.style_epoch()
   assert_eq(session.get_node(tab_b).unwrap().last_style_epoch, epoch0)
   assert_eq(session.get_node(panel_b).unwrap().last_style_epoch, epoch0)
   assert_eq(session.get_node(buttons[0]).unwrap().last_style_epoch, epoch0)
@@ -107,7 +119,7 @@ test "G-01 keep_alive warm unpark: O(1) fast path skips unchanged nested descend
   session.detach_node(tab_b)
   session.detach_node(tab_c)
   session.end_batch()
-  assert_eq(session.style_state.style_epoch, epoch0)
+  assert_eq(session.style_epoch(), epoch0)
 
   // Stamp sentinel `last_pos_mask` on every nested descendant inside both tabs.
   // Any call to `resolve_single_styled_node` (or unstyled resolution) overwrites
@@ -134,7 +146,7 @@ test "G-01 keep_alive warm unpark: O(1) fast path skips unchanged nested descend
   session.insert_before(root_col, tab_c)
   session.end_batch()
 
-  assert_eq(session.style_state.style_epoch, epoch0)
+  assert_eq(session.style_epoch(), epoch0)
   assert_eq(patch_count.val, 0)
   // Tab B root itself resolved (O(1)), while panel_b + 20 cards + 20 buttons were skipped
   assert_true(session.get_node(tab_b).unwrap().last_pos_mask != sentinel)
@@ -156,7 +168,7 @@ test "G-01 keep_alive warm unpark: O(1) fast path skips unchanged nested descend
   session.detach_node(tab_b)
   session.end_batch()
   session.set_design_system(rose_design)
-  let epoch1 = session.style_state.style_epoch
+  let epoch1 = session.style_epoch()
   assert_eq(epoch1, epoch0 + 1UL)
   assert_eq(session.get_node(tab_b).unwrap().last_style_epoch, epoch0)
 
@@ -231,7 +243,7 @@ test "G-01 keep_alive nested double-park: epoch advances independently per unpar
   session.insert_before(sub_panel_c, deep_leaf)
   session.end_batch()
 
-  let epoch0 = session.style_state.style_epoch
+  let epoch0 = session.style_epoch()
 
   // Double-park: detach inner sub_panel_c, then detach outer tab_b
   session.begin_batch()
@@ -243,7 +255,7 @@ test "G-01 keep_alive nested double-park: epoch advances independently per unpar
 
   // Update theme -> epoch1 while both parked
   session.set_design_system(updated_design)
-  let epoch1 = session.style_state.style_epoch
+  let epoch1 = session.style_epoch()
   assert_eq(epoch1, epoch0 + 1UL)
 
   // Unpark outer tab_b -> tab_b + sibling_leaf reach epoch1; still-parked sub_panel_c stays epoch0

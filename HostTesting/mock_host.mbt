@@ -225,7 +225,7 @@ fn MockNativeHost::measure_mock_leaf(
         _ => ()
       }
       match n.kind {
-        Label => {
+        Label | Heading(_) => {
           let text = match n.props.get("text") {
             Some(Text(s)) => s
             _ => ""

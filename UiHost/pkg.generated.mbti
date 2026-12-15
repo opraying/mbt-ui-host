@@ -177,6 +177,7 @@ pub fn[Node] UiHostSession::mark_flush_start(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::measure(Self[Node], Double, Double) -> (Double, Double)
 pub fn[Node] UiHostSession::measure_content_size(Self[Node], max_width~ : Double, max_height? : Double) -> (Double, Double)
 pub fn[Node] UiHostSession::new(@UiHostCore.HostOps[Node], use_engine_layout? : Bool, device? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
+pub fn[Node] UiHostSession::new_css_native(@UiHostCore.HostOps[Node], device? : @UiHostCore.HostDeviceHub, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
 pub fn[Node] UiHostSession::node_count(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::node_kind_of(Self[Node], Int32) -> @UiHostCore.NativeKind?
 pub fn[Node] UiHostSession::node_testid_of(Self[Node], Int32) -> String?
@@ -222,6 +223,8 @@ pub fn[Node] UiHostSession::set_window_active(Self[Node], Bool) -> Unit
 pub fn[Node] UiHostSession::set_window_key(Self[Node], @UiHostCore.WindowKey) -> Unit
 pub fn[Node] UiHostSession::snapshot_layout_rects(Self[Node]) -> Map[Int32, @Taffy.Rect]
 pub fn[Node] UiHostSession::stale_event_rejected_count(Self[Node]) -> Int64
+pub fn[Node] UiHostSession::style_epoch(Self[Node]) -> UInt64
+pub fn[Node] UiHostSession::viewport_dep_counts(Self[Node]) -> (Int32, Int32)
 pub fn[Node] UiHostSession::will_retire_host_node(Self[Node], HostNode[Node]) -> Bool
 pub fn[Node] UiHostSession::window_key(Self[Node]) -> @UiHostCore.WindowKey
 

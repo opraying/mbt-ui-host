@@ -1,11 +1,9 @@
 ///|
-fn DomNativeSurface::create_node(
+fn DomNativeSurface::build_widget_for_kind(
   self : DomNativeSurface,
   kind : @UiHostCore.NativeKind,
-) -> Int32 {
-  let id = self.next_id
-  self.next_id += 1
-  let widget : DomWidgetKind = match kind {
+) -> DomWidgetKind {
+  match kind {
     Root | VStack => {
       let el = create_el_or_abort(self.doc, "div")
       el.set_class_name("uin-vstack")
@@ -74,6 +72,28 @@ fn DomNativeSurface::create_node(
       let el = create_el_or_abort(self.doc, "p")
       el.set_class_name("uin-paragraph")
       DText(el)
+    }
+    Heading(level) => {
+      let lvl = if level < 1 { 1 } else if level > 6 { 6 } else { level }
+      let el = create_el_or_abort(self.doc, "h\{lvl}")
+      el.set_class_name("uin-heading uin-h\{lvl}")
+      DText(el)
+    }
+    Link => {
+      let el = create_el_or_abort(self.doc, "a")
+      el.set_class_name("uin-link")
+      DLink(el)
+    }
+    Form => {
+      let el = create_el_or_abort(self.doc, "form")
+      el.set_class_name("uin-form")
+      DForm(el)
+    }
+    Landmark(lk) => {
+      let tag = lk.tag()
+      let el = create_el_or_abort(self.doc, tag)
+      el.set_class_name("uin-vstack uin-landmark uin-landmark-" + tag)
+      DContainer(el)
     }
     Icon => {
       let el = create_el_or_abort(self.doc, "span")
@@ -194,9 +214,15 @@ fn DomNativeSurface::create_node(
       DProgress(el)
     }
   }
-  let node = new_dom_node(kind, widget)
-  // Wire semantic DOM events once; handlers consult `node.listener` & `node.syncing`.
-  match widget {
+}
+
+///|
+fn DomNativeSurface::wire_widget_events(
+  self : DomNativeSurface,
+  node : DomNode,
+) -> Unit {
+  let kind = node.kind
+  match node.widget {
     DContainer(el) =>
       if kind == Scroll {
         node.subs.push(
@@ -225,6 +251,56 @@ fn DomNativeSurface::create_node(
           } else {
             node.emit(Press)
           }
+        }),
+      )
+    DLink(el) =>
+      node.subs.push(
+        el.on("click", fn(ev) {
+          let ev_any = @JsRuntime.any(ev)
+          let btn_any = ev_any.get_prop("button")
+          let btn : Int32 = if @JsRuntime.is_nullish(btn_any) {
+            0
+          } else {
+            @JsRuntime.from_any(btn_any)
+          }
+          let is_mod = dom_bool_prop_js(ev_any, "metaKey") ||
+            dom_bool_prop_js(ev_any, "ctrlKey") ||
+            dom_bool_prop_js(ev_any, "shiftKey") ||
+            dom_bool_prop_js(ev_any, "altKey")
+          let has_dl = el.has_attribute("download") catch { _ => false }
+          let target_attr = el.get_attribute("target") catch { _ => None }
+          let non_self_target = match target_attr {
+            None => false
+            Some(t) => !t.is_empty() && t.to_lower() != "_self"
+          }
+          if btn != 0 || is_mod || has_dl || non_self_target {
+            return
+          }
+          if node.suppress_next_click {
+            node.suppress_next_click = false
+            ignore(ev_any.call("preventDefault", []))
+            return
+          }
+          let href = (el.get_attribute("href") catch { _ => None }).unwrap_or(
+            "",
+          )
+          if href.is_empty() || href == "#" {
+            ignore(ev_any.call("preventDefault", []))
+            if node.listener is Some(_) {
+              node.emit(Press)
+            }
+            return
+          }
+          if node.listener is Some(_) {
+            node.emit(Press)
+          }
+        }),
+      )
+    DForm(el) =>
+      node.subs.push(
+        el.on("submit", fn(ev) {
+          ignore(@JsRuntime.any(ev).call("preventDefault", []))
+          node.emit(Custom("submit", []))
         }),
       )
     DPopover(_, btn, _) =>
@@ -270,16 +346,13 @@ fn DomNativeSurface::create_node(
         }),
       )
     DInput(inp) => {
-      node.subs.push(
-        inp.on("input", fn(_ev) {
-          let v_any = inp.as_any().get_prop("value")
-          let v = if @JsRuntime.is_nullish(v_any) {
-            ""
-          } else {
-            v_any.to_string()
-          }
-          node.emit(Edit(v))
-        }),
+      node.subs.push_iter(
+        attach_dom_ime_listeners(
+          inp,
+          fn() { node.is_composing },
+          fn(v) { node.is_composing = v },
+          fn(v) { node.emit(Edit(v)) },
+        ).iter(),
       )
       node.subs.push(inp.on("focus", fn(_ev) { node.emit(Focus(true)) }))
       node.subs.push(inp.on("blur", fn(_ev) { node.emit(Focus(false)) }))
@@ -311,7 +384,33 @@ fn DomNativeSurface::create_node(
       )
     _ => ()
   }
+}
+
+///|
+fn DomNativeSurface::materialize_node_with_id(
+  self : DomNativeSurface,
+  id : Int32,
+  kind : @UiHostCore.NativeKind,
+) -> DomNode {
+  let widget = self.build_widget_for_kind(kind)
+  let node = new_dom_node(kind, widget)
+  self.wire_widget_events(node)
   self.nodes[id] = node
+  node
+}
+
+///|
+fn DomNativeSurface::create_node(
+  self : DomNativeSurface,
+  kind : @UiHostCore.NativeKind,
+) -> Int32 {
+  let id = self.next_id
+  self.next_id += 1
+  if self.hydrating {
+    self.staged_nodes[id] = new_staged_dom_node(kind)
+    return id
+  }
+  ignore(self.materialize_node_with_id(id, kind))
   id
 }
 
@@ -322,6 +421,29 @@ fn DomNativeSurface::insert_before(
   child_id : Int32,
   anchor : Int32?,
 ) -> Unit {
+  if self.hydrating {
+    guard self.staged_nodes.get(parent_id) is Some(parent) else { return }
+    guard self.staged_nodes.get(child_id) is Some(child) else { return }
+    self.detach_node(child_id)
+    child.parent = Some(parent_id)
+    match anchor {
+      Some(aid) => {
+        let mut inserted = false
+        for i = 0; i < parent.children.length(); i = i + 1 {
+          if parent.children[i] == aid {
+            parent.children.insert(i, child_id)
+            inserted = true
+            break
+          }
+        }
+        if !inserted {
+          parent.children.push(child_id)
+        }
+      }
+      None => parent.children.push(child_id)
+    }
+    return
+  }
   let parent_host = match self.nodes.get(parent_id) {
     Some(p) => p.child_host_el()
     None => return
@@ -362,6 +484,26 @@ fn DomNativeSurface::detach_node(
   self : DomNativeSurface,
   child_id : Int32,
 ) -> Unit {
+  if self.hydrating {
+    guard self.staged_nodes.get(child_id) is Some(child) else { return }
+    match child.parent {
+      Some(pid) => {
+        match self.staged_nodes.get(pid) {
+          Some(p) =>
+            for i = 0; i < p.children.length(); i = i + 1 {
+              if p.children[i] == child_id {
+                ignore(p.children.remove(i))
+                break
+              }
+            }
+          None => ()
+        }
+        child.parent = None
+      }
+      None => ()
+    }
+    return
+  }
   match self.nodes.get(child_id) {
     Some(node) => node.outer_el().remove() catch { _ => () }
     None => ()
@@ -374,6 +516,11 @@ fn DomNativeSurface::destroy_node(self : DomNativeSurface, id : Int32) -> Unit {
     return
   }
   self.detach_node(id)
+  if self.hydrating {
+    self.staged_nodes.remove(id)
+    self.nodes.remove(id)
+    return
+  }
   let node = match self.nodes.get(id) {
     Some(n) => n
     None => return

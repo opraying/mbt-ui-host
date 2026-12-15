@@ -1056,6 +1056,7 @@ fn AppKitSurface::insert_before_nodes(
 
 ///|
 fn AppKitSurface::destroy_node(self : AppKitSurface, node_id : Int32) -> Unit {
+  self.flush_batched_frames()
   self.detach_node(node_id)
   match self.nodes.get(node_id) {
     Some(node) => {
@@ -1091,7 +1092,12 @@ fn AppKitSurface::destroy_node_inner(
   node.has_overflow_hit_descendant = false
   node.overflow_dirty = false
   node.has_deferred_frame = false
-  node.pending_deferred_frame = None
+  node.defer_x = 0.0
+  node.defer_y = 0.0
+  node.defer_w = 0.0
+  node.defer_h = 0.0
+  node.last_applied_eff_radius = -1.0
+  node.last_applied_continuous = false
   node.prev_frame_y = 0.0
   node.frame_pass_id = -1
   if node.user_scrolling && self.active_live_scrolls > 0 {
@@ -1182,7 +1188,7 @@ fn AppKitSurface::destroy_node_inner(
   }
   node.label_dirty = false
   node.label_attr = None
-  node.label_measures.clear()
+  clear_label_measures(node)
   node.listener = None
 }
 
@@ -1285,6 +1291,7 @@ fn AppKitSurface::prepare_for_recycle(
   kind : @UiHostCore.NativeKind,
   node_id : Int32,
 ) -> Unit {
+  self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return }
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
@@ -1304,7 +1311,12 @@ fn AppKitSurface::prepare_for_recycle(
   node.has_overflow_hit_descendant = false
   node.overflow_dirty = false
   node.has_deferred_frame = false
-  node.pending_deferred_frame = None
+  node.defer_x = 0.0
+  node.defer_y = 0.0
+  node.defer_w = 0.0
+  node.defer_h = 0.0
+  node.last_applied_eff_radius = -1.0
+  node.last_applied_continuous = false
   node.prev_frame_y = 0.0
   node.frame_pass_id = -1
   if !self.hovered_nodes.is_empty() {
@@ -1440,7 +1452,10 @@ fn AppKitSurface::prepare_for_recycle(
   node.font_size = 0.0
   node.font_weight = None
   node.color = Primary
-  node.last_frame = @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0)
+  node.last_x = 0.0
+  node.last_y = 0.0
+  node.last_w = 0.0
+  node.last_h = 0.0
   node.disabled = false
   node.is_hidden = false
   node.opacity = 1.0
@@ -1496,7 +1511,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.label_align = @AppKit.NSTextAlignment::left()
   node.label_attr = None
   node.label_dirty = false
-  node.label_measures.clear()
+  clear_label_measures(node)
   node.text_raw_baseline = None
   node.rich_runs.clear()
   node.rich_raw = ""

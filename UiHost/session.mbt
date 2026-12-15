@@ -119,28 +119,50 @@ fn[Node] mark_node_layout_dirty(live : HostNode[Node]) -> Unit {
 }
 
 ///|
-fn[Node] node_pointer_events(
+fn[Node] UiHostSession::allows_pointer_event(
+  self : UiHostSession[Node],
   live : HostNode[Node],
-) -> @FabricStyle.PointerEventsMode {
-  match live.committed_visuals {
-    Some(vis) => vis.view.pointer_events.unwrap_or(Auto)
-    None => Auto
+) -> Bool {
+  match self.style_driver {
+    Some(sd) => (sd.allows_pointer_event)(live)
+    None => true
   }
 }
 
 ///|
-fn[Node] node_allows_pointer_event(live : HostNode[Node]) -> Bool {
-  if !node_pointer_events(live).allows_self_hit() {
-    return false
+fn[Node] UiHostSession::mark_style_dirty(self : UiHostSession[Node]) -> Unit {
+  match self.style_driver {
+    Some(sd) => (sd.mark_dirty)()
+    None => ()
   }
-  let mut cur = live.parent
-  while cur is Some(p) {
-    if !node_pointer_events(p).allows_children_hit() {
-      return false
-    }
-    cur = p.parent
+}
+
+///|
+fn[Node] UiHostSession::mark_full_style_dirty_if_styled(
+  self : UiHostSession[Node],
+) -> Unit {
+  match self.style_driver {
+    Some(sd) => (sd.mark_full_dirty)()
+    None => ()
   }
-  true
+}
+
+///|
+pub fn[Node] UiHostSession::style_epoch(self : UiHostSession[Node]) -> UInt64 {
+  match self.style_driver {
+    Some(sd) => (sd.style_epoch)()
+    None => 0UL
+  }
+}
+
+///|
+pub fn[Node] UiHostSession::viewport_dep_counts(
+  self : UiHostSession[Node],
+) -> (Int32, Int32) {
+  match self.style_driver {
+    Some(sd) => ((sd.vp_breakpoint_node_count)(), (sd.vp_unit_node_count)())
+    None => (0, 0)
+  }
 }
 
 ///|
@@ -284,11 +306,17 @@ fn[Node] sync_pan_recognizer(live : HostNode[Node]) -> Unit {
 /// (`NativeSession` & `HermesSession`), or standalone imperative callers.
 pub struct UiHostSession[Node] {
   priv host : @UiHostCore.HostOps[Node]
-  priv style_state : StyleState[Node]
+  priv style_driver : StyleDriver[Node]?
   priv layout_driver : LayoutDriver[Node]?
+  priv mut dark_val : Bool
+  priv mut window_active_val : Bool
+  priv mut reduce_motion_val : Bool
+  priv mut rtl_val : Bool
+  priv mut safe_area_val : (Double, Double, Double, Double)
   priv host_flip : HostFlipState?
   priv root_live : HostNode[Node]
   priv nodes_by_id : Map[Int32, HostNode[Node]]
+  priv by_testid : Map[String, Array[HostNode[Node]]]
   priv next_live_id : Ref[Int32]
   priv frame_profiler : @Fabric.FrameProfiler
   priv now_us : () -> Int64
@@ -387,15 +415,6 @@ pub fn[Node] UiHostSession::new(
   window_key? : @UiHostCore.WindowKey,
 ) -> UiHostSession[Node] {
   let effective_engine_layout = use_engine_layout.unwrap_or(host.engine_layout)
-  let layout_driver : LayoutDriver[Node]? = if effective_engine_layout {
-    Some(make_taffy_layout_driver(host))
-  } else {
-    None
-  }
-  let frame_profiler = profiler.unwrap_or(@Fabric.FrameProfiler::new())
-  let now_us : () -> Int64 = clock_us.unwrap_or(fn() {
-    @env.now().reinterpret_as_int64() * 1000L
-  })
   let initial_design = match (design, device) {
     (Some(d), _) => Some(d)
     (None, Some(hub)) => Some(hub.design_system())
@@ -429,7 +448,98 @@ pub fn[Node] UiHostSession::new(
     rtl=initial_rtl,
     safe_area=initial_safe_area,
   )
+  let layout_driver : LayoutDriver[Node]? = if effective_engine_layout {
+    Some(make_taffy_layout_driver(host, style_state))
+  } else {
+    None
+  }
   style_state.defer_visuals_until_post_layout = layout_driver is Some(_)
+  let style_driver = Some(make_fabric_style_driver(host, style_state))
+  UiHostSession::new_internal(
+    host,
+    style_driver,
+    layout_driver,
+    initial_dark,
+    initial_window_active,
+    initial_reduce_motion,
+    initial_rtl,
+    initial_safe_area,
+    device?,
+    profiler?,
+    clock_us?,
+    window_key?,
+  )
+}
+
+///|
+/// Create a CSS-Native `UiHostSession[Node]` with zero embedded `@FabricStyle`
+/// or `@Taffy` layout drivers so Web builds eliminate unused style/layout code.
+pub fn[Node] UiHostSession::new_css_native(
+  host : @UiHostCore.HostOps[Node],
+  device? : @UiHostCore.HostDeviceHub,
+  profiler? : @Fabric.FrameProfiler,
+  clock_us? : () -> Int64,
+  window_key? : @UiHostCore.WindowKey,
+) -> UiHostSession[Node] {
+  let initial_dark = match device {
+    Some(hub) => hub.state().color_scheme == Dark
+    None => false
+  }
+  let initial_window_active = match device {
+    Some(hub) => hub.window_active()
+    None => true
+  }
+  let initial_reduce_motion = match device {
+    Some(hub) => hub.state().accessibility.reduce_motion
+    None => false
+  }
+  let initial_rtl = match device {
+    Some(hub) => hub.is_rtl()
+    None => false
+  }
+  let initial_safe_area = match device {
+    Some(hub) => clamp_safe_area_insets(hub.state().safe_area)
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+  let session = UiHostSession::new_internal(
+    host,
+    None,
+    None,
+    initial_dark,
+    initial_window_active,
+    initial_reduce_motion,
+    initial_rtl,
+    initial_safe_area,
+    device?,
+    profiler?,
+    clock_us?,
+    window_key?,
+  )
+  if initial_dark {
+    ignore((host.run_host_effect)("__dark_mode", None, "1"))
+  }
+  session
+}
+
+///|
+fn[Node] UiHostSession::new_internal(
+  host : @UiHostCore.HostOps[Node],
+  style_driver : StyleDriver[Node]?,
+  layout_driver : LayoutDriver[Node]?,
+  initial_dark : Bool,
+  initial_window_active : Bool,
+  initial_reduce_motion : Bool,
+  initial_rtl : Bool,
+  initial_safe_area : (Double, Double, Double, Double),
+  device? : @UiHostCore.HostDeviceHub,
+  profiler? : @Fabric.FrameProfiler,
+  clock_us? : () -> Int64,
+  window_key? : @UiHostCore.WindowKey,
+) -> UiHostSession[Node] {
+  let frame_profiler = profiler.unwrap_or(@Fabric.FrameProfiler::new())
+  let now_us : () -> Int64 = clock_us.unwrap_or(fn() {
+    @env.now().reinterpret_as_int64() * 1000L
+  })
   let root_live : HostNode[Node] = {
     id: 0,
     node: (host.root_node)(),
@@ -521,11 +631,17 @@ pub fn[Node] UiHostSession::new(
   let anim_registry = @UiHostCore.AnimRegistry::new()
   let session : UiHostSession[Node] = {
     host,
-    style_state,
+    style_driver,
     layout_driver,
+    dark_val: initial_dark,
+    window_active_val: initial_window_active,
+    reduce_motion_val: initial_reduce_motion,
+    rtl_val: initial_rtl,
+    safe_area_val: initial_safe_area,
     host_flip,
     root_live,
     nodes_by_id: Map([]),
+    by_testid: Map([]),
     next_live_id: Ref(1),
     frame_profiler,
     now_us,
@@ -602,7 +718,7 @@ fn[Node] UiHostSession::wire_device_hub(
     if self.disposed.val {
       return
     }
-    mark_full_style_dirty(self.style_state)
+    self.mark_full_style_dirty_if_styled()
     match self.on_async_style_dirty {
       Some(cb) => cb()
       None => self.run_dirty_style_and_commit()
@@ -611,53 +727,68 @@ fn[Node] UiHostSession::wire_device_hub(
   self.device_unsubs.push(
     hub.on_color_scheme(fn(scheme) {
       let next_dark = scheme == Dark
-      if self.style_state.dark != next_dark {
-        self.style_state.dark = next_dark
+      if self.dark_val != next_dark {
+        self.dark_val = next_dark
+        match self.style_driver {
+          Some(sd) => (sd.set_dark)(next_dark)
+          None => ()
+        }
+        ignore(
+          (self.host.run_host_effect)(
+            "__dark_mode",
+            None,
+            if next_dark {
+              "1"
+            } else {
+              "0"
+            },
+          ),
+        )
         notify_or_restyle()
       }
     }),
   )
   self.device_unsubs.push(
     hub.on_window_active(fn(active) {
-      if self.style_state.window_active != active {
-        self.style_state.window_active = active
+      if self.window_active_val != active {
+        self.window_active_val = active
+        match self.style_driver {
+          Some(sd) => (sd.set_window_active)(active)
+          None => ()
+        }
         notify_or_restyle()
       }
     }),
   )
-  self.device_unsubs.push(
-    hub.on_design_system(fn(d) {
-      self.style_state.engine.set_design(d)
-      notify_or_restyle()
-    }),
-  )
-  for entry in hub.scoped_designs_snapshot() {
-    let (scope, d, dark_opt) = entry
-    self.style_state.scoped_engines[scope] = (
-      @FabricStyle.StyleEngine::new(design=d),
-      dark_opt,
-    )
+  match self.style_driver {
+    Some(sd) => {
+      self.device_unsubs.push(
+        hub.on_design_system(fn(d) {
+          (sd.set_design)(d)
+          notify_or_restyle()
+        }),
+      )
+      for entry in hub.scoped_designs_snapshot() {
+        let (scope, d, dark_opt) = entry
+        (sd.set_scoped_design)(scope, d, dark_opt)
+      }
+      self.device_unsubs.push(
+        hub.on_scoped_design(fn(scope, d, dark_opt) {
+          (sd.set_scoped_design)(scope, d, dark_opt)
+          notify_or_restyle()
+        }),
+      )
+    }
+    None => ()
   }
   self.device_unsubs.push(
-    hub.on_scoped_design(fn(scope, d, dark_opt) {
-      match self.style_state.scoped_engines.get(scope) {
-        Some((eng, _)) => {
-          eng.set_design(d)
-          self.style_state.scoped_engines[scope] = (eng, dark_opt)
-        }
-        None =>
-          self.style_state.scoped_engines[scope] = (
-            @FabricStyle.StyleEngine::new(design=d),
-            dark_opt,
-          )
-      }
-      notify_or_restyle()
-    }),
-  )
-  self.device_unsubs.push(
     hub.on_accessibility(fn(acc) {
-      if self.style_state.reduce_motion != acc.reduce_motion {
-        self.style_state.reduce_motion = acc.reduce_motion
+      if self.reduce_motion_val != acc.reduce_motion {
+        self.reduce_motion_val = acc.reduce_motion
+        match self.style_driver {
+          Some(sd) => (sd.set_reduce_motion)(acc.reduce_motion)
+          None => ()
+        }
         notify_or_restyle()
       }
     }),
@@ -665,8 +796,12 @@ fn[Node] UiHostSession::wire_device_hub(
   self.device_unsubs.push(
     hub.on_direction(fn(dir) {
       let next_rtl = dir == Rtl
-      if self.style_state.rtl != next_rtl {
-        self.style_state.rtl = next_rtl
+      if self.rtl_val != next_rtl {
+        self.rtl_val = next_rtl
+        match self.style_driver {
+          Some(sd) => (sd.set_rtl)(next_rtl)
+          None => ()
+        }
         notify_or_restyle()
       }
     }),
@@ -674,8 +809,12 @@ fn[Node] UiHostSession::wire_device_hub(
   self.device_unsubs.push(
     hub.on_safe_area(fn(ins) {
       let next = clamp_safe_area_insets(ins)
-      if self.style_state.safe_area != next {
-        self.style_state.safe_area = next
+      if self.safe_area_val != next {
+        self.safe_area_val = next
+        match self.style_driver {
+          Some(sd) => (sd.set_safe_area)(next)
+          None => ()
+        }
         notify_or_restyle()
       }
     }),
@@ -777,6 +916,84 @@ pub fn[Node] UiHostSession::node_testid_of(
 }
 
 ///|
+fn[Node] UiHostSession::index_node_testid(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+  tid : String,
+) -> Unit {
+  if tid.is_empty() {
+    return
+  }
+  match self.by_testid.get(tid) {
+    Some(arr) => {
+      for existing in arr {
+        if existing.id == live.id {
+          return
+        }
+      }
+      arr.push(live)
+    }
+    None => self.by_testid[tid] = [live]
+  }
+}
+
+///|
+fn[Node] UiHostSession::unindex_node_testid(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+  tid : String,
+) -> Unit {
+  if tid.is_empty() {
+    return
+  }
+  match self.by_testid.get(tid) {
+    Some(arr) => {
+      for i = 0; i < arr.length(); i = i + 1 {
+        if arr[i].id == live.id {
+          ignore(arr.remove(i))
+          break
+        }
+      }
+      if arr.is_empty() {
+        self.by_testid.remove(tid)
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+fn[Node] UiHostSession::unindex_node_current_testid(
+  self : UiHostSession[Node],
+  live : HostNode[Node],
+) -> Unit {
+  match live.props.get("testid") {
+    Some(TestId(tid)) => self.unindex_node_testid(live, tid)
+    _ => ()
+  }
+}
+
+///|
+fn[Node] node_attached_to_root(cand : HostNode[Node], root_id : Int32) -> Bool {
+  let mut cur : HostNode[Node]? = Some(cand)
+  while true {
+    match cur {
+      None => return false
+      Some(node) => {
+        if node.disposed {
+          return false
+        }
+        if node.id == root_id {
+          return true
+        }
+        cur = node.parent
+      }
+    }
+  }
+  false
+}
+
+///|
 /// Depth-first search from `root_node()` for the first live node whose `testid` matches.
 pub fn[Node] UiHostSession::find_node_by_testid(
   self : UiHostSession[Node],
@@ -784,6 +1001,22 @@ pub fn[Node] UiHostSession::find_node_by_testid(
 ) -> Int32? {
   if testid.is_empty() {
     return None
+  }
+  match self.by_testid.get(testid) {
+    None => return None
+    Some(arr) => {
+      if arr.is_empty() {
+        return None
+      }
+      if arr.length() == 1 {
+        let cand = arr[0]
+        if cand.props.get("testid") == Some(TestId(testid)) &&
+          node_attached_to_root(cand, self.root_live.id) {
+          return Some(cand.id)
+        }
+        return None
+      }
+    }
   }
   fn walk(node : HostNode[Node]) -> Int32? {
     match node.props.get("testid") {
@@ -881,8 +1114,9 @@ pub fn[Node] UiHostSession::has_active_animations(
   if self.host.motion is Some(_) {
     return false
   }
-  if self.style_state.transitions.has_active() {
-    return true
+  match self.style_driver {
+    Some(sd) => if (sd.has_active_transitions)() { return true }
+    None => ()
   }
   match self.layout_driver {
     Some(d) => (d.has_active_anims)()
@@ -920,20 +1154,22 @@ pub fn[Node] UiHostSession::advance_frame_ms(
   if was_outer {
     self.finish_outer_batch(do_commit=false)
   }
-  self.style_state.patches_applied = 0
+  let mut patched_count = 0
   let t_sty0 = (self.now_us)()
-  if step_style_transitions(
-      self.host,
-      self.style_state,
-      self.nodes_by_id,
-      dt_ms,
-    ) {
-    still_running = true
+  match self.style_driver {
+    Some(sd) => {
+      (sd.reset_patches_applied)()
+      if (sd.step_transitions)(self.nodes_by_id, dt_ms) {
+        still_running = true
+      }
+      patched_count = (sd.patches_applied)()
+      (sd.reset_patches_applied)()
+    }
+    None => ()
   }
   let t_sty1 = (self.now_us)()
   self.adv_style_us.val += elapsed_us(t_sty0, t_sty1)
-  self.adv_patched.val += self.style_state.patches_applied
-  self.style_state.patches_applied = 0
+  self.adv_patched.val += patched_count
   let prev_passes = self.current_layout_passes()
   match self.layout_driver {
     Some(d) => if (d.step_frame_anims)(dt_ms) { still_running = true }
@@ -1065,17 +1301,20 @@ pub fn[Node] UiHostSession::relayout(
     return
   }
   let t_sty0 = (self.now_us)()
-  ignore(
-    run_style_pass(
-      self.host,
-      self.style_state,
-      self.mark_needs_layout,
-      fn(n) { self.ensure_node_listener(n) },
-      self.root_live,
-      self.active_focused.val,
-    ),
-  )
-  sync_z_order_parents(self.host, self.style_state)
+  match self.style_driver {
+    Some(sd) => {
+      ignore(
+        (sd.run_pass)(
+          self.mark_needs_layout,
+          fn(n) { self.ensure_node_listener(n) },
+          self.root_live,
+          self.active_focused.val,
+        ),
+      )
+      (sd.sync_z_order)()
+    }
+    None => ()
+  }
   let t_sty1 = (self.now_us)()
   match self.layout_driver {
     Some(d) => {
@@ -1089,7 +1328,10 @@ pub fn[Node] UiHostSession::relayout(
       if animating {
         self.schedule_anim_tick()
       }
-      finalize_pending_visuals(self.host, self.style_state)
+      match self.style_driver {
+        Some(sd) => (sd.finalize_visuals)()
+        None => ()
+      }
       let layout_ran = (d.layout_pass_count)() != prev_passes
       let t_lay1 = if layout_ran { (self.now_us)() } else { t_lay0 }
       self.dispatch_layout_reports()
@@ -1104,7 +1346,10 @@ pub fn[Node] UiHostSession::relayout(
       )
     }
     None => {
-      finalize_pending_visuals(self.host, self.style_state)
+      match self.style_driver {
+        Some(sd) => (sd.finalize_visuals)()
+        None => ()
+      }
       (self.host.commit)()
     }
   }
@@ -1141,13 +1386,10 @@ pub fn[Node] UiHostSession::measure(
   if self.disposed.val {
     return (0.0, 0.0)
   }
-  measure_tree_readonly(
-    self.host,
-    self.style_state,
-    self.root_live.children,
-    width,
-    height,
-  )
+  match self.layout_driver {
+    Some(d) => (d.measure_readonly)(self.root_live.children, width, height)
+    None => (width, height)
+  }
 }
 
 ///|
@@ -1155,7 +1397,10 @@ pub fn[Node] UiHostSession::measure(
 fn[Node] UiHostSession::has_focus_within_tracked(
   self : UiHostSession[Node],
 ) -> Bool {
-  self.style_state.focus_within_tracked_count > 0
+  match self.style_driver {
+    Some(sd) => (sd.focus_within_tracked_count)() > 0
+    None => false
+  }
 }
 
 ///|
@@ -1171,10 +1416,15 @@ fn[Node] UiHostSession::run_dirty_style_and_commit(
     return
   }
   let inp_us = self.take_input_us()
-  self.style_state.patches_applied = 0
-  self.style_state.dirty = true
+  match self.style_driver {
+    Some(sd) => {
+      (sd.reset_patches_applied)()
+      (sd.mark_dirty)()
+    }
+    None => ()
+  }
   match (self.host.motion, self.host_flip) {
-    (Some(m), Some(hf)) if !self.style_state.reduce_motion &&
+    (Some(m), Some(hf)) if !self.reduce_motion_val &&
       !self.root_live.children.is_empty() =>
       capture_host_flip_first(
         m,
@@ -1187,15 +1437,19 @@ fn[Node] UiHostSession::run_dirty_style_and_commit(
     _ => ()
   }
   let t_sty0 = (self.now_us)()
-  let layout_changed = run_style_pass(
-    self.host,
-    self.style_state,
-    self.mark_needs_layout,
-    fn(n) { self.ensure_node_listener(n) },
-    self.root_live,
-    self.active_focused.val,
-  )
-  sync_z_order_parents(self.host, self.style_state)
+  let layout_changed = match self.style_driver {
+    Some(sd) => {
+      let changed = (sd.run_pass)(
+        self.mark_needs_layout,
+        fn(n) { self.ensure_node_listener(n) },
+        self.root_live,
+        self.active_focused.val,
+      )
+      (sd.sync_z_order)()
+      changed
+    }
+    None => false
+  }
   let t_sty1 = (self.now_us)()
   let prev_passes = self.current_layout_passes()
   if layout_changed {
@@ -1208,30 +1462,41 @@ fn[Node] UiHostSession::run_dirty_style_and_commit(
         match (self.host.motion, self.host_flip) {
           (Some(m), Some(hf)) => {
             let pan_id = self.active_pan_owner.val.map(fn(p) { p.id })
+            let vt_fn = self.style_driver.map(fn(sd) {
+              sd.visuals_transition_of
+            })
             run_host_layout_flip_pass(
               m,
               hf,
               self.root_live.children,
-              self.style_state.reduce_motion,
+              self.reduce_motion_val,
               pan_id,
               None,
+              visuals_transition?=vt_fn,
             )
           }
           _ => ()
         }
     }
   }
-  finalize_pending_visuals(self.host, self.style_state)
+  let (has_active_tx, patched) = match self.style_driver {
+    Some(sd) => {
+      (sd.finalize_visuals)()
+      let active = (sd.has_active_transitions)()
+      let p = (sd.patches_applied)()
+      (sd.reset_patches_applied)()
+      (active, p)
+    }
+    None => (false, 0)
+  }
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
-  if self.style_state.transitions.has_active() {
+  if has_active_tx {
     self.schedule_anim_tick()
   }
   self.dispatch_layout_reports()
   (self.host.commit)()
   let t_com1 = (self.now_us)()
-  let patched = self.style_state.patches_applied
-  self.style_state.patches_applied = 0
   self.frame_profiler.record(
     input_us=inp_us,
     style_us=elapsed_us(t_sty0, t_sty1),
@@ -1251,7 +1516,7 @@ pub fn[Node] UiHostSession::restyle_and_commit(
   if self.disposed.val {
     return
   }
-  mark_full_style_dirty(self.style_state)
+  self.mark_full_style_dirty_if_styled()
   self.run_dirty_style_and_commit()
 }
 
@@ -1265,28 +1530,27 @@ fn[Node] UiHostSession::restyle_node_and_commit(
   }
   if self.display_mode_val != Visible {
     mark_node_style_dirty(changed)
-    self.style_state.dirty = true
+    self.mark_style_dirty()
     self.needs_resume_flush = true
     return
   }
-  if self.style_state.dirty ||
+  guard self.style_driver is Some(sd) else { return }
+  if (sd.is_dirty)() ||
     changed.last_node_inherited is None ||
-    changed.last_style_epoch != self.style_state.style_epoch {
+    changed.last_style_epoch != (sd.style_epoch)() {
     mark_node_style_dirty(changed)
     self.run_dirty_style_and_commit()
     return
   }
   let inp_us = self.take_input_us()
-  self.style_state.patches_applied = 0
+  (sd.reset_patches_applied)()
   let t_sty0 = (self.now_us)()
-  let layout_changed = run_targeted_style_pass(
-    self.host,
-    self.style_state,
+  let layout_changed = (sd.run_targeted_pass)(
     self.mark_needs_layout,
     fn(n) { self.ensure_node_listener(n) },
     changed,
   )
-  sync_z_order_parents(self.host, self.style_state)
+  (sd.sync_z_order)()
   let t_sty1 = (self.now_us)()
   let prev_passes = self.current_layout_passes()
   if layout_changed {
@@ -1298,17 +1562,17 @@ fn[Node] UiHostSession::restyle_node_and_commit(
       None => ()
     }
   }
-  finalize_pending_visuals(self.host, self.style_state)
+  (sd.finalize_visuals)()
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
-  if self.style_state.transitions.has_active() {
+  if (sd.has_active_transitions)() {
     self.schedule_anim_tick()
   }
   self.dispatch_layout_reports()
   (self.host.commit)()
   let t_com1 = (self.now_us)()
-  let patched = self.style_state.patches_applied
-  self.style_state.patches_applied = 0
+  let patched = (sd.patches_applied)()
+  (sd.reset_patches_applied)()
   self.frame_profiler.record(
     input_us=inp_us,
     style_us=elapsed_us(t_sty0, t_sty1),
@@ -1477,12 +1741,12 @@ fn[Node] UiHostSession::ensure_node_listener(
             mark_node_style_dirty(live)
             self.restyle_node_and_commit(live)
           }
-          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+          if self.allows_pointer_event(live) && !node_is_disabled(live) {
             emit_to(live, Press)
           }
         }
         PressIn =>
-          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+          if self.allows_pointer_event(live) && !node_is_disabled(live) {
             let changed = !live.pressed
             live.pressed = true
             self.active_pressed.val = Some(live)
@@ -1507,7 +1771,7 @@ fn[Node] UiHostSession::ensure_node_listener(
           emit_to(live, PressOut)
         }
         Hover(entered) =>
-          if !entered || node_allows_pointer_event(live) {
+          if !entered || self.allows_pointer_event(live) {
             let changed = live.hovered != entered
             live.hovered = entered
             if entered {
@@ -1594,7 +1858,7 @@ fn[Node] UiHostSession::ensure_node_listener(
         }
         Refresh => emit_to(live, Refresh)
         PointerDown(x, y, t) =>
-          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+          if self.allows_pointer_event(live) && !node_is_disabled(live) {
             match live.pan_recognizer {
               Some(rec) =>
                 match rec.on_down(x, y, t) {
@@ -1605,7 +1869,7 @@ fn[Node] UiHostSession::ensure_node_listener(
             }
           }
         PointerMove(x, y, t) =>
-          if node_allows_pointer_event(live) && !node_is_disabled(live) {
+          if self.allows_pointer_event(live) && !node_is_disabled(live) {
             match live.pan_recognizer {
               Some(rec) =>
                 match rec.on_move(x, y, t) {
@@ -1655,7 +1919,7 @@ fn[Node] UiHostSession::ensure_node_listener(
         Pan(phase, g) =>
           match phase {
             Start | Move =>
-              if node_allows_pointer_event(live) && !node_is_disabled(live) {
+              if self.allows_pointer_event(live) && !node_is_disabled(live) {
                 emit_pan_phase(phase, g)
               }
             End | Cancel => emit_pan_phase(phase, g)
@@ -1723,7 +1987,7 @@ pub fn[Node] UiHostSession::begin_batch(self : UiHostSession[Node]) -> Unit {
     self.batch_start_us.val = (self.now_us)()
   }
   match (self.host.motion, self.host_flip) {
-    (Some(m), Some(hf)) if !self.style_state.reduce_motion &&
+    (Some(m), Some(hf)) if !self.reduce_motion_val &&
       !self.root_live.children.is_empty() => {
       match @UiHostCore.take_pending_animation() {
         Some(tr) => self.pending_tx_anim.val = Some(tr)
@@ -1752,6 +2016,8 @@ fn[Node] UiHostSession::run_single_commit_pass(
       (entry.1)()
     }
   }
+  ignore((self.host.run_host_effect)("__begin_commit_tx", None, ""))
+  defer ignore((self.host.run_host_effect)("__end_commit_tx", None, ""))
   let inp_us = if self.in_advance_frame.val { 0L } else { self.take_input_us() }
   let start_us = match self.flush_start_us.val {
     Some(t) => {
@@ -1769,68 +2035,88 @@ fn[Node] UiHostSession::run_single_commit_pass(
   let tx_for_commit = self.pending_tx_anim.val
   self.pending_tx_anim.val = None
   let pan_id = self.active_pan_owner.val.map(fn(p) { p.id })
-  self.style_state.pending_tx_anim = tx_for_commit
-  self.style_state.active_pan_id = pan_id
-  if tx_for_commit is Some(_) {
-    self.style_state.dirty = true
+  let mut z_dirty = false
+  match self.style_driver {
+    Some(sd) => {
+      (sd.set_commit_motion_context)(tx_for_commit, pan_id)
+      if tx_for_commit is Some(_) {
+        (sd.mark_dirty)()
+      }
+      (sd.reset_patches_applied)()
+      ignore(
+        (sd.run_pass)(
+          self.mark_needs_layout,
+          fn(n) { self.ensure_node_listener(n) },
+          self.root_live,
+          self.active_focused.val,
+        ),
+      )
+      z_dirty = (sd.has_dirty_z_parents)()
+      (sd.sync_z_order)()
+      (sd.clear_pending_tx_anim)()
+    }
+    None => ()
   }
-  self.style_state.patches_applied = 0
-  ignore(
-    run_style_pass(
-      self.host,
-      self.style_state,
-      self.mark_needs_layout,
-      fn(n) { self.ensure_node_listener(n) },
-      self.root_live,
-      self.active_focused.val,
-    ),
-  )
-  let z_dirty = !self.style_state.z_dirty_parents.is_empty()
-  sync_z_order_parents(self.host, self.style_state)
-  self.style_state.pending_tx_anim = None
   let t_sty1 = (self.now_us)()
-  if self.host.motion is None && self.style_state.transitions.has_active() {
+  let sd_active_tx = match self.style_driver {
+    Some(sd) => (sd.has_active_transitions)()
+    None => false
+  }
+  if self.host.motion is None && sd_active_tx {
     self.schedule_anim_tick()
   }
   let prev_passes = self.current_layout_passes()
   match self.layout_driver {
     Some(d) => {
-      (d.set_motion_context)(self.style_state.reduce_motion, pan_id)
+      (d.set_motion_context)(self.reduce_motion_val, pan_id)
       if tx_for_commit is Some(_) {
         (d.set_pending_tx_anim)(tx_for_commit)
       }
       if (d.sync_and_layout)(self.root_live) && self.host.motion is None {
         self.schedule_anim_tick()
       }
-      // B-P1-17: finalize deferred visuals & compositor visual animations AFTER
-      // layout so bounds-dependent decoration layers and simultaneous frame +
-      // transform animations observe post-layout geometry.
-      finalize_pending_visuals(self.host, self.style_state)
+      match self.style_driver {
+        Some(sd) => (sd.finalize_visuals)()
+        None => ()
+      }
     }
     None => {
       match (self.host.motion, self.host_flip) {
-        (Some(m), Some(hf)) =>
+        (Some(m), Some(hf)) => {
+          let vt_fn = self.style_driver.map(fn(sd) { sd.visuals_transition_of })
           run_host_layout_flip_pass(
             m,
             hf,
             self.root_live.children,
-            self.style_state.reduce_motion,
+            self.reduce_motion_val,
             pan_id,
             tx_for_commit,
+            visuals_transition?=vt_fn,
           )
+        }
         _ => ()
       }
-      finalize_pending_visuals(self.host, self.style_state)
+      match self.style_driver {
+        Some(sd) => (sd.finalize_visuals)()
+        None => ()
+      }
     }
   }
   let layout_ran = self.current_layout_passes() != prev_passes
   let t_lay1 = if layout_ran { (self.now_us)() } else { t_sty1 }
   self.dispatch_layout_reports()
-  let patched = self.batch_nodes_patched.val + self.style_state.patches_applied
+  let sd_patched = match self.style_driver {
+    Some(sd) => {
+      let p = (sd.patches_applied)()
+      (sd.reset_patches_applied)()
+      p
+    }
+    None => 0
+  }
+  let patched = self.batch_nodes_patched.val + sd_patched
   let created = self.batch_nodes_created.val
   self.batch_nodes_patched.val = 0
   self.batch_nodes_created.val = 0
-  self.style_state.patches_applied = 0
   let had_host_dirty = self.host_dirty
   self.host_dirty = false
   if do_commit &&
@@ -1886,7 +2172,10 @@ fn[Node] UiHostSession::finish_outer_batch(
       self.flush_start_us.val = None
       self.batch_nodes_patched.val = 0
       self.batch_nodes_created.val = 0
-      self.style_state.patches_applied = 0
+      match self.style_driver {
+        Some(sd) => (sd.reset_patches_applied)()
+        None => ()
+      }
       if do_commit {
         (self.host.commit)()
       }
@@ -1897,7 +2186,10 @@ fn[Node] UiHostSession::finish_outer_batch(
       self.flush_start_us.val = None
       self.batch_nodes_patched.val = 0
       self.batch_nodes_created.val = 0
-      self.style_state.patches_applied = 0
+      match self.style_driver {
+        Some(sd) => (sd.reset_patches_applied)()
+        None => ()
+      }
       break
     }
     self.run_single_commit_pass(do_commit)
@@ -2009,49 +2301,15 @@ fn[Node] UiHostSession::set_animated_override(
   live : HostNode[Node],
   prop : @UiHostCore.HostProp,
 ) -> Bool {
-  let ov = match self.style_state.animated_overrides.get(live.id) {
-    Some(existing) => existing
-    None => AnimatedChannelOverrides::empty()
-  }
-  let matched = match prop {
-    Opacity(v) => {
-      ov.opacity = Some(v)
-      true
-    }
-    TranslateX(v) => {
-      ov.translate_x = Some(v)
-      true
-    }
-    TranslateY(v) => {
-      ov.translate_y = Some(v)
-      true
-    }
-    ScaleX(v) => {
-      ov.scale_x = Some(v)
-      true
-    }
-    ScaleY(v) => {
-      ov.scale_y = Some(v)
-      true
-    }
-    _ => false
-  }
-  if matched {
-    self.style_state.animated_overrides[live.id] = ov
-    match live.committed_visuals {
-      Some(vis) => {
-        let prev_eff = effective_z_index(live)
-        let prev_sc = node_creates_stacking_context(live)
-        live.committed_visuals = Some(apply_animated_overrides(vis, ov))
-        sync_node_z_after_change(self.style_state, live, prev_eff, prev_sc)
-        if !self.style_state.z_dirty_parents.is_empty() {
-          sync_z_order_parents(self.host, self.style_state)
-        }
+  match self.style_driver {
+    Some(sd) => (sd.set_animated_override)(live, prop)
+    None =>
+      match prop {
+        Opacity(_) | TranslateX(_) | TranslateY(_) | ScaleX(_) | ScaleY(_) =>
+          true
+        _ => false
       }
-      None => ()
-    }
   }
-  matched
 }
 
 ///|
@@ -2060,38 +2318,8 @@ fn[Node] UiHostSession::clear_animated_override(
   live : HostNode[Node],
   key : String,
 ) -> Bool {
-  match self.style_state.animated_overrides.get(live.id) {
-    Some(ov) => {
-      let cleared = match key {
-        "opacity" => {
-          ov.opacity = None
-          true
-        }
-        "translate_x" => {
-          ov.translate_x = None
-          true
-        }
-        "translate_y" => {
-          ov.translate_y = None
-          true
-        }
-        "scale_x" => {
-          ov.scale_x = None
-          true
-        }
-        "scale_y" => {
-          ov.scale_y = None
-          true
-        }
-        _ => false
-      }
-      if cleared {
-        if ov.is_empty() {
-          self.style_state.animated_overrides.remove(live.id)
-        }
-      }
-      cleared
-    }
+  match self.style_driver {
+    Some(sd) => (sd.clear_animated_override)(live, key)
     None => false
   }
 }
@@ -2317,12 +2545,21 @@ pub fn[Node] UiHostSession::insert_before_nodes(
       }
       None => ord.push(child.id)
     }
-    mark_z_order_dirty(self.style_state, parent)
+    match self.style_driver {
+      Some(sd) => (sd.mark_z_dirty)(parent)
+      None => ()
+    }
   } else if effective_z_index(child) != 0 {
-    mark_z_order_dirty(self.style_state, parent)
+    match self.style_driver {
+      Some(sd) => (sd.mark_z_dirty)(parent)
+      None => ()
+    }
   }
   if effective_z_index(child) != 0 {
-    propagate_z_index_upward(self.style_state, parent)
+    match self.style_driver {
+      Some(sd) => (sd.propagate_z_upward)(parent)
+      None => ()
+    }
   }
   parent.children_pos_dirty = true
   parent.layout_children_dirty = true
@@ -2336,7 +2573,7 @@ pub fn[Node] UiHostSession::insert_before_nodes(
     }
     None => ()
   }
-  self.style_state.dirty = true
+  self.mark_style_dirty()
 }
 
 ///|
@@ -2357,58 +2594,13 @@ pub fn[Node] UiHostSession::insert_before(
 }
 
 ///|
-fn[Node] record_engine_matched_exits(
-  m : @UiHostCore.HostMotionOps[Node],
-  d : LayoutDriver[Node],
-  cur : HostNode[Node],
-  parent_abs_x : Double,
-  parent_abs_y : Double,
-) -> Unit {
-  if !cur.host_view_alive || cur.disposed {
-    return
-  }
-  let local_rect = match (m.presentation_frame)(cur.node) {
-    Some(rect) => Some(rect)
-    None => cur.last_frame
-  }
-  match (node_matched_geometry_spec(cur.props), local_rect) {
-    (Some((gid, _)), Some(lr)) =>
-      (d.record_matched_exit)(
-        gid,
-        @Taffy.Rect::new(
-          x=lr.x + parent_abs_x,
-          y=lr.y + parent_abs_y,
-          w=lr.w,
-          h=lr.h,
-        ),
-      )
-    _ => ()
-  }
-  if !cur.children.is_empty() {
-    let (next_abs_x, next_abs_y) = match local_rect {
-      Some(lr) => (parent_abs_x + lr.x, parent_abs_y + lr.y)
-      None => (parent_abs_x, parent_abs_y)
-    }
-    let (scroll_x, scroll_y) = if cur.kind == Scroll {
-      (next_abs_x - cur.scroll_offset_x, next_abs_y - cur.scroll_offset_y)
-    } else {
-      (next_abs_x, next_abs_y)
-    }
-    for child in cur.children {
-      record_engine_matched_exits(m, d, child, scroll_x, scroll_y)
-    }
-  }
-}
-
-///|
 pub fn[Node] UiHostSession::remove_child_nodes(
   self : UiHostSession[Node],
   parent : HostNode[Node],
   child : HostNode[Node],
 ) -> Unit {
   self.host_dirty = true
-  let child_parent_origin = if child.host_view_alive &&
-    !self.style_state.reduce_motion {
+  let child_parent_origin = if child.host_view_alive && !self.reduce_motion_val {
     Some(parent_screen_origin(child))
   } else {
     None
@@ -2443,16 +2635,22 @@ pub fn[Node] UiHostSession::remove_child_nodes(
         }
       }
     }
-    mark_z_order_dirty(self.style_state, parent)
+    match self.style_driver {
+      Some(sd) => (sd.mark_z_dirty)(parent)
+      None => ()
+    }
   }
   if effective_z_index(child) != 0 {
-    propagate_z_index_upward(self.style_state, parent)
+    match self.style_driver {
+      Some(sd) => (sd.propagate_z_upward)(parent)
+      None => ()
+    }
   }
-  if child.host_view_alive && !self.style_state.reduce_motion {
+  if child.host_view_alive && !self.reduce_motion_val {
     match (self.host.motion, self.layout_driver, self.host_flip) {
       (Some(m), Some(d), _) => {
         let (ax, ay) = child_parent_origin.unwrap_or((0.0, 0.0))
-        record_engine_matched_exits(m, d, child, ax, ay)
+        (d.record_matched_exits)(m, child, ax, ay)
       }
       (Some(m), None, Some(hf)) => record_host_matched_exits(m, hf, child)
       _ => ()
@@ -2473,7 +2671,7 @@ pub fn[Node] UiHostSession::remove_child_nodes(
     }
     None => ()
   }
-  self.style_state.dirty = true
+  self.mark_style_dirty()
 }
 
 ///|
@@ -2515,7 +2713,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   guard live.host_view_alive && self.display_mode_val == Visible else {
     return false
   }
-  guard self.host.motion is Some(m) && !self.style_state.reduce_motion else {
+  guard self.host.motion is Some(m) && !self.reduce_motion_val else {
     return false
   }
   guard node_presence_exit_spec(live.props) is Some((fx, ptr_opt)) else {
@@ -2528,7 +2726,7 @@ pub fn[Node] UiHostSession::will_retire_host_node(
   match self.layout_driver {
     Some(d) => {
       let (ax, ay) = parent_screen_origin(live)
-      record_engine_matched_exits(m, d, live, ax, ay)
+      (d.record_matched_exits)(m, live, ax, ay)
     }
     None => ()
   }
@@ -2564,10 +2762,16 @@ pub fn[Node] UiHostSession::will_retire_host_node(
             break
           }
         }
-        mark_z_order_dirty(self.style_state, parent)
+        match self.style_driver {
+          Some(sd) => (sd.mark_z_dirty)(parent)
+          None => ()
+        }
       }
       if effective_z_index(live) != 0 {
-        propagate_z_index_upward(self.style_state, parent)
+        match self.style_driver {
+          Some(sd) => (sd.propagate_z_upward)(parent)
+          None => ()
+        }
       }
       parent.children_pos_dirty = true
       parent.layout_children_dirty = true
@@ -2599,18 +2803,16 @@ pub fn[Node] UiHostSession::will_retire_host_node(
     cur.parent = None
     // Never allow retiring / exiting nodes to enter the view recycle pool.
     retiring[cur.id] = true
+    self.unindex_node_current_testid(cur)
     match cur.props.get("testid") {
       Some(TestId(tid)) if !tid.is_empty() =>
         (self.host.set_prop)(cur.node, TestId(""))
       _ => ()
     }
-    if (cur.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
-      self.style_state.focus_within_tracked_count > 0 {
-      self.style_state.focus_within_tracked_count -= 1
+    match self.style_driver {
+      Some(sd) => (sd.remove_node_tracking)(cur)
+      None => cur.tracked_states = 0U
     }
-    cur.tracked_states = 0U
-    update_node_vp_dep(self.style_state, cur, VP_DEP_NONE)
-    self.style_state.animated_overrides.remove(cur.id)
     match self.host_flip {
       Some(hf) if self.layout_driver is None =>
         record_host_matched_exits(m, hf, cur)
@@ -2620,7 +2822,6 @@ pub fn[Node] UiHostSession::will_retire_host_node(
     cur.event_listener = None
     cur.layout_listener = None
     self.nodes_by_id.remove(cur.id)
-    self.style_state.transitions.remove_node(cur.id)
     match self.active_pan_owner.val {
       Some(owner) if owner.id == cur.id => self.active_pan_owner.val = None
       _ => ()
@@ -2748,17 +2949,14 @@ pub fn[Node] UiHostSession::destroy_host_node(
   self.flush_retiring_children(live.id)
   self.host_dirty = true
   live.disposed = true
+  self.unindex_node_current_testid(live)
   live.event_listener = None
   live.layout_listener = None
-  if (live.tracked_states & @Tailwind.TW_STATE_FOCUS_WITHIN) != 0U &&
-    self.style_state.focus_within_tracked_count > 0 {
-    self.style_state.focus_within_tracked_count -= 1
+  match self.style_driver {
+    Some(sd) => (sd.remove_node_tracking)(live)
+    None => live.tracked_states = 0U
   }
-  live.tracked_states = 0U
-  update_node_vp_dep(self.style_state, live, VP_DEP_NONE)
   self.nodes_by_id.remove(live.id)
-  self.style_state.transitions.remove_node(live.id)
-  self.style_state.animated_overrides.remove(live.id)
   match self.active_pan_owner.val {
     Some(owner) if owner.id == live.id => self.active_pan_owner.val = None
     _ => ()
@@ -2957,6 +3155,9 @@ pub fn[Node] UiHostSession::set_prop_on_node(
     return
   }
   self.batch_nodes_patched.val += 1
+  if key == "testid" || prop is TestId(_) {
+    self.unindex_node_current_testid(live)
+  }
   match prop {
     Sticky(next_sticky) => {
       let was_sticky = live.props.get("sticky") is Some(Sticky(true))
@@ -2975,6 +3176,10 @@ pub fn[Node] UiHostSession::set_prop_on_node(
           None => ()
         }
       }
+    }
+    TestId(tid) => {
+      live.props[key] = prop
+      self.index_node_testid(live, tid)
     }
     _ => live.props[key] = prop
   }
@@ -2998,18 +3203,23 @@ pub fn[Node] UiHostSession::set_prop_on_node(
   match prop {
     ClassName(s) => {
       live.class_name = s
-      update_node_vp_dep(self.style_state, live, classify_class_viewport_dep(s))
-      mark_node_style_dirty(live)
-      self.style_state.dirty = true
+      match self.style_driver {
+        Some(sd) => {
+          (sd.on_class_changed)(live, s)
+          mark_node_style_dirty(live)
+          (sd.mark_dirty)()
+        }
+        None => ()
+      }
     }
     Chrome(m) => {
       live.chrome_override = Some(m)
       mark_node_style_dirty(live)
-      self.style_state.dirty = true
+      self.mark_style_dirty()
     }
     Disabled(true) => {
       mark_node_style_dirty(live)
-      self.style_state.dirty = true
+      self.mark_style_dirty()
       // B-P1-06: disabling a node mid-press must immediately cancel active press
       // and emit `PressOut` so press state cannot stay stuck.
       let was_active_pressed = match self.active_pressed.val {
@@ -3044,7 +3254,7 @@ pub fn[Node] UiHostSession::set_prop_on_node(
           Str(s) => {
             live.theme_scope = if s.is_empty() { None } else { Some(s) }
             mark_node_style_dirty(live)
-            self.style_state.dirty = true
+            self.mark_style_dirty()
           }
           _ => ()
         }
@@ -3053,18 +3263,18 @@ pub fn[Node] UiHostSession::set_prop_on_node(
           Str(s) => {
             live.data_state = s
             mark_node_style_dirty(live)
-            self.style_state.dirty = true
+            self.mark_style_dirty()
           }
           _ => ()
         }
       } else if ck.has_prefix("__motion") || ck == "__rich_runs" {
         mark_node_style_dirty(live)
-        self.style_state.dirty = true
+        self.mark_style_dirty()
       }
     _ =>
       if is_style_trigger_prop(key) {
         mark_node_style_dirty(live)
-        self.style_state.dirty = true
+        self.mark_style_dirty()
       }
   }
   if self.is_controlled_prop(live.kind, key) {
@@ -3104,7 +3314,7 @@ pub fn[Node] UiHostSession::set_prop_on_node(
   let is_style_only_meta = match prop {
     CustomProp(ck, _) =>
       !(live.kind is Custom(_)) &&
-      (ck == "theme_scope" || ck == "data_state" || ck.has_prefix("__motion"))
+      (ck == "theme_scope" || ck.has_prefix("__motion"))
     _ => false
   }
   if live.host_view_alive && !is_style_only_meta {
@@ -3194,6 +3404,9 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
       }
     }
   }
+  if key == "testid" {
+    self.unindex_node_current_testid(live)
+  }
   live.props.remove(key)
   let raw_key = if key.has_prefix("custom:") {
     key[7:].to_owned()
@@ -3207,27 +3420,32 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
   let cleared_anim = self.clear_animated_override(live, key)
   if key == "class" {
     live.class_name = ""
-    update_node_vp_dep(self.style_state, live, VP_DEP_NONE)
-    mark_node_style_dirty(live)
-    self.style_state.dirty = true
+    match self.style_driver {
+      Some(sd) => {
+        (sd.clear_node_vp_dep)(live)
+        mark_node_style_dirty(live)
+        (sd.mark_dirty)()
+      }
+      None => ()
+    }
   } else if key == "chrome" {
     live.chrome_override = None
     mark_node_style_dirty(live)
-    self.style_state.dirty = true
+    self.mark_style_dirty()
   } else if key == "custom:theme_scope" {
     live.theme_scope = None
     mark_node_style_dirty(live)
-    self.style_state.dirty = true
+    self.mark_style_dirty()
   } else if key == "custom:data_state" {
     live.data_state = ""
     mark_node_style_dirty(live)
-    self.style_state.dirty = true
+    self.mark_style_dirty()
   } else if cleared_anim ||
     is_style_trigger_prop(key) ||
     raw_key.has_prefix("__motion") ||
     raw_key == "__rich_runs" {
     mark_node_style_dirty(live)
-    self.style_state.dirty = true
+    self.mark_style_dirty()
   }
   if self.is_controlled_prop(live.kind, key) {
     live.has_controlled_prop = self.has_any_controlled_prop(live)
@@ -3259,8 +3477,12 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
         None => ()
       }
     }
-    None =>
-      match @UiHostCore.default_reset_prop(raw_key) {
+    None => {
+      let reset_opt = match @UiHostCore.default_reset_prop(key) {
+        Some(rp) => Some(rp)
+        None => @UiHostCore.default_reset_prop(raw_key)
+      }
+      match reset_opt {
         Some(reset_prop) => {
           if live.host_view_alive {
             (self.host.set_prop)(live.node, reset_prop)
@@ -3284,6 +3506,7 @@ pub fn[Node] UiHostSession::remove_prop_on_node(
             None => ()
           }
       }
+    }
   }
 }
 
@@ -3417,7 +3640,7 @@ pub fn[Node] UiHostSession::blur_host_node(
     if self.has_focus_within_tracked() {
       mark_ancestors_style_dirty(live)
     }
-    self.style_state.dirty = true
+    self.mark_style_dirty()
   }
 }
 
@@ -3449,8 +3672,13 @@ pub fn[Node] UiHostSession::set_design_system(
   self : UiHostSession[Node],
   design : @TailwindTokens.DesignSystemSpec,
 ) -> Unit {
-  self.style_state.engine.set_design(design)
-  self.restyle_and_commit()
+  match self.style_driver {
+    Some(sd) => {
+      (sd.set_design)(design)
+      self.restyle_and_commit()
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -3461,18 +3689,13 @@ pub fn[Node] UiHostSession::set_scoped_design_system(
   design : @TailwindTokens.DesignSystemSpec,
   dark? : Bool,
 ) -> Unit {
-  match self.style_state.scoped_engines.get(scope) {
-    Some((eng, _)) => {
-      eng.set_design(design)
-      self.style_state.scoped_engines[scope] = (eng, dark)
+  match self.style_driver {
+    Some(sd) => {
+      (sd.set_scoped_design)(scope, design, dark)
+      self.restyle_and_commit()
     }
-    None =>
-      self.style_state.scoped_engines[scope] = (
-        @FabricStyle.StyleEngine::new(design~),
-        dark,
-      )
+    None => ()
   }
-  self.restyle_and_commit()
 }
 
 ///|
@@ -3481,8 +3704,23 @@ pub fn[Node] UiHostSession::set_dark_mode(
   self : UiHostSession[Node],
   dark : Bool,
 ) -> Unit {
-  if self.style_state.dark != dark {
-    self.style_state.dark = dark
+  if self.dark_val != dark {
+    self.dark_val = dark
+    match self.style_driver {
+      Some(sd) => (sd.set_dark)(dark)
+      None => ()
+    }
+    ignore(
+      (self.host.run_host_effect)(
+        "__dark_mode",
+        None,
+        if dark {
+          "1"
+        } else {
+          "0"
+        },
+      ),
+    )
     self.restyle_and_commit()
   }
 }
@@ -3493,8 +3731,12 @@ pub fn[Node] UiHostSession::set_window_active(
   self : UiHostSession[Node],
   active : Bool,
 ) -> Unit {
-  if self.style_state.window_active != active {
-    self.style_state.window_active = active
+  if self.window_active_val != active {
+    self.window_active_val = active
+    match self.style_driver {
+      Some(sd) => (sd.set_window_active)(active)
+      None => ()
+    }
     self.restyle_and_commit()
   }
 }
@@ -3505,8 +3747,12 @@ pub fn[Node] UiHostSession::set_reduce_motion(
   self : UiHostSession[Node],
   reduce : Bool,
 ) -> Unit {
-  if self.style_state.reduce_motion != reduce {
-    self.style_state.reduce_motion = reduce
+  if self.reduce_motion_val != reduce {
+    self.reduce_motion_val = reduce
+    match self.style_driver {
+      Some(sd) => (sd.set_reduce_motion)(reduce)
+      None => ()
+    }
     self.restyle_and_commit()
   }
 }
@@ -3517,8 +3763,12 @@ pub fn[Node] UiHostSession::set_rtl(
   self : UiHostSession[Node],
   rtl : Bool,
 ) -> Unit {
-  if self.style_state.rtl != rtl {
-    self.style_state.rtl = rtl
+  if self.rtl_val != rtl {
+    self.rtl_val = rtl
+    match self.style_driver {
+      Some(sd) => (sd.set_rtl)(rtl)
+      None => ()
+    }
     self.restyle_and_commit()
   }
 }
@@ -3530,8 +3780,12 @@ pub fn[Node] UiHostSession::set_safe_area(
   insets : @UiHostCore.Insets,
 ) -> Unit {
   let next = clamp_safe_area_insets(insets)
-  if self.style_state.safe_area != next {
-    self.style_state.safe_area = next
+  if self.safe_area_val != next {
+    self.safe_area_val = next
+    match self.style_driver {
+      Some(sd) => (sd.set_safe_area)(next)
+      None => ()
+    }
     self.restyle_and_commit()
   }
 }
@@ -3954,7 +4208,8 @@ fn[Node] UiHostSession::install_system_view_fallback(
   self : UiHostSession[Node],
   name : String,
 ) -> Bool {
-  match system_view_fallback_spec(self.host, name) {
+  let paint_swatch = self.style_driver.map(fn(sd) { sd.paint_color_swatch })
+  match make_system_view_fallback_spec(self.host, name, paint_swatch?) {
     Some(spec) => {
       self.host.custom_views[name] = spec
       self.fallback_views[name] = spec
@@ -4390,11 +4645,10 @@ pub fn[Node] UiHostSession::set_display_mode(
     (_, Suspended) => self.prev_frame_ts.val = None
     (_, Hidden) => {
       self.prev_frame_ts.val = None
-      self.style_state.transitions.clear()
-      self.style_state.pending_visual_applies.clear()
-      self.style_state.pending_motion_visuals.clear()
-      self.style_state.z_dirty_parents.clear()
-      self.style_state.focus_within_tracked_count = 0
+      match self.style_driver {
+        Some(sd) => (sd.clear_transient_state)()
+        None => ()
+      }
       match self.active_focused.val {
         Some(f) if !f.disposed => {
           f.focused = false
@@ -4415,8 +4669,12 @@ pub fn[Node] UiHostSession::set_display_mode(
       (self.host.commit)()
     }
     (Suspended, Visible) => {
+      let style_dirty = match self.style_driver {
+        Some(sd) => (sd.is_dirty)()
+        None => false
+      }
       if self.needs_resume_flush ||
-        self.style_state.dirty ||
+        style_dirty ||
         self.root_live.descendant_style_dirty ||
         self.root_live.descendant_layout_dirty {
         self.needs_resume_flush = false
@@ -4428,7 +4686,7 @@ pub fn[Node] UiHostSession::set_display_mode(
     }
     (Hidden, Visible) => {
       self.rematerialize_os_views()
-      mark_full_style_dirty(self.style_state)
+      self.mark_full_style_dirty_if_styled()
       match self.layout_driver {
         Some(d) => {
           (d.mark_children_dirty)()
@@ -4454,6 +4712,7 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     return
   }
   self.disposed.val = true
+  self.by_testid.clear()
   if self.anim_registry_pushed {
     self.anim_registry_pushed = false
     @UiHostCore.remove_active_anim_registry(self.anim_registry)
@@ -4464,13 +4723,10 @@ pub fn[Node] UiHostSession::dispose(self : UiHostSession[Node]) -> Unit {
     unsub()
   }
   self.device_unsubs.clear()
-  self.style_state.transitions.clear()
-  self.style_state.animated_overrides.clear()
-  self.style_state.pending_visual_applies.clear()
-  self.style_state.pending_motion_visuals.clear()
-  self.style_state.pending_motion_keyframes.clear()
-  self.style_state.z_dirty_parents.clear()
-  self.style_state.focus_within_tracked_count = 0
+  match self.style_driver {
+    Some(sd) => (sd.clear_dispose_state)()
+    None => ()
+  }
   // B-P0-09: blur and clear all active interaction pointers before teardown.
   match self.active_focused.val {
     Some(f) if !f.disposed => {
@@ -4599,7 +4855,7 @@ pub fn[Node] UiHostSession::focused_node_id(
 ///|
 /// Return whether this session is currently styled in dark mode.
 pub fn[Node] UiHostSession::is_dark_mode(self : UiHostSession[Node]) -> Bool {
-  self.style_state.dark
+  self.dark_val
 }
 
 ///|
@@ -4658,7 +4914,7 @@ pub fn[Node] UiHostSession::resolved_visual_colors(
     chain.push(node)
     cur = node.parent
   }
-  let mut bg = if self.style_state.dark {
+  let mut bg = if self.dark_val {
     @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
   } else {
     @TailwindTokens.RgbaColor::rgba(255, 255, 255, a=255)
@@ -4672,7 +4928,7 @@ pub fn[Node] UiHostSession::resolved_visual_colors(
     }
     i -= 1
   }
-  let default_fg = if self.style_state.dark {
+  let default_fg = if self.dark_val {
     @TailwindTokens.RgbaColor::rgba(245, 245, 245, a=255)
   } else {
     @TailwindTokens.RgbaColor::rgba(17, 17, 17, a=255)
@@ -4745,7 +5001,7 @@ pub fn[Node] UiHostSession::animate_frame_imperative(
   to_rect : @Taffy.Rect,
   transition : @UiHostCore.AnimTransition,
 ) -> Bool {
-  if self.disposed.val || self.style_state.reduce_motion {
+  if self.disposed.val || self.reduce_motion_val {
     return false
   }
   guard self.nodes_by_id.get(node_id) is Some(live) else { return false }

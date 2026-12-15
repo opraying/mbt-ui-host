@@ -5,9 +5,17 @@ fn GtkSurface::create_node(
 ) -> Int32 {
   let id = self.next_id
   self.next_id += 1
+  let kind = kind.native_fallback_kind()
   let widget : GtkWidgetKind = match kind {
-    Root | VStack | HStack | ZStack | Grid | Spacer | Custom(_) =>
-      WFixed(@Gtk.Fixed::new())
+    Root
+    | VStack
+    | HStack
+    | ZStack
+    | Grid
+    | Spacer
+    | Form
+    | Landmark(_)
+    | Custom(_) => WFixed(@Gtk.Fixed::new())
     Scroll => {
       let sw = @Gtk.ScrolledWindow::new()
       sw.set_policy(@Gtk.PolicyType::Never, @Gtk.PolicyType::Automatic)
@@ -26,7 +34,7 @@ fn GtkSurface::create_node(
       pop.set_parent(btn)
       WPopover(btn, pop, inner)
     }
-    Label => {
+    Label | Heading(_) => {
       let lbl = @Gtk.Label::new("")
       lbl.set_xalign(0.0F)
       lbl.set_wrap(false)
@@ -63,7 +71,7 @@ fn GtkSurface::create_node(
       btn.add_css_class("uin-button")
       WButton(btn)
     }
-    RowButton => {
+    RowButton | Link => {
       let btn = @Gtk.Button::new()
       btn.set_has_frame(false)
       btn.add_css_class("uin-row-button")

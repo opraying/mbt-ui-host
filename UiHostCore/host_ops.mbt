@@ -411,7 +411,12 @@ pub fn default_reset_prop(key : String) -> HostProp? {
       Some(CustomProp("__matched_geometry", Str("")))
     "custom:__matched_transition" =>
       Some(CustomProp("__matched_transition", Str("")))
-    _ => None
+    _ =>
+      if map_custom_html_attr(key) is Some(attr_name) {
+        Some(CustomProp(attr_name, Str("")))
+      } else {
+        None
+      }
   }
 }
 
@@ -564,7 +569,12 @@ pub fn decode_host_prop(name : String, val : HostPropValue) -> HostProp? {
     ("drag_cursor", Str(s)) => Some(CustomProp("drag_cursor", Str(s)))
     ("zoom_enabled", Bool(b)) => Some(CustomProp("zoom_enabled", Bool(b)))
     (k, v) if k.has_prefix("__") => Some(CustomProp(k, v))
-    _ => None
+    (k, v) =>
+      if map_custom_html_attr(k) is Some(attr_name) {
+        Some(CustomProp(attr_name, v))
+      } else {
+        None
+      }
   }
 }
 

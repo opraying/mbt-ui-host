@@ -6,6 +6,10 @@ fn DomNativeSurface::run_host_effect(
   arg : String,
 ) -> String {
   match kind {
+    "__dark_mode" => {
+      self.set_dark_mode(arg == "1")
+      "ok"
+    }
     "copy_clipboard" => {
       let nav = @JsRuntime.global_this().get_prop("navigator")
       if !@JsRuntime.is_nullish(nav) {

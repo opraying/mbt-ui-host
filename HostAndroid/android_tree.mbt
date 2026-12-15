@@ -34,8 +34,17 @@ fn AndroidSurface::create_node(
     let id = self.next_id
     self.next_id += 1
     let act = self.activity
+    let kind = kind.native_fallback_kind()
     let node = match kind {
-      Root | VStack | HStack | ZStack | Grid | Spacer | Custom(_) => {
+      Root
+      | VStack
+      | HStack
+      | ZStack
+      | Grid
+      | Spacer
+      | Form
+      | Landmark(_)
+      | Custom(_) => {
         let fl = @AndroidWidget.FrameLayout::new(act)
         new_android_node(AFrame(fl))
       }
@@ -133,7 +142,7 @@ fn AndroidSurface::create_node(
         }
         n
       }
-      Label | Paragraph | Icon => {
+      Label | Paragraph | Heading(_) | Icon => {
         let tv = @AndroidWidget.TextView::new(act)
         let is_icon = kind == Icon
         let n = new_android_node(AText(tv, is_icon))
@@ -179,7 +188,7 @@ fn AndroidSurface::create_node(
         }
         n
       }
-      RowButton => {
+      RowButton | Link => {
         let fl = @AndroidWidget.FrameLayout::new(act)
         fl.as_view().set_clickable(true)
         let n = new_android_node(ARowButton(fl))
