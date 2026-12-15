@@ -445,6 +445,7 @@ fn[Node] detach_layout_node(
   live.last_scroll_inner_w = -1.0
   live.last_scroll_inner_h = -1.0
   live.last_scroll_safe_insets = None
+  live.last_scroll_scale = 0.0
   live.last_popover_size = None
   clear_leaf_measure_cache(live)
   live.leaf_baseline_cache = None
@@ -1925,6 +1926,25 @@ fn[Node] apply_scroll_sticky_headers(
 }
 
 ///|
+fn[Node] subtree_has_open_popover(live : HostNode[Node]) -> Bool {
+  for child in live.children {
+    if child.disposed {
+      continue
+    }
+    if child.kind == Popover {
+      if child.props.get("open") is Some(Open(true)) {
+        return true
+      }
+      continue
+    }
+    if !child.children.is_empty() && subtree_has_open_popover(child) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn[Node] layout_scroll_subpass(
   host : @UiHostCore.HostOps[Node],
   engine : LayoutEngine[Node],
@@ -1971,11 +1991,13 @@ fn[Node] layout_scroll_subpass(
       let safe_ok = !use_safe ||
         live.last_scroll_safe_insets == Some(safe_insets)
       if dep_axis_same &&
+        scale == live.last_scroll_scale &&
         !origin_shifted &&
         !sub_stale &&
         !had_desc_dirty &&
         live.last_scroll_size is Some(_) &&
-        safe_ok {
+        safe_ok &&
+        !subtree_has_open_popover(live) {
         live.last_scroll_inner_w = inner_w
         live.last_scroll_inner_h = inner_h
         if live.sticky_child_count > 0 {
@@ -2083,6 +2105,7 @@ fn[Node] layout_scroll_subpass(
       let doc_h = sanitize_frame_size(inner_h.max(sub_box.height))
       live.last_scroll_inner_w = inner_w
       live.last_scroll_inner_h = inner_h
+      live.last_scroll_scale = scale
       live.last_scroll_safe_insets = if use_safe {
         Some(safe_insets)
       } else {
@@ -2328,6 +2351,7 @@ fn[Node] run_layout_pass(
     engine.tree.cache_clear(engine.root_id)
     engine.root_style_initialized = true
     if force || safe_changed || scale_changed || engine.caches_poisoned {
+      let clear_leaves = scale_changed || engine.caches_poisoned
       engine.caches_poisoned = false
       for slot in engine.node_by_layout.slots {
         match slot {
@@ -2339,6 +2363,12 @@ fn[Node] run_layout_pass(
               }
               match live.sub_layout_id {
                 Some(sid) => engine.tree.cache_clear(sid)
+                None => ()
+              }
+            } else if clear_leaves {
+              clear_leaf_measure_cache(live)
+              match live.layout_id {
+                Some(lid) => engine.tree.cache_clear(lid)
                 None => ()
               }
             }

@@ -29,6 +29,7 @@ pub struct HostNode[Node] {
   priv mut last_scroll_inner_w : Double
   priv mut last_scroll_inner_h : Double
   priv mut last_scroll_safe_insets : @UiHostCore.Insets?
+  priv mut last_scroll_scale : Double
   mut last_popover_size : (Double, Double)?
   mut pan_recognizer : @UiHostCore.PanRecognizer?
   mut class_name : String
@@ -454,6 +455,7 @@ pub fn[Node] UiHostSession::new(
     last_scroll_inner_w: -1.0,
     last_scroll_inner_h: -1.0,
     last_scroll_safe_insets: None,
+    last_scroll_scale: 0.0,
     last_popover_size: None,
     pan_recognizer: None,
     class_name: "",
@@ -2139,6 +2141,7 @@ pub fn[Node] UiHostSession::create_host_node(
     last_scroll_inner_w: -1.0,
     last_scroll_inner_h: -1.0,
     last_scroll_safe_insets: None,
+    last_scroll_scale: 0.0,
     last_popover_size: None,
     pan_recognizer: None,
     class_name: "",
@@ -4236,6 +4239,7 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
     live.last_scroll_inner_w = -1.0
     live.last_scroll_inner_h = -1.0
     live.last_scroll_safe_insets = None
+    live.last_scroll_scale = 0.0
     live.last_popover_size = None
     live.committed_visuals = None
     live.active_keyframe_anim = None

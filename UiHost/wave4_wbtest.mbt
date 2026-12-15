@@ -602,8 +602,8 @@ test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scrol
   assert_true(measure_calls.val <= m0 + 1)
 
   // Non-dependent axis resize on fixed-width vertical Scroll (row with fixed w-60 Scroll):
-  // make Scroll flex-1 vertically so height changes when viewport height changes while width stays fixed.
-  session.set_class(fixed_scroll, "flex flex-col w-60 flex-1")
+  // make Scroll h-full so height changes when viewport height changes while width stays fixed.
+  session.set_class(fixed_scroll, "flex flex-col w-60 h-full")
   session.end_batch()
   // Height-only viewport resize on same fixed width: descendant inside Scroll skips relayout.
   vp.val = (840.0, 900.0, 2.0)
@@ -613,6 +613,19 @@ test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scrol
   session.end_batch()
   assert_eq(measure_calls.val, m_before_h)
   assert_true(scroll_size_calls.val > s_before_h)
+
+  // Scale change (2.0 -> 1.0) on fixed-width Scroll clears leaf measure cache and re-runs subpass.
+  let m_before_scale = measure_calls.val
+  let s_live = session.get_node(s_lbl).unwrap()
+  let sc_live = session.get_node(fixed_scroll).unwrap()
+  assert_eq(sc_live.last_scroll_scale, 2.0)
+  assert_true(!s_live.lm0_ew.is_nan())
+  vp.val = (840.0, 900.0, 1.0)
+  session.begin_batch()
+  session.end_batch()
+  assert_true(measure_calls.val > m_before_scale)
+  assert_eq(sc_live.last_scroll_scale, 1.0)
+  assert_eq(s_live.last_frame.unwrap().w, 240.0)
 
   session.dispose()
 }

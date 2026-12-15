@@ -82,6 +82,8 @@ priv struct AppKitNode {
   mut scroll_ancestor_id : Int32
   mut has_deferred_frame : Bool
   mut pending_deferred_frame : @Taffy.Rect?
+  mut prev_frame_y : Double
+  mut frame_pass_id : Int32
   mut image_fit : @UiHostCore.ImageFit
   mut loaded_image : @AppKit.NSImage?
   mut cover_layer : @QuartzCore.CALayer?
@@ -281,7 +283,8 @@ pub struct AppKitSurface {
   priv dirty_overflow_nodes : Array[Int32]
   priv deferred_frame_nodes : Array[Int32]
   priv mut cached_safe_insets : @UiHostCore.Insets?
-  priv mut cached_safe_custom_offset : Bool
+  priv mut cached_safe_key : (UInt64, Bool, Double, (Double, Double)?)?
+  priv mut layout_frame_pass_id : Int32
   priv mut in_live_resize : Bool
   priv mut has_pending_popovers : Bool
   priv mut closed : Bool
@@ -365,6 +368,8 @@ fn make_base_node(
     scroll_ancestor_id: -1,
     has_deferred_frame: false,
     pending_deferred_frame: None,
+    prev_frame_y: 0.0,
+    frame_pass_id: -1,
     image_fit: Contain,
     loaded_image: None,
     cover_layer: None,
@@ -560,7 +565,8 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     dirty_overflow_nodes: [],
     deferred_frame_nodes: [],
     cached_safe_insets: None,
-    cached_safe_custom_offset: false,
+    cached_safe_key: None,
+    layout_frame_pass_id: 0,
     in_live_resize: false,
     has_pending_popovers: false,
     closed: false,
@@ -635,7 +641,8 @@ pub fn AppKitSurface::new_headless(
     dirty_overflow_nodes: [],
     deferred_frame_nodes: [],
     cached_safe_insets: None,
-    cached_safe_custom_offset: false,
+    cached_safe_key: None,
+    layout_frame_pass_id: 0,
     in_live_resize: false,
     has_pending_popovers: false,
     closed: false,
@@ -1522,6 +1529,7 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
       }
       self.has_pending_popovers = still_pending
     }
+    self.layout_frame_pass_id += 1
   })
 }
 
@@ -1799,7 +1807,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.dirty_overflow_nodes.clear()
   self.deferred_frame_nodes.clear()
   self.cached_safe_insets = None
-  self.cached_safe_custom_offset = false
+  self.cached_safe_key = None
   self.in_live_resize = false
   self.active_live_scrolls = 0
   self.key_view_loop_dirty = false

@@ -126,10 +126,14 @@ fn get_attr_keys() -> AttrKeyCache {
 }
 
 ///|
-let paragraph_style_cache : Map[
-  (Int32, Bool, Int64),
-  @AppKit.NSMutableParagraphStyle,
-] = Map([])
+let paragraph_style_hot : Ref[
+  Map[(Int32, Bool, Int64), @AppKit.NSMutableParagraphStyle],
+] = { val: Map([]), }
+
+///|
+let paragraph_style_warm : Ref[
+  Map[(Int32, Bool, Int64), @AppKit.NSMutableParagraphStyle],
+] = { val: Map([]), }
 
 ///|
 let cached_ns_number_one : Ref[@Foundation.NSObject?] = { val: None, }
@@ -164,10 +168,20 @@ fn color_token_key(color : @UiHostCore.ColorToken) -> Int64 {
 }
 
 ///|
-let plain_label_attrs_cache : Map[
-  (AppKitFontKey, Int32, Bool, Int64, Int64, Int32, Int64),
-  @Foundation.NSDictionary,
-] = Map([])
+let plain_label_attrs_hot : Ref[
+  Map[
+    (AppKitFontKey, Int32, Bool, Int64, Int64, Int32, Int64),
+    @Foundation.NSDictionary,
+  ],
+] = { val: Map([]), }
+
+///|
+let plain_label_attrs_warm : Ref[
+  Map[
+    (AppKitFontKey, Int32, Bool, Int64, Int64, Int32, Int64),
+    @Foundation.NSDictionary,
+  ],
+] = { val: Map([]), }
 
 ///|
 fn text_align_code(align : @AppKit.NSTextAlignment) -> Int32 {
@@ -190,26 +204,43 @@ fn get_cached_paragraph_style(
   lh : Double,
 ) -> @AppKit.NSMutableParagraphStyle {
   let key = (align_code, single, lh.reinterpret_as_int64())
-  match paragraph_style_cache.get(key) {
+  let hot = paragraph_style_hot.val
+  match hot.get(key) {
     Some(ps) => ps
     None => {
-      if paragraph_style_cache.length() >= 128 {
-        paragraph_style_cache.clear()
+      let warm = paragraph_style_warm.val
+      match warm.get(key) {
+        Some(ps) => {
+          if hot.length() >= 128 {
+            warm.clear()
+            paragraph_style_warm.val = hot
+            paragraph_style_hot.val = warm
+          }
+          paragraph_style_hot.val[key] = ps
+          ps
+        }
+        None => {
+          if hot.length() >= 128 {
+            warm.clear()
+            paragraph_style_warm.val = hot
+            paragraph_style_hot.val = warm
+          }
+          let break_mode = if single {
+            @AppKit.NSLineBreakMode::by_truncating_tail()
+          } else {
+            @AppKit.NSLineBreakMode::by_word_wrapping()
+          }
+          let ps = @AppKit.NSMutableParagraphStyle::new()
+          ps.set_alignment(align)
+          ps.set_line_break_mode(break_mode)
+          if lh > 0.0 {
+            ps.set_minimum_line_height(lh)
+            ps.set_maximum_line_height(lh)
+          }
+          paragraph_style_hot.val[key] = ps
+          ps
+        }
       }
-      let break_mode = if single {
-        @AppKit.NSLineBreakMode::by_truncating_tail()
-      } else {
-        @AppKit.NSLineBreakMode::by_word_wrapping()
-      }
-      let ps = @AppKit.NSMutableParagraphStyle::new()
-      ps.set_alignment(align)
-      ps.set_line_break_mode(break_mode)
-      if lh > 0.0 {
-        ps.set_minimum_line_height(lh)
-        ps.set_maximum_line_height(lh)
-      }
-      paragraph_style_cache[key] = ps
-      ps
     }
   }
 }
@@ -427,51 +458,70 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
         node.text_decoration,
         node.label_color_key,
       )
-      match plain_label_attrs_cache.get(dict_key) {
+      let hot = plain_label_attrs_hot.val
+      match hot.get(dict_key) {
         Some(cached) => cached
         None => {
-          if plain_label_attrs_cache.length() >= 512 {
-            plain_label_attrs_cache.clear()
-          }
-          let keys : Array[@Foundation.NSObject] = [
-            ak.font,
-            ak.paragraph_style,
-            ak.foreground_color,
-          ]
-          let vals : Array[@Foundation.NSObject] = [
-            font.as_nsobject(),
-            ps.as_nsobject(),
-            (match node.label_color {
-              Some(c) => c
-              None => @AppKit.NSColor::label_color()
-            }).as_nsobject(),
-          ]
-          if lh > 0.0 {
-            let off = (lh - appkit_font_natural_line_height(font)) / 2.0
-            if off != 0.0 {
-              keys.push(ak.baseline_offset)
-              vals.push(
-                @Foundation.NSNumber::number_with_double(off).as_nsobject(),
-              )
+          let warm = plain_label_attrs_warm.val
+          match warm.get(dict_key) {
+            Some(cached) => {
+              if hot.length() >= 512 {
+                warm.clear()
+                plain_label_attrs_warm.val = hot
+                plain_label_attrs_hot.val = warm
+              }
+              plain_label_attrs_hot.val[dict_key] = cached
+              cached
+            }
+            None => {
+              if hot.length() >= 512 {
+                warm.clear()
+                plain_label_attrs_warm.val = hot
+                plain_label_attrs_hot.val = warm
+              }
+              let keys : Array[@Foundation.NSObject] = [
+                ak.font,
+                ak.paragraph_style,
+                ak.foreground_color,
+              ]
+              let vals : Array[@Foundation.NSObject] = [
+                font.as_nsobject(),
+                ps.as_nsobject(),
+                (match node.label_color {
+                  Some(c) => c
+                  None => @AppKit.NSColor::label_color()
+                }).as_nsobject(),
+              ]
+              if lh > 0.0 {
+                let off = (lh - appkit_font_natural_line_height(font)) / 2.0
+                if off != 0.0 {
+                  keys.push(ak.baseline_offset)
+                  vals.push(
+                    @Foundation.NSNumber::number_with_double(off).as_nsobject(),
+                  )
+                }
+              }
+              if node.text_letter_spacing != 0.0 {
+                keys.push(ak.kern)
+                vals.push(
+                  @Foundation.NSNumber::number_with_double(
+                    node.text_letter_spacing,
+                  ).as_nsobject(),
+                )
+              }
+              if node.text_decoration == 1 || node.text_decoration == 4 {
+                keys.push(ak.underline)
+                vals.push(get_ns_number_one())
+              }
+              if node.text_decoration == 2 || node.text_decoration == 4 {
+                keys.push(ak.strikethrough)
+                vals.push(get_ns_number_one())
+              }
+              let built = @Foundation.NSDictionary::from_objects(keys, vals)
+              plain_label_attrs_hot.val[dict_key] = built
+              built
             }
           }
-          if node.text_letter_spacing != 0.0 {
-            keys.push(ak.kern)
-            vals.push(
-              @Foundation.NSNumber::number_with_double(node.text_letter_spacing).as_nsobject(),
-            )
-          }
-          if node.text_decoration == 1 || node.text_decoration == 4 {
-            keys.push(ak.underline)
-            vals.push(get_ns_number_one())
-          }
-          if node.text_decoration == 2 || node.text_decoration == 4 {
-            keys.push(ak.strikethrough)
-            vals.push(get_ns_number_one())
-          }
-          let built = @Foundation.NSDictionary::from_objects(keys, vals)
-          plain_label_attrs_cache[dict_key] = built
-          built
         }
       }
     } else {
@@ -592,6 +642,7 @@ fn upgrade_label_to_field(node : AppKitNode) -> Unit {
   )
   node.view.add_subview(tf.as_nsview())
   node.field = Some(tf)
+  node.cached_layer = None
   node.label_attr = None
   sync_label_text(node)
   flush_label_text(node)

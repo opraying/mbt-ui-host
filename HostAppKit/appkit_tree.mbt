@@ -221,8 +221,8 @@ fn AppKitSurface::create_node(
       let applying = base.applying
       base.subs.push(
         sv.on_did_scroll(fn(s) {
+          self.flush_deferred_frames()
           if !applying.val {
-            self.flush_deferred_frames()
             self.clear_pending_scroll_for(id)
             cancel_all_interactive_presses()
             let b = s.content_view().as_nsview().bounds()
@@ -1092,6 +1092,8 @@ fn AppKitSurface::destroy_node_inner(
   node.overflow_dirty = false
   node.has_deferred_frame = false
   node.pending_deferred_frame = None
+  node.prev_frame_y = 0.0
+  node.frame_pass_id = -1
   if node.user_scrolling && self.active_live_scrolls > 0 {
     self.active_live_scrolls -= 1
     node.user_scrolling = false
@@ -1303,6 +1305,8 @@ fn AppKitSurface::prepare_for_recycle(
   node.overflow_dirty = false
   node.has_deferred_frame = false
   node.pending_deferred_frame = None
+  node.prev_frame_y = 0.0
+  node.frame_pass_id = -1
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }

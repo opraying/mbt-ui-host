@@ -193,6 +193,7 @@ fn ensure_clip_container(node : AppKitNode) -> @AppKit.NSView {
         cc.add_subview(v)
       }
       node.clip_container = Some(cc)
+      node.cached_layer = None
       cc
     }
   }
@@ -202,6 +203,7 @@ fn ensure_clip_container(node : AppKitNode) -> @AppKit.NSView {
 fn teardown_clip_container(node : AppKitNode) -> Unit {
   guard node.clip_container is Some(cc) else { return }
   node.clip_container = None
+  node.cached_layer = None
   let host = node.content_view
   let subs = cc.subviews()
   let to_move : Array[@AppKit.NSView] = []
@@ -695,31 +697,55 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
 ///|
 
 ///|
-let nscolor_rgba_cache : Map[UInt32, @AppKit.NSColor] = Map([])
+let nscolor_rgba_hot : Ref[Map[UInt32, @AppKit.NSColor]] = { val: Map([]), }
 
 ///|
-let cgcolor_rgba_cache : Map[
-  UInt32,
-  @Objc2Runtime.CFRetained[@CoreGraphics.CGColor],
-] = Map([])
+let nscolor_rgba_warm : Ref[Map[UInt32, @AppKit.NSColor]] = { val: Map([]), }
+
+///|
+let cgcolor_rgba_hot : Ref[
+  Map[UInt32, @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]],
+] = { val: Map([]), }
+
+///|
+let cgcolor_rgba_warm : Ref[
+  Map[UInt32, @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]],
+] = { val: Map([]), }
 
 ///|
 fn rgba_to_nscolor(c : @TailwindTokens.RgbaColor) -> @AppKit.NSColor {
   let u = c.to_u32()
-  match nscolor_rgba_cache.get(u) {
+  let hot = nscolor_rgba_hot.val
+  match hot.get(u) {
     Some(cached) => cached
     None => {
-      if nscolor_rgba_cache.length() >= 512 {
-        nscolor_rgba_cache.clear()
+      let warm = nscolor_rgba_warm.val
+      match warm.get(u) {
+        Some(cached) => {
+          if hot.length() >= 512 {
+            warm.clear()
+            nscolor_rgba_warm.val = hot
+            nscolor_rgba_hot.val = warm
+          }
+          nscolor_rgba_hot.val[u] = cached
+          cached
+        }
+        None => {
+          if hot.length() >= 512 {
+            warm.clear()
+            nscolor_rgba_warm.val = hot
+            nscolor_rgba_hot.val = warm
+          }
+          let built = @AppKit.NSColor::color_with_srgb_red(
+            c.r().to_double() / 255.0,
+            green=c.g().to_double() / 255.0,
+            blue=c.b().to_double() / 255.0,
+            alpha=c.a().to_double() / 255.0,
+          )
+          nscolor_rgba_hot.val[u] = built
+          built
+        }
       }
-      let built = @AppKit.NSColor::color_with_srgb_red(
-        c.r().to_double() / 255.0,
-        green=c.g().to_double() / 255.0,
-        blue=c.b().to_double() / 255.0,
-        alpha=c.a().to_double() / 255.0,
-      )
-      nscolor_rgba_cache[u] = built
-      built
     }
   }
 }
@@ -728,24 +754,41 @@ fn rgba_to_nscolor(c : @TailwindTokens.RgbaColor) -> @AppKit.NSColor {
 fn rgba_u32_to_cgcolor(
   u : UInt32,
 ) -> @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]? {
-  match cgcolor_rgba_cache.get(u) {
+  let hot = cgcolor_rgba_hot.val
+  match hot.get(u) {
     Some(cached) => Some(cached)
     None => {
-      if cgcolor_rgba_cache.length() >= 512 {
-        cgcolor_rgba_cache.clear()
+      let warm = cgcolor_rgba_warm.val
+      match warm.get(u) {
+        Some(cached) => {
+          if hot.length() >= 512 {
+            warm.clear()
+            cgcolor_rgba_warm.val = hot
+            cgcolor_rgba_hot.val = warm
+          }
+          cgcolor_rgba_hot.val[u] = cached
+          Some(cached)
+        }
+        None => {
+          if hot.length() >= 512 {
+            warm.clear()
+            cgcolor_rgba_warm.val = hot
+            cgcolor_rgba_hot.val = warm
+          }
+          let c = @TailwindTokens.RgbaColor::from_u32(u)
+          let built = @CoreGraphics.cg_color_srgb(
+            c.r().to_double() / 255.0,
+            c.g().to_double() / 255.0,
+            c.b().to_double() / 255.0,
+            c.a().to_double() / 255.0,
+          )
+          match built {
+            Some(col) => cgcolor_rgba_hot.val[u] = col
+            None => ()
+          }
+          built
+        }
       }
-      let c = @TailwindTokens.RgbaColor::from_u32(u)
-      let built = @CoreGraphics.cg_color_srgb(
-        c.r().to_double() / 255.0,
-        c.g().to_double() / 255.0,
-        c.b().to_double() / 255.0,
-        c.a().to_double() / 255.0,
-      )
-      match built {
-        Some(col) => cgcolor_rgba_cache[u] = col
-        None => ()
-      }
-      built
     }
   }
 }

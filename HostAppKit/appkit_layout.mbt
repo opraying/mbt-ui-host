@@ -47,7 +47,7 @@ fn AppKitSurface::viewport_size(
 ///|
 fn AppKitSurface::invalidate_safe_insets(self : AppKitSurface) -> Unit {
   self.cached_safe_insets = None
-  self.cached_safe_custom_offset = false
+  self.cached_safe_key = None
 }
 
 ///|
@@ -55,28 +55,43 @@ fn AppKitSurface::titlebar_safe_insets(
   self : AppKitSurface,
 ) -> @UiHostCore.Insets {
   guard self.window is Some(win) else { return @UiHostCore.Insets::zero() }
-  let custom_offset = traffic_light_baselines.contains(
-    win.as_object().raw_ptr().addr(),
+  let win_addr = win.as_object().raw_ptr().addr()
+  let custom_offset = traffic_light_baselines.contains(win_addr)
+  let custom_off = traffic_light_offsets.get(win_addr)
+  let mask = win.style_mask()
+  let is_rtl = win.window_titlebar_layout_direction() ==
+    @AppKit.NSUserInterfaceLayoutDirection::right_to_left()
+  let content_opt = win.content_view()
+  let content_w = match content_opt {
+    Some(cv) => cv.bounds().size.width
+    None => -1.0
+  }
+  let cache_key = (
+    mask.val.reinterpret_as_uint64(),
+    is_rtl,
+    if is_rtl {
+      content_w
+    } else {
+      0.0
+    },
+    custom_off,
   )
-  match self.cached_safe_insets {
-    Some(ins) if custom_offset == self.cached_safe_custom_offset => return ins
+  match (self.cached_safe_insets, self.cached_safe_key) {
+    (Some(ins), Some(prev_key)) if prev_key == cache_key => return ins
     _ => ()
   }
-  let mask = win.style_mask()
   if !mask.contains(@AppKit.NSWindowStyleMask::full_size_content_view()) ||
     mask.contains(@AppKit.NSWindowStyleMask::full_screen()) {
     let z = @UiHostCore.Insets::zero()
     self.cached_safe_insets = Some(z)
-    self.cached_safe_custom_offset = custom_offset
+    self.cached_safe_key = Some(cache_key)
     return z
   }
-  let content = match win.content_view() {
+  let content = match content_opt {
     Some(cv) => cv
     None => return @UiHostCore.Insets::make(left=76.0)
   }
-  let content_w = content.bounds().size.width
-  let is_rtl = win.window_titlebar_layout_direction() ==
-    @AppKit.NSUserInterfaceLayoutDirection::right_to_left()
+  let content_w = if content_w >= 0.0 { content_w } else { 0.0 }
   let buttons = [
     @AppKit.NSWindowButton::close_button(),
     @AppKit.NSWindowButton::miniaturize_button(),
@@ -133,7 +148,7 @@ fn AppKitSurface::titlebar_safe_insets(
   }
   if found {
     self.cached_safe_insets = Some(out)
-    self.cached_safe_custom_offset = custom_offset
+    self.cached_safe_key = Some(cache_key)
   }
   out
 }
@@ -521,18 +536,24 @@ fn AppKitSurface::can_defer_offscreen_frame(
   if sc.last_frame.h <= 0.0 {
     return false
   }
-  let mut anc_y = 0.0
+  let mut new_anc_y = 0.0
+  let mut old_anc_y = 0.0
   let mut cur_id = node.parent_id
   for _ in 0..<64 {
     if cur_id == scroll_id || cur_id <= 0 {
       break
     }
     guard self.nodes.get(cur_id) is Some(anc) else { return false }
-    let r = match anc.pending_deferred_frame {
-      Some(pr) => pr
-      None => anc.last_frame
+    if anc.has_deferred_frame {
+      return true
     }
-    anc_y = anc_y + r.y
+    new_anc_y = new_anc_y + anc.last_frame.y
+    old_anc_y = old_anc_y +
+      (if anc.frame_pass_id == self.layout_frame_pass_id {
+        anc.prev_frame_y
+      } else {
+        anc.last_frame.y
+      })
     cur_id = anc.parent_id
   }
   let scroll_y = sc.last_scroll_y
@@ -543,9 +564,9 @@ fn AppKitSurface::can_defer_offscreen_frame(
   let margin = 320.0
   let vis_top = scroll_y - margin
   let vis_bot = scroll_y + clip_h + margin
-  let old_top = anc_y + prev.y
+  let old_top = old_anc_y + prev.y
   let old_bot = old_top + prev.h
-  let new_top = anc_y + new_y
+  let new_top = new_anc_y + new_y
   let new_bot = new_top + new_h
   (old_bot < vis_top || old_top > vis_bot) &&
   (new_bot < vis_top || new_top > vis_bot)
@@ -558,20 +579,23 @@ fn AppKitSurface::flush_deferred_frames(self : AppKitSurface) -> Unit {
   }
   let pending = self.deferred_frame_nodes.copy()
   self.deferred_frame_nodes.clear()
-  for id in pending {
-    match self.nodes.get(id) {
-      Some(node) =>
-        match node.pending_deferred_frame {
-          Some(r) => {
-            node.pending_deferred_frame = None
-            node.has_deferred_frame = false
-            self.apply_frame_now(id, node, r.x, r.y, r.w, r.h)
+  @QuartzCore.CATransaction::without_actions(fn() {
+    for id in pending {
+      match self.nodes.get(id) {
+        Some(node) =>
+          match node.pending_deferred_frame {
+            Some(r) => {
+              node.pending_deferred_frame = None
+              node.has_deferred_frame = false
+              self.apply_frame_now(id, node, r.x, r.y, r.w, r.h)
+            }
+            None => node.has_deferred_frame = false
           }
-          None => node.has_deferred_frame = false
-        }
-      None => ()
+        None => ()
+      }
     }
-  }
+    self.flush_dirty_overflow_hit()
+  })
 }
 
 ///|
@@ -618,6 +642,10 @@ fn AppKitSurface::apply_frame_now(
     prev.w <= 0.0 ||
     prev.h <= 0.0
   let pos_changed = prev.x != x || prev.y != y
+  if node.frame_pass_id != self.layout_frame_pass_id {
+    node.prev_frame_y = prev.y
+    node.frame_pass_id = self.layout_frame_pass_id
+  }
   node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
   let has_transform = appkit_node_has_transform(node)
   if pos_changed || size_changed {
@@ -757,6 +785,7 @@ fn AppKitSurface::set_scroll_offset_on_node(
   x : Double,
   y : Double,
 ) -> Unit {
+  self.flush_deferred_frames()
   if node.kind != Scroll || node.user_scrolling {
     return
   }
@@ -858,6 +887,7 @@ fn AppKitSurface::reveal_node(
   node_id : Int32,
   margin : Double,
 ) -> Bool {
+  self.flush_deferred_frames()
   guard self.nodes.get(node_id) is Some(node) else { return false }
   let mut pid = node.parent_id
   for _ in 0..<256 {

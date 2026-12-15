@@ -1497,3 +1497,126 @@ test "Wave3D APPKIT-W3D-02: in_live_resize defers off-screen scroll child frame 
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave3E P0-1: in_live_resize deferred child flushes on set_scroll_offset and reveal_node, and deferred ancestor keeps child deferred" {
+  let win = make_vibrant_window(
+    title="Wave3E Deferred Flush",
+    width=420.0,
+    height=320.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+
+  session.begin_batch()
+  let scroll_id = session.create_node(Scroll)
+  session.set_prop(scroll_id, TestId("w3e-scroll"))
+  session.set_class(scroll_id, "w-[320px] h-[240px] flex flex-col")
+
+  let spacer_id = session.create_node(VStack)
+  session.set_class(spacer_id, "w-[200px] h-[900px] shrink-0")
+
+  let far_parent_id = session.create_node(VStack)
+  session.set_prop(far_parent_id, TestId("w3e-far-parent"))
+  session.set_class(far_parent_id, "w-[200px] h-[80px] shrink-0 flex flex-col")
+
+  let far_child_id = session.create_node(VStack)
+  session.set_prop(far_child_id, TestId("w3e-far-child"))
+  session.set_class(far_child_id, "w-[120px] h-[30px] shrink-0 bg-white")
+
+  session.insert_before(session.root_node().id, scroll_id)
+  session.insert_before(scroll_id, spacer_id)
+  session.insert_before(scroll_id, far_parent_id)
+  session.insert_before(far_parent_id, far_child_id)
+  session.end_batch()
+
+  let sc_hid = surface.node_by_testid("w3e-scroll").unwrap()
+  let fp_node = surface.nodes
+    .get(surface.node_by_testid("w3e-far-parent").unwrap())
+    .unwrap()
+  let fc_hid = surface.node_by_testid("w3e-far-child").unwrap()
+  let fc_node = surface.nodes.get(fc_hid).unwrap()
+
+  // Start live resize and shrink far_parent & far_child offscreen: BOTH stay deferred.
+  surface.in_live_resize = true
+  session.begin_batch()
+  session.set_class(far_parent_id, "w-[240px] h-[80px] shrink-0 flex flex-col")
+  session.set_class(far_child_id, "w-[150px] h-[30px] shrink-0 bg-white")
+  session.end_batch()
+  assert_true(fp_node.has_deferred_frame)
+  assert_true(fc_node.has_deferred_frame)
+  assert_eq(fc_node.last_frame.w, 120.0)
+
+  // Programmatic scroll via set_scroll_offset must flush deferred frames immediately.
+  surface.set_scroll_offset(sc_hid, 0.0, 200.0)
+  assert_false(fp_node.has_deferred_frame)
+  assert_false(fc_node.has_deferred_frame)
+  assert_eq(fp_node.last_frame.w, 240.0)
+  assert_eq(fc_node.last_frame.w, 150.0)
+
+  // Reset scroll to top (drain pending_scrolls via commit before next batch), defer again, then test reveal_node flushes before convertRect.
+  surface.set_scroll_offset(sc_hid, 0.0, 0.0)
+  surface.commit()
+  session.begin_batch()
+  session.set_class(far_parent_id, "w-[260px] h-[80px] shrink-0 flex flex-col")
+  session.set_class(far_child_id, "w-[170px] h-[30px] shrink-0 bg-white")
+  session.end_batch()
+  assert_true(fp_node.has_deferred_frame)
+  assert_true(fc_node.has_deferred_frame)
+  assert_true(surface.reveal_node(fc_hid, 16.0))
+  assert_false(fp_node.has_deferred_frame)
+  assert_false(fc_node.has_deferred_frame)
+  assert_eq(fc_node.last_frame.w, 170.0)
+
+  surface.in_live_resize = false
+  session.dispose()
+  surface.close()
+}
+
+///|
+test "Wave3E P1-3: sync_appkit_shadows negative-spread tiny size keeps sublayer count and reuses in-place" {
+  let win = make_vibrant_window(
+    title="Wave3E Shadow Reuse",
+    width=300.0,
+    height=200.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+
+  session.begin_batch()
+  let box_id = session.create_node(VStack)
+  session.set_prop(box_id, TestId("w3e-neg-shadow"))
+  session.set_class(
+    box_id, "w-[4px] h-[4px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.4)] bg-white/50",
+  )
+  session.insert_before(session.root_node().id, box_id)
+  session.end_batch()
+
+  let hid = surface.node_by_testid("w3e-neg-shadow").unwrap()
+  let node = surface.nodes.get(hid).unwrap()
+  assert_eq(node.outer_shadow_sublayers.length(), 1)
+  let sub0 = node.outer_shadow_sublayers[0]
+  assert_true(sub0.is_hidden())
+
+  // Growing past spread*2 shows and reuses the exact same sublayer in-place.
+  session.begin_batch()
+  session.set_class(
+    box_id, "w-[80px] h-[40px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.4)] bg-white/50",
+  )
+  session.end_batch()
+  assert_eq(node.outer_shadow_sublayers.length(), 1)
+  assert_true(physical_equal(node.outer_shadow_sublayers[0], sub0))
+  assert_false(sub0.is_hidden())
+
+  // Collapsing to zero size cleanly clears shadow layers/masks without stale state.
+  session.begin_batch()
+  session.set_class(
+    box_id, "w-[0px] h-[0px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.4)] bg-white/50",
+  )
+  session.end_batch()
+  assert_eq(node.outer_shadow_sublayers.length(), 0)
+  assert_true(node.outer_shadow_mask_layer is None)
+
+  session.dispose()
+  surface.close()
+}

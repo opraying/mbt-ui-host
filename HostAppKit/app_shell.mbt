@@ -62,8 +62,13 @@ let traffic_light_baselines : Map[
 ] = Map([])
 
 ///|
+let traffic_light_offsets : Map[Int64, (Double, Double)] = Map([])
+
+///|
 fn clear_traffic_light_baseline(window : @AppKit.NSWindow) -> Unit {
-  traffic_light_baselines.remove(window.as_object().raw_ptr().addr())
+  let key = window.as_object().raw_ptr().addr()
+  traffic_light_baselines.remove(key)
+  traffic_light_offsets.remove(key)
 }
 
 ///|
@@ -85,6 +90,7 @@ fn apply_traffic_light_offset(
     return
   }
   let key = window.as_object().raw_ptr().addr()
+  traffic_light_offsets[key] = (dx, dy)
   let (close_base, mini_base, zoom_base) = match
     traffic_light_baselines.get(key) {
     Some(base) => base

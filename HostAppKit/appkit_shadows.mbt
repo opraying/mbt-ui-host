@@ -331,7 +331,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
             eff_rad,
           ) {
           Some(p) => p.with_raw(fn(raw) { mask.set_path(Some(raw)) })
-          None => ()
+          None => mask.set_path(None)
         }
       }
       let n = node.shadows_spec.length()
@@ -354,17 +354,26 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
               Some(fl) => {
                 fl.as_calayer().set_contents_scale(scale)
                 fl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-                match
+                let solid_opt = if sw > 0.0 && sh > 0.0 {
                   rounded_rect_cg_path(
                     s.dx - s.spread,
                     s.dy * y_sign - s.spread,
                     sw,
                     sh,
                     sr,
-                  ) {
-                  Some(solid) =>
+                  )
+                } else {
+                  None
+                }
+                match solid_opt {
+                  Some(solid) => {
+                    fl.as_calayer().set_hidden(false)
                     solid.with_raw(fn(raw) { fl.set_path(Some(raw)) })
-                  None => fl.set_path(None)
+                  }
+                  None => {
+                    fl.as_calayer().set_hidden(true)
+                    fl.set_path(None)
+                  }
                 }
               }
               None => ()
@@ -373,10 +382,20 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
             let sl = node.outer_shadow_sublayers[slot]
             sl.set_contents_scale(scale)
             sl.set_frame_rect(0.0, 0.0, fw, fh)
-            match rounded_rect_cg_path(-s.spread, -s.spread, sw, sh, sr) {
-              Some(path) =>
+            let path_opt = if sw > 0.0 && sh > 0.0 {
+              rounded_rect_cg_path(-s.spread, -s.spread, sw, sh, sr)
+            } else {
+              None
+            }
+            match path_opt {
+              Some(path) => {
+                sl.set_hidden(false)
                 path.with_raw(fn(raw) { sl.set_shadow_path(Some(raw)) })
-              None => sl.set_shadow_path(None)
+              }
+              None => {
+                sl.set_hidden(true)
+                sl.set_shadow_path(None)
+              }
             }
           }
           slot += 1
@@ -396,32 +415,38 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
           } else {
             0.0
           }
-          guard rounded_rect_cg_path(-s.spread, -s.spread, sw, sh, sr)
-            is Some(path) else {
-            continue
-          }
           let c = @TailwindTokens.RgbaColor::from_u32(s.color)
           if s.blur <= 0.0 {
-            guard rounded_rect_cg_path(
+            let fl = @QuartzCore.CAShapeLayer::layer()
+            let fl_base = fl.as_calayer()
+            configure_decoration_layer(fl_base, scale)
+            fl_base.set_frame_rect(0.0, 0.0, fw, fh)
+            let solid_opt = if sw > 0.0 && sh > 0.0 {
+              rounded_rect_cg_path(
                 s.dx - s.spread,
                 s.dy * y_sign - s.spread,
                 sw,
                 sh,
                 sr,
               )
-              is Some(solid) else {
-              continue
+            } else {
+              None
             }
-            let fl = @QuartzCore.CAShapeLayer::layer()
-            configure_decoration_layer(fl.as_calayer(), scale)
-            fl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-            solid.with_raw(fn(raw) { fl.set_path(Some(raw)) })
+            match solid_opt {
+              Some(solid) => {
+                fl_base.set_hidden(false)
+                solid.with_raw(fn(raw) { fl.set_path(Some(raw)) })
+              }
+              None => {
+                fl_base.set_hidden(true)
+                fl.set_path(None)
+              }
+            }
             match rgba_u32_to_cgcolor(s.color) {
               Some(col) =>
                 col.with_raw(fn(raw) { fl.set_fill_color(Some(raw)) })
               None => ()
             }
-            let fl_base = fl.as_calayer()
             host.add_sublayer(fl_base)
             node.outer_shadow_sublayers.push(fl_base)
             node.outer_shadow_shape_layers.push(Some(fl))
@@ -440,7 +465,21 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
             offset_y=s.dy * y_sign,
             radius=(s.blur * 0.5).max(0.0),
           )
-          path.with_raw(fn(raw) { sl.set_shadow_path(Some(raw)) })
+          let path_opt = if sw > 0.0 && sh > 0.0 {
+            rounded_rect_cg_path(-s.spread, -s.spread, sw, sh, sr)
+          } else {
+            None
+          }
+          match path_opt {
+            Some(path) => {
+              sl.set_hidden(false)
+              path.with_raw(fn(raw) { sl.set_shadow_path(Some(raw)) })
+            }
+            None => {
+              sl.set_hidden(true)
+              sl.set_shadow_path(None)
+            }
+          }
           host.add_sublayer(sl)
           node.outer_shadow_sublayers.push(sl)
           node.outer_shadow_shape_layers.push(None)
