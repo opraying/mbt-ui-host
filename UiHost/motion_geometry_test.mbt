@@ -370,3 +370,57 @@ test "scroll container offsets presentation_frame_of and cross-container matched
   assert_eq(matched[0].2.y, 0.0)
   session.dispose()
 }
+
+///|
+test "Wave5C [P0-2/P2-3]: per-node __motion_transition survives Hidden -> Visible display_mode toggle" {
+  let mock = @HostTesting.MockNativeHost::new(
+    viewport_w=400.0,
+    viewport_h=300.0,
+  )
+  let anim_calls : Array[(Int32, @Taffy.Rect, @Taffy.Rect)] = []
+  mock.set_motion_ops(
+    Some(
+      @UiHostCore.HostMotionOps::make(
+        animate_frame=fn(node, from_rect, to_rect, _tr) {
+          anim_calls.push((node, from_rect, to_rect))
+        },
+        animate_visuals=fn(_n, _prev, _next, _patch, _tr) { () },
+        presentation_frame=fn(node) { mock.frame_of(node) },
+      ),
+    ),
+  )
+  let session = @UiHost.UiHostSession::new(mock.host_ops())
+
+  session.begin_batch()
+  let root_col = session.create_node(VStack)
+  let box = session.create_node(VStack)
+  session.set_prop(box, Width(80.0))
+  session.set_prop(box, Height(32.0))
+  session.set_prop(
+    box,
+    CustomProp(
+      "__motion_transition",
+      Str(@UiHostCore.anim_timing(duration_ms=200.0, easing=EaseOut).encode()),
+    ),
+  )
+  session.insert_before(session.root_node().id, root_col)
+  session.insert_before(root_col, box)
+  session.end_batch()
+  session.flush()
+
+  // Toggle Hidden -> Visible and verify layout transition still fires on frame change.
+  session.set_display_mode(Hidden)
+  session.set_display_mode(Visible)
+  anim_calls.clear()
+  session.begin_batch()
+  session.set_prop(box, Width(160.0))
+  session.end_batch()
+  session.flush()
+
+  let box_host = session.host_node_of(box).unwrap()
+  let fired = anim_calls.filter(fn(c) { c.0 == box_host })
+  assert_eq(fired.length(), 1)
+  assert_eq(fired[0].1.w, 80.0)
+  assert_eq(fired[0].2.w, 160.0)
+  session.dispose()
+}

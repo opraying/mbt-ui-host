@@ -4512,7 +4512,6 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
     live.last_parent_oy = 0.0 / 0.0
     live.last_self_ox = 0.0 / 0.0
     live.last_self_oy = 0.0 / 0.0
-    live.has_layout_transition_prop = false
     live.last_reported_layout = None
     live.last_scroll_size = None
     live.last_scroll_inner_w = -1.0

@@ -876,8 +876,8 @@ fn measure_static_label(
   if node.rich_runs.is_empty() {
     let cache_key = build_text_measure_key(node, single, false, key, scale)
     match surface.text_measure_cache_get(cache_key) {
-      Some((w, h, unwrapped_ok)) => {
-        label_measures_store(node, key, w, h, unwrapped_ok)
+      Some((w, h, unwrapped_ok, wrap_upper)) => {
+        label_measures_store(node, key, w, h, unwrapped_ok, wrap_upper~)
         return (w, h)
       }
       None => ()
@@ -885,7 +885,7 @@ fn measure_static_label(
     if key > 0.0 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
       match surface.text_measure_cache_peek(un_key) {
-        Some((w0, h0, _)) if key >= w0 => {
+        Some((w0, h0, _, _)) if key >= w0 => {
           label_measures_store(node, -1.0, w0, h0, true)
           return (w0, h0)
         }
@@ -941,10 +941,10 @@ fn measure_static_label(
     }
     let unwrapped_ok = key < 0.0 || (single_line_fit && raw_w < key - 0.5)
     label_measures_store(node, key, w, h, unwrapped_ok, wrap_upper=raw_upper)
-    surface.text_measure_cache_put(cache_key, (w, h, unwrapped_ok))
+    surface.text_measure_cache_put(cache_key, (w, h, unwrapped_ok, raw_upper))
     if single_line_fit && key > 0.0 && raw_w < key - 0.5 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
-      surface.text_measure_cache_put(un_key, (w, h, true))
+      surface.text_measure_cache_put(un_key, (w, h, true, -1.0))
     }
     return (w, h)
   }
@@ -1032,7 +1032,7 @@ fn measure_label_text(
   let cache_key_opt : AppKitTextMeasureKey? = if node.rich_runs.is_empty() {
     let ck = build_text_measure_key(node, single, true, avail_key, scale)
     match surface.text_measure_cache_get(ck) {
-      Some((w, h, unwrapped_ok)) => {
+      Some((w, h, unwrapped_ok, _)) => {
         label_measures_store(node, avail_key, w, h, unwrapped_ok)
         return (w, h)
       }
@@ -1040,7 +1040,7 @@ fn measure_label_text(
         if avail_key > 0.0 {
           let un_key = build_text_measure_key(node, single, true, -1.0, scale)
           match surface.text_measure_cache_peek(un_key) {
-            Some((w0, h0, _)) if avail_key >= w0 => {
+            Some((w0, h0, _, _)) if avail_key >= w0 => {
               label_measures_store(node, -1.0, w0, h0, true)
               return (w0, h0)
             }
@@ -1105,10 +1105,10 @@ fn measure_label_text(
   label_measures_store(node, avail_key, w, h, unwrapped_ok)
   match cache_key_opt {
     Some(ck) => {
-      surface.text_measure_cache_put(ck, (w, h, unwrapped_ok))
+      surface.text_measure_cache_put(ck, (w, h, unwrapped_ok, -1.0))
       if single_line_fit && avail_key > 0.0 {
         let un_key = build_text_measure_key(node, single, true, -1.0, scale)
-        surface.text_measure_cache_put(un_key, (w, h, true))
+        surface.text_measure_cache_put(un_key, (w, h, true, -1.0))
       }
     }
     None => ()

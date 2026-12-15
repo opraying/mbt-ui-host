@@ -366,8 +366,14 @@ pub struct AppKitSurface {
   priv dirty_ax_buttons : Array[Int32]
   priv mut last_hub_dims : (Double, Double, Double)?
   priv font_cache : Map[AppKitFontKey, @AppKit.NSFont]
-  priv mut text_measure_hot : Map[AppKitTextMeasureKey, (Double, Double, Bool)]
-  priv mut text_measure_warm : Map[AppKitTextMeasureKey, (Double, Double, Bool)]
+  priv mut text_measure_hot : Map[
+    AppKitTextMeasureKey,
+    (Double, Double, Bool, Double),
+  ]
+  priv mut text_measure_warm : Map[
+    AppKitTextMeasureKey,
+    (Double, Double, Bool, Double),
+  ]
   priv mut text_measure_hits : Int64
   priv mut text_measure_misses : Int64
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
@@ -1209,7 +1215,7 @@ fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
 fn AppKitSurface::text_measure_cache_get(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-) -> (Double, Double, Bool)? {
+) -> (Double, Double, Bool, Double)? {
   match self.text_measure_hot.get(key) {
     Some(v) => {
       self.text_measure_hits += 1L
@@ -1241,7 +1247,7 @@ fn AppKitSurface::text_measure_cache_get(
 fn AppKitSurface::text_measure_cache_peek(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-) -> (Double, Double, Bool)? {
+) -> (Double, Double, Bool, Double)? {
   match self.text_measure_hot.get(key) {
     Some(v) => Some(v)
     None => self.text_measure_warm.get(key)
@@ -1253,7 +1259,7 @@ fn AppKitSurface::text_measure_cache_peek(
 fn AppKitSurface::text_measure_cache_put(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-  size : (Double, Double, Bool),
+  size : (Double, Double, Bool, Double),
 ) -> Unit {
   if self.text_measure_hot.length() >= TEXT_MEASURE_CACHE_HALF_CAP {
     self.text_measure_warm = self.text_measure_hot

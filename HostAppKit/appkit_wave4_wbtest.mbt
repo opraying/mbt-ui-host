@@ -1371,3 +1371,25 @@ test "Wave5A [P4] has_key_view_link lifecycle and detach_node overflow_hit fast 
 
   surface.close()
 }
+
+///|
+test "Wave5C [P2-1]: cross-node text_measure_hot preserves wrap_upper bracket for identical siblings" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let text = "The quick brown fox jumps over the lazy dog in a crisp layout."
+  let p1 = surface.create_node(Paragraph)
+  surface.set_prop(p1, Text(text))
+  let n1 = surface.nodes.get(p1).unwrap()
+  let (w1, h1) = measure_static_label(surface, n1, Some(180.0))
+  assert_true(n1.last_wrap_upper > 180.0)
+
+  let p2 = surface.create_node(Paragraph)
+  surface.set_prop(p2, Text(text))
+  let n2 = surface.nodes.get(p2).unwrap()
+  let (w2, h2) = measure_static_label(surface, n2, Some(180.0))
+  assert_eq((w2, h2), (w1, h1))
+  assert_eq(n2.last_wrap_upper, n1.last_wrap_upper)
+  let mid_grow = 180.0 + (n2.last_wrap_upper - 180.0) * 0.5
+  assert_eq(label_measures_lookup(n2, mid_grow), Some((w2, h2)))
+
+  surface.close()
+}

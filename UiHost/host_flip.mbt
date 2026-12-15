@@ -53,7 +53,11 @@ fn[Node] resolve_host_frame_transition(
   if reduce_motion || active_pan_id == Some(live.id) {
     return None
   }
-  let (view_tr, view_layout) = node_view_motion_transition(live.props)
+  let (view_tr, view_layout) = if live.has_layout_transition_prop {
+    node_view_motion_transition(live.props)
+  } else {
+    (None, false)
+  }
   match view_tr {
     Some(Immediate) => None
     Some(tr) if view_layout => Some(tr)
@@ -122,7 +126,11 @@ fn[Node] capture_host_flip_first(
 ) -> Unit {
   for live in nodes {
     if !live.disposed {
-      let (view_tr, view_layout) = node_view_motion_transition(live.props)
+      let (view_tr, view_layout) = if live.has_layout_transition_prop {
+        node_view_motion_transition(live.props)
+      } else {
+        (None, false)
+      }
       let should_capture = match view_tr {
         Some(Immediate) => false
         Some(_) if view_layout => true

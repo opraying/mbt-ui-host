@@ -36,7 +36,6 @@ pub struct AppKitMotion {
   priv mirror_id_by_ptr : Map[Int64, Int32]
   priv mirror_ids_by_node : Map[Int32, Array[Int32]]
   priv active_keyframe_nodes : Map[Int32, Bool]
-  priv active_motion_nodes : Map[Int32, Bool]
   priv next_mirror_id : Ref[Int32]
   priv mut mirror_clock_origin : Double?
   priv mut frame_anims : Int32
@@ -108,7 +107,6 @@ pub fn AppKitMotion::attach(
     mirror_id_by_ptr: Map([]),
     mirror_ids_by_node: Map([]),
     active_keyframe_nodes: Map([]),
-    active_motion_nodes: Map([]),
     next_mirror_id: { val: 1, },
     mirror_clock_origin: clock_origin,
     frame_anims: 0,
@@ -397,7 +395,6 @@ pub fn AppKitMotion::motion_ops(
           raw_changes,
         )
         self.frame_anims += 1
-        self.active_motion_nodes[node_id] = true
         self.backend.apply(node_id, changes)
         let bounds_changes = raw_changes.filter(fn(ch) { ch.channel is Bounds })
         if !bounds_changes.is_empty() {
@@ -444,7 +441,6 @@ pub fn AppKitMotion::motion_ops(
       )
       if !changes.is_empty() {
         self.visual_anims += 1
-        self.active_motion_nodes[node_id] = true
         self.backend.apply(node_id, changes)
       }
     },
@@ -459,7 +455,6 @@ pub fn AppKitMotion::motion_ops(
       )
       if !changes.is_empty() {
         self.enter_anims += 1
-        self.active_motion_nodes[node_id] = true
         self.backend.apply(node_id, changes)
       }
     },
@@ -481,15 +476,11 @@ pub fn AppKitMotion::motion_ops(
       }
       let accepted = self.backend.retire(node_id, changes, finalize)
       if accepted {
-        self.active_motion_nodes[node_id] = true
         self.retire_anims += 1
       }
       accepted
     },
     presentation_frame=fn(node_id) {
-      if !self.active_motion_nodes.contains(node_id) {
-        return None
-      }
       match self.backend.presentation_rect(node_id) {
         Some((x, y, w, h)) => Some(@Taffy.Rect::new(x~, y~, w~, h~))
         None => None
@@ -518,10 +509,7 @@ pub fn AppKitMotion::motion_ops(
           None => ()
         }
       }
-      if self.active_motion_nodes.contains(node_id) {
-        self.active_motion_nodes.remove(node_id)
-        self.backend.cancel(node_id)
-      }
+      self.backend.cancel(node_id)
     },
     sync_keyframe_animation=fn(node_id, raw_anim) {
       let kind = @HostMotionCommon.parse_tailwind_keyframe(raw_anim)

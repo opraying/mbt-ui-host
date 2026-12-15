@@ -92,3 +92,40 @@ test "AppKitMotion destroying the parent mid-exit tears the leaving card down" {
   assert_eq(session.children_of(session.root_id()), [])
   session.dispose()
 }
+
+///|
+test "Wave5C [P1-3]: direct motion.backend.apply stays tracked by presentation_frame and cancel_node" {
+  let surface = @HostAppKit.AppKitSurface::new_headless(
+    width=320.0,
+    height=200.0,
+  )
+  let motion = @HostMotionAppKit.AppKitMotion::attach(surface)
+  let session = @UiHost.UiHostSession::new(
+    surface.host_ops(),
+    window_key=surface.window_key(),
+  )
+  session.begin_batch()
+  let box = session.create_node(VStack)
+  session.set_prop(box, Width(100.0))
+  session.set_prop(box, Height(40.0))
+  session.insert_before(session.root_id(), box)
+  session.end_batch()
+  session.flush()
+
+  let node_id = session.host_node_of(box).unwrap()
+  motion.backend.apply(node_id, [
+    @MotionUi.Change::new(
+      Opacity,
+      from=Scalar(1.0),
+      to=Scalar(0.25),
+      curve=@MotionCurve.Curve::timing(0.5, ease=Linear),
+    ),
+  ])
+  let ops = motion.motion_ops()
+  assert_true((ops.presentation_frame)(node_id) is Some(_))
+  let layer = surface.view_of(node_id).unwrap().ensure_layer().unwrap()
+  assert_true(layer.animation_keys() is Some(_))
+  (ops.cancel_node)(node_id)
+  assert_true(layer.animation_keys() is None)
+  session.dispose()
+}
