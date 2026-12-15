@@ -839,6 +839,7 @@ pub fn AppKitSurface::capture_window_composited_png(
     return false
   }
   guard self.window is Some(win) else { return false }
+  self.flush_batched_frames()
   let wid = win.window_number()
   if wid <= 0L {
     return false

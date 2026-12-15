@@ -171,8 +171,7 @@ fn AppKitSurface::create_node(
   self : AppKitSurface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
+  let id = self.alloc_node_id()
   let backing_scale = self.backing_scale()
   let kind = kind.native_fallback_kind()
 
@@ -809,6 +808,7 @@ fn remove_child_id(children : Array[Int32], child_id : Int32) -> Unit {
 
 ///|
 fn AppKitSurface::detach_node(self : AppKitSurface, node_id : Int32) -> Unit {
+  self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return }
   self.detach_node_inner(node_id, node)
 }
@@ -1062,6 +1062,9 @@ fn AppKitSurface::destroy_node(self : AppKitSurface, node_id : Int32) -> Unit {
     Some(node) => {
       self.destroy_node_inner(node_id, node)
       self.nodes.remove(node_id)
+      if node_id > 0 && node_id < APPKIT_NODE_TABLE_DENSE_CAP {
+        self.free_node_ids.push(node_id)
+      }
     }
     None => ()
   }
@@ -1185,6 +1188,30 @@ fn AppKitSurface::destroy_node_inner(
   }
   if self.focused_node == Some(node_id) {
     self.focused_node = None
+  }
+  if !self.pending_scrolls.is_empty() {
+    let keep : Array[(Int32, Double, Double)] = []
+    for entry in self.pending_scrolls {
+      if entry.0 != node_id {
+        keep.push(entry)
+      }
+    }
+    self.pending_scrolls.clear()
+    for entry in keep {
+      self.pending_scrolls.push(entry)
+    }
+  }
+  if !self.pending_reveals.is_empty() {
+    let keep : Array[(Int32, Double)] = []
+    for entry in self.pending_reveals {
+      if entry.0 != node_id {
+        keep.push(entry)
+      }
+    }
+    self.pending_reveals.clear()
+    for entry in keep {
+      self.pending_reveals.push(entry)
+    }
   }
   node.label_dirty = false
   node.label_attr = None

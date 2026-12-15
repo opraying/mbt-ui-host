@@ -297,6 +297,10 @@ fn AppKitNodeTable::remove(self : AppKitNodeTable, id : Int32) -> Unit {
     if self.dense.unsafe_get(id) is Some(_) {
       self.dense[id] = None
       self.count -= 1
+      while self.dense.length() > 0 &&
+        self.dense.unsafe_get(self.dense.length() - 1) is None {
+        ignore(self.dense.pop())
+      }
     }
   } else if self.sparse.contains(id) {
     self.sparse.remove(id)
@@ -339,6 +343,7 @@ pub struct AppKitSurface {
   priv nodes : AppKitNodeTable
   priv by_testid : Map[String, Int32]
   priv next_node_id : Ref[Int32]
+  priv free_node_ids : Array[Int32]
   priv mut window_title : String
   priv mut last_clipboard : String
   priv mut last_shared : String
@@ -381,7 +386,13 @@ pub struct AppKitSurface {
   priv mut batch_frame_ptrs : FixedArray[UInt64]
   priv mut batch_frame_rects : FixedArray[Double]
   priv mut batch_frame_flags : FixedArray[Int32]
+  priv mut batch_frame_refs : FixedArray[@AppKit.NSView?]
+  priv mut batch_frame_scratch_ptrs : FixedArray[UInt64]
+  priv mut batch_frame_scratch_rects : FixedArray[Double]
+  priv mut batch_frame_scratch_flags : FixedArray[Int32]
+  priv mut batch_frame_scratch_refs : FixedArray[@AppKit.NSView?]
   priv mut batch_frame_len : Int32
+  priv mut flushing_batched_frames : Bool
   priv mut has_pending_popovers : Bool
   priv mut closed : Bool
 }
@@ -637,6 +648,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     nodes,
     by_testid: Map([]),
     next_node_id: { val: 1, },
+    free_node_ids: [],
     window_title: window.title(),
     last_clipboard: "",
     last_shared: "",
@@ -679,7 +691,13 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     batch_frame_ptrs: FixedArray::make(256, 0UL),
     batch_frame_rects: FixedArray::make(1024, 0.0),
     batch_frame_flags: FixedArray::make(256, 0),
+    batch_frame_refs: FixedArray::make(256, None),
+    batch_frame_scratch_ptrs: FixedArray::make(256, 0UL),
+    batch_frame_scratch_rects: FixedArray::make(1024, 0.0),
+    batch_frame_scratch_flags: FixedArray::make(256, 0),
+    batch_frame_scratch_refs: FixedArray::make(256, None),
     batch_frame_len: 0,
+    flushing_batched_frames: false,
     has_pending_popovers: false,
     closed: false,
   }
@@ -721,6 +739,7 @@ pub fn AppKitSurface::new_headless(
     nodes,
     by_testid: Map([]),
     next_node_id: { val: 1, },
+    free_node_ids: [],
     window_title: "",
     last_clipboard: "",
     last_shared: "",
@@ -763,7 +782,13 @@ pub fn AppKitSurface::new_headless(
     batch_frame_ptrs: FixedArray::make(256, 0UL),
     batch_frame_rects: FixedArray::make(1024, 0.0),
     batch_frame_flags: FixedArray::make(256, 0),
+    batch_frame_refs: FixedArray::make(256, None),
+    batch_frame_scratch_ptrs: FixedArray::make(256, 0UL),
+    batch_frame_scratch_rects: FixedArray::make(1024, 0.0),
+    batch_frame_scratch_flags: FixedArray::make(256, 0),
+    batch_frame_scratch_refs: FixedArray::make(256, None),
     batch_frame_len: 0,
+    flushing_batched_frames: false,
     has_pending_popovers: false,
     closed: false,
   }
@@ -943,12 +968,26 @@ pub impl @UiHostCore.NativeViewHost for AppKitSurface with fn custom_view_names(
 /// `PointerMove` and `Hover` mouse-tracking events only (not `PointerDown`,
 /// `PointerUp`, or `Press`; use `create_custom_view` or `dispatch_event` if
 /// click/drag events are needed).
+fn AppKitSurface::alloc_node_id(self : AppKitSurface) -> Int32 {
+  while !self.free_node_ids.is_empty() {
+    match self.free_node_ids.pop() {
+      Some(id) if id > 0 &&
+        id < APPKIT_NODE_TABLE_DENSE_CAP &&
+        self.nodes.get(id) is None => return id
+      _ => ()
+    }
+  }
+  let id = self.next_node_id.val
+  self.next_node_id.val = id + 1
+  id
+}
+
+///|
 pub fn AppKitSurface::register_view(
   self : AppKitSurface,
   view : @AppKit.NSView,
 ) -> Int32 {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
+  let id = self.alloc_node_id()
   let node = make_base_node(
     id,
     Custom("external"),
@@ -1005,8 +1044,7 @@ pub fn AppKitSurface::create_custom_view(
   self : AppKitSurface,
   name~ : String = "external",
 ) -> (Int32, @AppKit.NSView) {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
+  let id = self.alloc_node_id()
   let (view, sub) = make_interactive_flipped_view(fn(ev) {
     match ev {
       Hover(entered) =>
@@ -1633,9 +1671,13 @@ fn AppKitSurface::queue_batched_frame(
     let next_ptrs = FixedArray::make(next_cap, 0UL)
     let next_rects = FixedArray::make(next_cap * 4, 0.0)
     let next_flags = FixedArray::make(next_cap, 0)
+    let next_refs : FixedArray[@AppKit.NSView?] = FixedArray::make(
+      next_cap, None,
+    )
     for i in 0..<n {
       next_ptrs[i] = self.batch_frame_ptrs[i]
       next_flags[i] = self.batch_frame_flags[i]
+      next_refs[i] = self.batch_frame_refs[i]
     }
     for j in 0..<(n * 4) {
       next_rects[j] = self.batch_frame_rects[j]
@@ -1643,12 +1685,14 @@ fn AppKitSurface::queue_batched_frame(
     self.batch_frame_ptrs = next_ptrs
     self.batch_frame_rects = next_rects
     self.batch_frame_flags = next_flags
+    self.batch_frame_refs = next_refs
   }
   self.batch_frame_ptrs[n] = view
     .as_object()
     .raw_ptr()
     .addr()
     .reinterpret_as_uint64()
+  self.batch_frame_refs[n] = Some(view)
   let off = n * 4
   self.batch_frame_rects[off] = x
   self.batch_frame_rects[off + 1] = y
@@ -1664,13 +1708,35 @@ fn AppKitSurface::flush_batched_frames(self : AppKitSurface) -> Unit {
   if n <= 0 {
     return
   }
+  let ptrs = self.batch_frame_ptrs
+  let rects = self.batch_frame_rects
+  let flags = self.batch_frame_flags
+  let refs = self.batch_frame_refs
+  let nested = self.flushing_batched_frames
+  if nested {
+    self.batch_frame_ptrs = FixedArray::make(64, 0UL)
+    self.batch_frame_rects = FixedArray::make(256, 0.0)
+    self.batch_frame_flags = FixedArray::make(64, 0)
+    self.batch_frame_refs = FixedArray::make(64, None)
+  } else {
+    self.flushing_batched_frames = true
+    self.batch_frame_ptrs = self.batch_frame_scratch_ptrs
+    self.batch_frame_rects = self.batch_frame_scratch_rects
+    self.batch_frame_flags = self.batch_frame_scratch_flags
+    self.batch_frame_refs = self.batch_frame_scratch_refs
+  }
   self.batch_frame_len = 0
-  @AppKit.apply_frames_batch(
-    n,
-    self.batch_frame_ptrs,
-    self.batch_frame_rects,
-    self.batch_frame_flags,
-  )
+  @AppKit.apply_frames_batch(n, ptrs, rects, flags)
+  for i in 0..<n {
+    refs[i] = None
+  }
+  if !nested {
+    self.batch_frame_scratch_ptrs = ptrs
+    self.batch_frame_scratch_rects = rects
+    self.batch_frame_scratch_flags = flags
+    self.batch_frame_scratch_refs = refs
+    self.flushing_batched_frames = false
+  }
 }
 
 ///|
@@ -1981,7 +2047,11 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.dirty_overflow_nodes.clear()
   self.dirty_overflow_scratch.clear()
   self.deferred_frame_nodes.clear()
+  for i in 0..<self.batch_frame_len {
+    self.batch_frame_refs[i] = None
+  }
   self.batch_frame_len = 0
+  self.free_node_ids.clear()
   self.cached_safe_insets = None
   self.cached_safe_key = None
   self.in_live_resize = false

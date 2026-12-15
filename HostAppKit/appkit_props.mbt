@@ -480,9 +480,16 @@ fn AppKitSurface::set_prop_on_node(
       }
     CornerRadius(r) =>
       if node.kind != Spacer {
+        let had_cc = node.clip_container is Some(_)
         node.corner_radius = if r > 0.0 { r } else { 0.0 }
         node.corner_mask = all_ca_corners()
         sync_appkit_clipping_and_corners(node)
+        if (node.clip_container is Some(_)) != had_cc {
+          self.sync_overflow_hit_upward(node.id)
+          if node.parent_id > 0 {
+            self.sync_overflow_hit_upward(node.parent_id)
+          }
+        }
       }
     Border(b) =>
       if node.kind != Spacer && node.has_border != b {
@@ -882,14 +889,22 @@ fn AppKitSurface::set_prop_on_node(
       }
     }
     TranslateX(tx) => {
+      let changed = node.translate_x != tx
       node.translate_x = tx
       node.transform_ops = []
       apply_node_transform(node)
+      if changed && node.parent_id > 0 {
+        self.sync_overflow_hit_upward(node.parent_id)
+      }
     }
     TranslateY(ty) => {
+      let changed = node.translate_y != ty
       node.translate_y = ty
       node.transform_ops = []
       apply_node_transform(node)
+      if changed && node.parent_id > 0 {
+        self.sync_overflow_hit_upward(node.parent_id)
+      }
     }
     ScaleX(sx) => {
       node.scale_x = sx
@@ -950,7 +965,9 @@ fn AppKitSurface::set_prop_on_node(
       }
     ImageFit(fit) => {
       node.image_fit = fit
+      node.last_applied_eff_radius = -1.0
       sync_appkit_image_presentation(node)
+      sync_appkit_clipping_and_corners(node)
     }
     HoverEnabled(en) => {
       node.hover_enabled = en

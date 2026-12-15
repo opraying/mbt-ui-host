@@ -1131,3 +1131,164 @@ test "Wave4D smart overflow_hit dirty filter handles child move and parent shrin
 
   surface.close()
 }
+
+///|
+test "Wave4E [P0-1][P1-1] batched auxiliary subview teardown before commit and double-buffered flush safety" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let box = surface.create_node(VStack)
+  surface.insert_before(0, box, None)
+  surface.set_frame(box, 0.0, 0.0, 120.0, 80.0)
+  surface.commit()
+
+  surface.set_prop(box, CornerRadius(12.0))
+  surface.set_prop(box, Surface(Card))
+  surface.set_prop(box, Border(true))
+  let node = surface.nodes.get(box).unwrap()
+  assert_true(node.backdrop_view is Some(_))
+  assert_true(node.border_box is Some(_))
+
+  surface.set_frame(box, 0.0, 0.0, 160.0, 96.0)
+  let cc = make_flipped_container_view()
+  surface.queue_batched_frame(cc, 0.0, 0.0, 160.0, 96.0, true)
+  let queued = surface.batch_frame_len
+  assert_true(queued >= 4)
+  assert_true(surface.batch_frame_refs[0] is Some(_))
+
+  // Tear down auxiliary views BEFORE commit() while raw pointers remain queued.
+  surface.set_prop(box, Surface(None))
+  surface.set_prop(box, Border(false))
+  assert_true(node.backdrop_view is None)
+  assert_true(node.border_box is None)
+
+  surface.commit()
+  assert_eq(surface.batch_frame_len, 0)
+  for i in 0..<queued {
+    assert_true(surface.batch_frame_scratch_refs[i] is None)
+  }
+
+  surface.close()
+}
+
+///|
+test "Wave4E [P1-3] TranslateX/TranslateY updates parent overflow_hit_descendant (false -> true -> false)" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let parent = surface.create_node(VStack)
+  let child = surface.create_node(VStack)
+  surface.insert_before(0, parent, None)
+  surface.insert_before(parent, child, None)
+  surface.set_frame(parent, 0.0, 0.0, 100.0, 100.0)
+  surface.set_frame(child, 10.0, 10.0, 40.0, 40.0)
+  surface.commit()
+
+  let p_node = surface.nodes.get(parent).unwrap()
+  assert_false(p_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(p_node.view))
+
+  surface.set_prop(child, TranslateX(80.0))
+  assert_true(p_node.has_overflow_hit_descendant)
+  assert_true(view_has_overflow_hit(p_node.view))
+
+  surface.set_prop(child, TranslateX(0.0))
+  assert_false(p_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(p_node.view))
+
+  surface.set_prop(child, TranslateY(-20.0))
+  assert_true(p_node.has_overflow_hit_descendant)
+  assert_true(view_has_overflow_hit(p_node.view))
+
+  surface.set_prop(child, TranslateY(0.0))
+  assert_false(p_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(p_node.view))
+
+  surface.close()
+}
+
+///|
+test "Wave4E [P1-4][P2-3] AppKitTextMeasureKey distinguishes text_decoration & label_align and floors avail_w_q" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let lbl = surface.create_node(Label)
+  surface.set_prop(lbl, Text("Sample"))
+  let node = surface.nodes.get(lbl).unwrap()
+
+  node.text_decoration = 0
+  node.label_align = @AppKit.NSTextAlignment::left()
+  let k_plain = build_text_measure_key(node, false, false, 10.04125, 2.0)
+  assert_eq(k_plain.avail_w_q, 160L)
+
+  node.text_decoration = 1
+  let k_ul = build_text_measure_key(node, false, false, 10.04125, 2.0)
+  node.text_decoration = 2
+  let k_strike = build_text_measure_key(node, false, false, 10.04125, 2.0)
+  node.text_decoration = 0
+  node.label_align = appkit_text_alignment_center()
+  let k_center = build_text_measure_key(node, false, false, 10.04125, 2.0)
+  node.label_align = appkit_text_alignment_right()
+  let k_right = build_text_measure_key(node, false, false, 10.04125, 2.0)
+
+  assert_true(k_plain != k_ul)
+  assert_true(k_plain != k_strike)
+  assert_true(k_ul != k_strike)
+  assert_true(k_plain != k_center)
+  assert_true(k_plain != k_right)
+  assert_true(k_center != k_right)
+
+  surface.close()
+}
+
+///|
+test "Wave4E [P1-5] width-bracket skipped when text_max_lines > 1 and trailing spaces do not poison unwrapped cache" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let lbl = surface.create_node(Label)
+  let node = surface.nodes.get(lbl).unwrap()
+
+  label_measures_store(node, 200.0, 120.0, 32.0, false)
+  node.text_max_lines = 0
+  assert_eq(label_measures_lookup(node, 150.0), Some((120.0, 32.0)))
+  node.text_max_lines = 2
+  assert_eq(label_measures_lookup(node, 150.0), None)
+  assert_eq(label_measures_lookup(node, 200.0), Some((120.0, 32.0)))
+
+  // Clamped trailing whitespace at avail=35 must not poison unconstrained width.
+  let lbl2 = surface.create_node(Paragraph)
+  surface.set_prop(lbl2, Text("Hello   "))
+  let node2 = surface.nodes.get(lbl2).unwrap()
+  let (cw, _) = measure_static_label(surface, node2, Some(35.0))
+  assert_true(cw <= 35.5)
+  assert_true(node2.unwrapped_w < 0.0)
+  let (uw, _) = measure_static_label(surface, node2, None)
+  assert_true(uw > 36.0)
+
+  surface.close()
+}
+
+///|
+test "Wave4E [P1-6] ImageFit(Cover) invalidates last_applied_eff_radius" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let img = surface.create_node(Image)
+  surface.insert_before(0, img, None)
+  surface.set_frame(img, 0.0, 0.0, 80.0, 80.0)
+  surface.commit()
+
+  let node = surface.nodes.get(img).unwrap()
+  node.last_applied_eff_radius = 8.0
+  surface.set_prop(img, ImageFit(Cover))
+  assert_eq(node.image_fit, @UiHostCore.ImageFit::Cover)
+  assert_eq(node.last_applied_eff_radius, 0.0)
+
+  surface.close()
+}
+
+///|
+test "Wave4E [P2-2] free_node_ids recycles destroyed IDs inside dense table" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  for _ in 0..<100 {
+    let id = surface.create_node(VStack)
+    assert_true(id > 0 && id < APPKIT_NODE_TABLE_DENSE_CAP)
+    surface.destroy_node(id)
+  }
+  assert_true(surface.next_node_id.val <= 4)
+  assert_true(surface.nodes.sparse.is_empty())
+  assert_true(surface.nodes.dense.length() <= 2)
+
+  surface.close()
+}

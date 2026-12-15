@@ -736,7 +736,7 @@ fn build_text_measure_key(
 ) -> AppKitTextMeasureKey {
   let lh = appkit_effective_line_height(node, appkit_label_font(node))
   let avail_w_q = if avail_w_key > 0.0 {
-    (avail_w_key * 16.0).round().to_int64()
+    (avail_w_key * 16.0).floor().to_int64()
   } else {
     -1L
   }
@@ -759,6 +759,13 @@ fn build_text_measure_key(
   flags = flags |
     ((node.text_max_lines.reinterpret_as_uint() & 0xFFFFU).to_uint64() << 20)
   flags = flags | ((scale_q.reinterpret_as_uint() & 0xFFFFU).to_uint64() << 36)
+  flags = flags |
+    ((node.text_decoration.reinterpret_as_uint() & 0x7U).to_uint64() << 52)
+  flags = flags |
+    (
+      (text_align_code(node.label_align).reinterpret_as_uint() & 0x7U).to_uint64() <<
+      55
+    )
   {
     text: node.label_text,
     font_family: node.font_key.family,
@@ -790,6 +797,7 @@ fn label_measures_lookup(node : AppKitNode, key : Double) -> (Double, Double)? {
     }
     if node.last_wrap_avail == key ||
       (
+        node.text_max_lines <= 0 &&
         node.last_wrap_avail > 0.0 &&
         key >= node.last_wrap_w &&
         key <= node.last_wrap_avail
@@ -919,10 +927,10 @@ fn measure_static_label(
         scale,
       )
     }
-    let unwrapped_ok = single_line_fit || key < 0.0
+    let unwrapped_ok = key < 0.0 || (single_line_fit && raw_w < key - 0.5)
     label_measures_store(node, key, w, h, unwrapped_ok)
     surface.text_measure_cache_put(cache_key, (w, h, unwrapped_ok))
-    if single_line_fit && key > 0.0 {
+    if single_line_fit && key > 0.0 && raw_w < key - 0.5 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
       surface.text_measure_cache_put(un_key, (w, h, true))
     }
@@ -974,7 +982,7 @@ fn measure_static_label(
       scale,
     )
   }
-  let unwrapped_ok = single_line_fit || key < 0.0
+  let unwrapped_ok = key < 0.0 || (single_line_fit && raw_w < key - 0.5)
   label_measures_store(node, key, w, h, unwrapped_ok)
   (w, h)
 }

@@ -301,6 +301,19 @@ fn node_layout_size(node : AppKitNode) -> (Double, Double) {
 }
 
 ///|
+fn node_initial_overlay_rect(
+  node : AppKitNode,
+  target : @AppKit.NSView,
+) -> @CoreFoundation.CGRect {
+  let (fw, fh) = node_layout_size(node)
+  if fw > 0.0 || fh > 0.0 {
+    @CoreFoundation.CGRect::new(0.0, 0.0, fw.max(0.0), fh.max(0.0))
+  } else {
+    target.bounds()
+  }
+}
+
+///|
 fn node_has_outer_decoration(node : AppKitNode) -> Bool {
   match node.outline_spec {
     Some(o) if o.is_visible() => return true
@@ -660,6 +673,7 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
   }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
+  let init_rect = node_initial_overlay_rect(node, target)
   let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
   match node.backdrop_view {
     Some(old_bv) => {
@@ -675,7 +689,7 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
     Card => {
       target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
       let vev = @AppKit.make_visual_effect_view(
-        target.bounds(),
+        init_rect,
         material=@AppKit.NSVisualEffectMaterial::content_background(),
         blending_mode=@AppKit.NSVisualEffectBlendingMode::within_window(),
         passthrough_hit_test=true,
@@ -696,7 +710,7 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
       } else {
         target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
         let vev = @AppKit.make_visual_effect_view(
-          target.bounds(),
+          init_rect,
           material=@AppKit.NSVisualEffectMaterial::popover(),
           blending_mode=@AppKit.NSVisualEffectBlendingMode::within_window(),
           passthrough_hit_test=true,
@@ -715,11 +729,11 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
     match node.border_box {
       Some(bx) => {
         bx.set_corner_radius(eff_rad)
-        bx.as_nsview().set_frame(target.bounds())
+        bx.as_nsview().set_frame(init_rect)
       }
       None => {
         let bx = make_passthrough_border_box(eff_rad)
-        bx.as_nsview().set_frame(target.bounds())
+        bx.as_nsview().set_frame(init_rect)
         target.add_subview(bx.as_nsview())
         node.border_box = Some(bx)
       }
@@ -1764,8 +1778,9 @@ fn AppKitSurface::apply_visuals_on_node(
     let tr = visuals.view.transform
     let ops_changed = node.transform_ops != visuals.view.transform_ops
     let origin_changed = node.transform_origin != visuals.view.transform_origin
-    if node.translate_x != tr.tx ||
-      node.translate_y != tr.ty ||
+    let translate_changed = node.translate_x != tr.tx ||
+      node.translate_y != tr.ty
+    if translate_changed ||
       node.scale_x != tr.sx ||
       node.scale_y != tr.sy ||
       node.rotate_deg != tr.rotate_deg ||
@@ -1779,6 +1794,9 @@ fn AppKitSurface::apply_visuals_on_node(
       node.transform_ops = visuals.view.transform_ops.copy()
       node.transform_origin = visuals.view.transform_origin
       apply_node_transform(node)
+      if translate_changed && node.parent_id > 0 {
+        self.sync_overflow_hit_upward(node.parent_id)
+      }
     }
   }
   match visuals.chrome_mode {
@@ -1879,13 +1897,18 @@ fn AppKitSurface::apply_visuals_on_node(
             target.is_flipped(),
           )
           let prev_clips = node.clips_to_bounds
+          let prev_cc = node.clip_container is Some(_)
           node.corner_radius = rad
           node.corner_mask = mask
           node.corner_curve = curve
           node.clips_to_bounds = visuals.view.clips
           sync_appkit_clipping_and_corners(node)
-          if prev_clips != node.clips_to_bounds {
+          let cc_changed = (node.clip_container is Some(_)) != prev_cc
+          if prev_clips != node.clips_to_bounds || cc_changed {
             self.sync_overflow_hit_upward(node.id)
+            if cc_changed && node.parent_id > 0 {
+              self.sync_overflow_hit_upward(node.parent_id)
+            }
           }
         }
       }
@@ -1908,12 +1931,12 @@ fn AppKitSurface::apply_visuals_on_node(
               node_layout_size(node).0,
               node_layout_size(node).1,
             )
-            let bv = match
-              make_backdrop_filter_view(target.bounds(), blur, sat) {
+            let init_rect = node_initial_overlay_rect(node, target)
+            let bv = match make_backdrop_filter_view(init_rect, blur, sat) {
               Some(v) => v
               None =>
                 @AppKit.make_visual_effect_view(
-                  target.bounds(),
+                  init_rect,
                   material=@AppKit.NSVisualEffectMaterial::popover(),
                   blending_mode=@AppKit.NSVisualEffectBlendingMode::within_window(),
                   passthrough_hit_test=true,
@@ -2145,7 +2168,14 @@ fn AppKitSurface::apply_visuals_on_node(
         clear_appkit_gradient(node)
         clear_appkit_paint(node)
         node.corner_mask = all_ca_corners()
+        let prev_cc = node.clip_container is Some(_)
         sync_appkit_clipping_and_corners(node)
+        if (node.clip_container is Some(_)) != prev_cc {
+          self.sync_overflow_hit_upward(node.id)
+          if node.parent_id > 0 {
+            self.sync_overflow_hit_upward(node.parent_id)
+          }
+        }
         @QuartzCore.CATransaction::without_actions(fn() {
           match node_cached_layer(node) {
             Some(layer) => {

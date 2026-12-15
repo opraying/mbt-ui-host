@@ -41,6 +41,7 @@ pub fn AppKitSurface::window_point_in_testid(
   x : Double,
   y : Double,
 ) -> @CoreFoundation.CGPoint? {
+  self.flush_batched_frames()
   guard self.by_testid.get(testid) is Some(id) else { return None }
   guard self.nodes.get(id) is Some(node) else { return None }
   let v = node.view

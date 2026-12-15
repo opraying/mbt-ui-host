@@ -662,9 +662,14 @@ fn AppKitSurface::apply_frame_now(
   node.last_y = y
   node.last_w = w
   node.last_h = h
+  let has_fixed_paint = match node.paint_spec {
+    Some(p) => p.fixed
+    None => false
+  }
   let can_batch = node.kind != Scroll &&
     node.kind != Popover &&
-    !node.paint_tiled
+    !node.paint_tiled &&
+    !has_fixed_paint
   if pos_changed || size_changed {
     if can_batch {
       self.queue_batched_frame(node.view, x, y, w, h, size_changed)
@@ -742,7 +747,14 @@ fn AppKitSurface::apply_frame_now(
         }
       }
       if !skip_corners && node.kind != Spacer {
+        let had_cc = node.clip_container is Some(_)
         sync_appkit_clipping_and_corners(node)
+        if (node.clip_container is Some(_)) != had_cc {
+          self.mark_overflow_hit_dirty(node_id)
+          if node.parent_id > 0 {
+            self.mark_overflow_hit_dirty(node.parent_id)
+          }
+        }
       }
       match node.backdrop_view {
         Some(bv) =>
@@ -780,6 +792,9 @@ fn AppKitSurface::apply_frame_now(
         sync_appkit_gradient(node)
       }
       if node.paint_spec is Some(_) || !node.paint_layers.is_empty() {
+        if has_fixed_paint {
+          self.flush_batched_frames()
+        }
         sync_appkit_paint(node)
       }
       match node.cover_layer {
