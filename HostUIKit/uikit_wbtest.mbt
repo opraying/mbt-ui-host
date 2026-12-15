@@ -334,3 +334,72 @@ test "Wave6A [HostUIKit]: inline label measure lookup, store, and 2-gen corner/t
   assert_true(uikit_label_measures_lookup(node, 50.0) is None)
   assert_true(uikit_label_measures_lookup(node, -1.0) is None)
 }
+
+///|
+test "Wave6B [HostUIKit]: UIKitTextMeasureKey distinguishes Styled->System, Styled->prop FontSize, and Wrap->max_lines" {
+  let dummy = @UIKit.UIView::from_object(
+    @Foundation.NSObject::new().as_object(),
+  )
+  let lbl = make_base_node(1, Label, dummy)
+  assert_eq(lbl.label_lines, 1)
+  let para = make_base_node(2, Paragraph, dummy)
+  assert_eq(para.label_lines, 0)
+
+  // 1. Styled font vs System font vs refresh_text_style(has_visual_font=false)
+  lbl.label_text = "Sample"
+  lbl.has_visual_font = true
+  lbl.visual_font_size = 24.0
+  lbl.visual_font_weight = 700
+  lbl.visual_font_family = Some("Inter")
+  let k_styled = uikit_make_text_measure_key(lbl, 4096L, 0.0, 0.0, 2.0)
+
+  // System(_)` font path overwrites visual_* and clears stale measure
+  lbl.visual_font_size = 13.0
+  lbl.visual_font_weight = 500
+  lbl.visual_font_family = None
+  let k_system = uikit_make_text_measure_key(lbl, 4096L, 0.0, 0.0, 2.0)
+  assert_true(k_styled != k_system)
+
+  // refresh_text_style sets has_visual_font = false
+  lbl.has_visual_font = false
+  lbl.font_size = 13.0
+  lbl.font_weight = Some(Medium)
+  let k_prop = uikit_make_text_measure_key(lbl, 4096L, 0.0, 0.0, 2.0)
+  assert_true(k_system != k_prop)
+  assert_true(k_styled != k_prop)
+
+  // 2. Wrap(Wrap) -> label_lines=0 vs apply_visuals(max_lines=0) on Label -> label_lines=1
+  lbl.label_lines = 0
+  let k_wrapped = uikit_make_text_measure_key(lbl, 4096L, 0.0, 0.0, 2.0)
+  lbl.label_lines = 1
+  let k_single = uikit_make_text_measure_key(lbl, 4096L, 0.0, 0.0, 2.0)
+  assert_true(k_wrapped != k_single)
+}
+
+///|
+test "Wave6B [HostUIKit]: open_popovers keeps open popovers tracked across commits and clears on dismiss" {
+  if is_uikit_available() {
+    let win = make_uikit_window(width=320.0, height=240.0)
+    let surf = UIKitSurface::new(win)
+    let p1 = surf.create_node(Popover)
+    let p2 = surf.create_node(Popover)
+    surf.insert_before(0, p1, None)
+    surf.insert_before(0, p2, None)
+    surf.set_prop(p1, Open(true))
+    assert_eq(surf.open_popovers.length(), 1)
+    surf.commit()
+    // Remains tracked across commits while want_open is true (reposition on relayout)
+    assert_eq(surf.open_popovers.length(), 1)
+    // Dismissing p1 clears both tracking and want_open
+    surf.set_prop(p1, Open(false))
+    assert_eq(surf.open_popovers.length(), 0)
+    assert_false(surf.nodes.get(p1).unwrap().want_open)
+    // Opening p2 later cannot reopen dismissed p1
+    surf.set_prop(p2, Open(true))
+    surf.commit()
+    assert_false(surf.nodes.get(p1).unwrap().popover_shown)
+    assert_true(surf.nodes.get(p2).unwrap().popover_shown)
+    surf.close()
+    assert_eq(surf.open_popovers.length(), 0)
+  }
+}

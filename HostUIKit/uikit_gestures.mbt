@@ -297,6 +297,8 @@ fn UIKitSurface::open_popover_overlay(
       let node_id = node.id
       let sub = b.on_click(fn(_) {
         if !node.applying.val {
+          node.want_open = false
+          self.untrack_open_popover(node_id)
           self.close_popover_overlay(node)
           self.emit_event(node_id, Dismiss)
         }

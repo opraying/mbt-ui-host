@@ -479,20 +479,16 @@ fn WinUI3Surface::emit_event(
 
 ///|
 fn WinUI3Surface::destroy_node(self : WinUI3Surface, id : Int32) -> Unit {
+  guard self.nodes.get(id) is Some(node) else { return }
   self.input_teardown(id)
-  match self.nodes.get(id) {
-    Some(node) => {
-      for cb_id in node.event_cb_ids {
-        event_callbacks.remove(cb_id)
-      }
-      node.event_cb_ids.clear()
-      if !node.testid.is_empty() &&
-        self.testids.get(node.testid) is Some(owner) &&
-        owner == id {
-        self.testids.remove(node.testid)
-      }
-    }
-    None => ()
+  for cb_id in node.event_cb_ids {
+    event_callbacks.remove(cb_id)
+  }
+  node.event_cb_ids.clear()
+  if !node.testid.is_empty() &&
+    self.testids.get(node.testid) is Some(owner) &&
+    owner == id {
+    self.testids.remove(node.testid)
   }
   self.detach_node(id)
   self.nodes.remove(id)

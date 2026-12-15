@@ -84,19 +84,25 @@ fn AndroidSurface::set_frame(
     Some(n) => n
     None => return
   }
+  let density = self.density
   if node.has_frame &&
     node.frame_x == x &&
     node.frame_y == y &&
     node.frame_w == w &&
-    node.frame_h == h {
+    node.frame_h == h &&
+    node.last_density == density {
     return
   }
-  let size_changed = !node.has_frame || node.frame_w != w || node.frame_h != h
+  let size_changed = !node.has_frame ||
+    node.frame_w != w ||
+    node.frame_h != h ||
+    node.last_density != density
   node.frame_x = x
   node.frame_y = y
   node.frame_w = w
   node.frame_h = h
   node.has_frame = true
+  node.last_density = density
   if id == 0 {
     return
   }

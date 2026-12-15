@@ -275,6 +275,7 @@ pub fn UIKitSurface::dismiss_testid(
     return false
   }
   node.want_open = false
+  self.untrack_open_popover(id)
   if node.popover_shown {
     node.applying.val = true
     self.close_popover_overlay(node)

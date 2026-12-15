@@ -124,7 +124,7 @@ priv struct UIKitNode {
   mut visuals_applied : Bool
   mut visuals_active : Bool
   mut label_text : String
-  mut wrap_mode : Int32
+  mut label_lines : Int32
   mut has_visual_font : Bool
   mut visual_font_size : Double
   mut visual_font_weight : Int32
@@ -240,8 +240,7 @@ priv struct UIKitTextMeasureKey {
   text_role_tag : Int32
   font_size_bits : Int64
   font_weight_tag : Int32
-  text_max_lines : Int32
-  wrap_mode : Int32
+  label_lines : Int32
   has_visual_font : Bool
   visual_font_family : String?
   visual_italic : Bool
@@ -286,7 +285,7 @@ pub struct UIKitSurface {
   priv mut style_sub_attached : Bool
   priv window_subs : Array[@Objc2Runtime.Subscription]
   priv pending_scrolls : Array[(Int32, Double, Double)]
-  priv mut has_pending_popovers : Bool
+  priv open_popovers : Array[Int32]
   priv mut display_scale_val : Double
   priv mut text_measure_hot : Map[UIKitTextMeasureKey, (Double, Double)]
   priv mut text_measure_warm : Map[UIKitTextMeasureKey, (Double, Double)]
@@ -416,7 +415,11 @@ fn make_base_node(
     visuals_applied: false,
     visuals_active: false,
     label_text: "",
-    wrap_mode: 0,
+    label_lines: if kind == Paragraph {
+      0
+    } else {
+      1
+    },
     has_visual_font: false,
     visual_font_size: 0.0,
     visual_font_weight: 0,
@@ -509,7 +512,7 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     style_sub_attached: false,
     window_subs: [],
     pending_scrolls: [],
-    has_pending_popovers: false,
+    open_popovers: [],
     display_scale_val: 0.0,
     text_measure_hot: Map([]),
     text_measure_warm: Map([]),
@@ -1072,25 +1075,51 @@ fn UIKitSurface::schedule_flush(
 }
 
 ///|
+fn UIKitSurface::track_open_popover(
+  self : UIKitSurface,
+  node_id : Int32,
+) -> Unit {
+  if !self.open_popovers.contains(node_id) {
+    self.open_popovers.push(node_id)
+  }
+}
+
+///|
+fn UIKitSurface::untrack_open_popover(
+  self : UIKitSurface,
+  node_id : Int32,
+) -> Unit {
+  for i = 0; i < self.open_popovers.length(); i = i + 1 {
+    if self.open_popovers[i] == node_id {
+      ignore(self.open_popovers.remove(i))
+      return
+    }
+  }
+}
+
+///|
 fn UIKitSurface::commit(self : UIKitSurface) -> Unit {
   if self.closed {
     return
   }
   let do_commit = fn() {
     self.flush_pending_scrolls()
-    if self.has_pending_popovers {
-      let mut still_pending = false
-      self.nodes.each(fn(_, node) {
-        if node.kind == Popover && node.want_open {
-          if !node.popover_shown {
+    if !self.open_popovers.is_empty() {
+      let mut i = 0
+      while i < self.open_popovers.length() {
+        let pid = self.open_popovers[i]
+        match self.nodes.get(pid) {
+          Some(node) if node.kind == Popover && node.want_open => {
             self.open_popover_overlay(node)
+            if node.want_open {
+              i += 1
+            } else {
+              ignore(self.open_popovers.remove(i))
+            }
           }
-          if node.want_open && !node.popover_shown {
-            still_pending = true
-          }
+          _ => ignore(self.open_popovers.remove(i))
         }
-      })
-      self.has_pending_popovers = still_pending
+      }
     }
   }
   if is_uikit_available() {
@@ -1108,7 +1137,7 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   }
   self.closed = true
   self.pending_scrolls.clear()
-  self.has_pending_popovers = false
+  self.open_popovers.clear()
   self.flush_cb = None
   match self.flush_waker {
     Some(w) => {
@@ -1121,7 +1150,6 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   self.font_cache.clear()
   self.text_measure_hot.clear()
   self.text_measure_warm.clear()
-  uikit_clear_color_caches()
   self.env_listeners.clear()
   for sub in self.window_subs {
     sub.cancel()
@@ -1136,5 +1164,6 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   for id in ids {
     self.destroy_node(id)
   }
+  self.free_node_ids.clear()
   self.root_view.remove_from_superview()
 }

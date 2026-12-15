@@ -281,6 +281,7 @@ fn apply_node_transform(node : UIKitNode) -> Unit {
 ///|
 fn refresh_text_style(node : UIKitNode) -> Unit {
   uikit_clear_label_measures(node)
+  node.has_visual_font = false
   let font = resolve_uifont(node.text_role, node.font_size, node.font_weight)
   let color = resolve_uicolor(node.color)
   match node.label {

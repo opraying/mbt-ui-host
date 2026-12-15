@@ -3,16 +3,11 @@ fn UIKitSurface::create_node(
   self : UIKitSurface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  let id = self.alloc_node_id()
-
   match kind {
     Custom(name) =>
       match self.custom_views.get(name) {
         Some(spec) => {
           let custom_id = (spec.create)()
-          if custom_id != id && id > 0 {
-            self.free_node_ids.push(id)
-          }
           if self.nodes.get(custom_id) is None {
             let v = @UIKit.UIView::new_with_frame(
               @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
@@ -25,6 +20,8 @@ fn UIKitSurface::create_node(
       }
     _ => ()
   }
+
+  let id = self.alloc_node_id()
 
   let zero_rect = @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0)
   let kind = kind.native_fallback_kind()
@@ -652,9 +649,6 @@ fn UIKitSurface::insert_before(
       _ => ()
     }
   }
-  if is_uikit_available() && child_id > 0 && child.kind != RefreshControl {
-    child.view.set_translates_autoresizing_mask_into_constraints(false)
-  }
 
   match before_id {
     Some(bid) => {
@@ -715,6 +709,8 @@ fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
   self.detach_node(node_id)
   self.clear_pending_scroll_for(node_id)
   if node.kind == Popover {
+    node.want_open = false
+    self.untrack_open_popover(node_id)
     self.close_popover_overlay(node)
   }
   clear_uikit_border_layers(node)

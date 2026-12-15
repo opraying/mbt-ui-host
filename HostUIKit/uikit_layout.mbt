@@ -22,18 +22,17 @@ fn UIKitSurface::display_scale(self : UIKitSurface) -> Double {
     .as_uitraitenvironment()
     .trait_collection()
   let ds = traits.display_scale()
-  let resolved = if ds > 0.0 {
-    ds
-  } else {
-    let s = self.window.screen().scale()
-    if s > 0.0 {
-      s
-    } else {
-      2.0
-    }
+  if ds > 0.0 {
+    self.display_scale_val = ds
+    return ds
   }
-  self.display_scale_val = resolved
-  resolved
+  let s = self.window.screen().scale()
+  if s > 0.0 {
+    self.display_scale_val = s
+    s
+  } else {
+    2.0
+  }
 }
 
 ///|
@@ -128,8 +127,7 @@ fn uikit_make_text_measure_key(
     text_role_tag,
     font_size_bits,
     font_weight_tag,
-    text_max_lines: node.text_max_lines,
-    wrap_mode: node.wrap_mode,
+    label_lines: node.label_lines,
     has_visual_font: node.has_visual_font,
     visual_font_family: node.visual_font_family,
     visual_italic: node.visual_italic,
@@ -430,24 +428,27 @@ fn UIKitSurface::set_frame(
       if !node.shadows_spec.is_empty() {
         sync_uikit_shadows(node)
       }
-    }
-    if node.border_sides_spec is Some(_) {
-      sync_uikit_border_layers(node)
+      if node.border_sides_spec is Some(_) {
+        sync_uikit_border_layers(node)
+      }
     }
   }
-  if node.kind == RowButton {
-    match node.button {
-      Some(hit) =>
-        hit.as_uiview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
-      None => ()
+  if size_changed {
+    if node.kind == RowButton {
+      match node.button {
+        Some(hit) =>
+          hit.as_uiview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+        None => ()
+      }
+    } else if node.kind == Label || node.kind == Paragraph {
+      layout_text_child(node, w, h)
+    } else if node.kind == Switch {
+      layout_switch_children(node, w, h)
+    } else if node.kind == Progress {
+      layout_progress_children(node, w, h)
     }
-  } else if node.kind == Label || node.kind == Paragraph {
-    layout_text_child(node, w, h)
-  } else if node.kind == Switch {
-    layout_switch_children(node, w, h)
-  } else if node.kind == Progress {
-    layout_progress_children(node, w, h)
-  } else if node.kind == Popover && node.popover_shown {
+  }
+  if node.kind == Popover && node.popover_shown {
     self.position_popover_overlay(node)
   }
 }

@@ -71,6 +71,7 @@ priv struct AndroidNode {
   mut frame_w : Double
   mut frame_h : Double
   mut has_frame : Bool
+  mut last_density : Double
   mut leaf_pad_w : Double
   mut leaf_pad_h : Double
   // Visual style state for GradientDrawable
@@ -290,6 +291,7 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     frame_w: 0.0,
     frame_h: 0.0,
     has_frame: false,
+    last_density: 0.0,
     leaf_pad_w: 0.0,
     leaf_pad_h: 0.0,
     surface: @UiHostCore.SurfaceToken::None,

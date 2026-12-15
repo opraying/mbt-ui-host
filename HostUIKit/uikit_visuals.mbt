@@ -1209,19 +1209,20 @@ fn UIKitSurface::apply_visuals(
       if (full || !(patch.max_lines is Keep)) &&
         (node.kind == Label || node.kind == Paragraph) {
         let ml = visuals.text.max_lines
-        if full || node.text_max_lines != ml {
+        let lines_i32 = if ml > 0 {
+          ml
+        } else if node.kind == Paragraph {
+          0
+        } else {
+          1
+        }
+        if full || node.text_max_lines != ml || node.label_lines != lines_i32 {
           node.text_max_lines = ml
+          node.label_lines = lines_i32
           uikit_clear_label_measures(node)
           match node.label {
             Some(lbl) => {
-              let lines = if ml > 0 {
-                ml.to_int64()
-              } else if node.kind == Paragraph {
-                0L
-              } else {
-                1L
-              }
-              lbl.set_number_of_lines(lines)
+              lbl.set_number_of_lines(lines_i32.to_int64())
               if ml == 1 || (ml <= 0 && node.kind == Label) {
                 lbl.set_line_break_mode(
                   @UIKit.NSLineBreakMode::by_truncating_tail(),
@@ -1278,7 +1279,15 @@ fn UIKitSurface::apply_visuals(
                 ) {
                 Some(sys_font) => {
                   match node.label {
-                    Some(lbl) => lbl.set_font(sys_font)
+                    Some(lbl) => {
+                      uikit_clear_label_measures(node)
+                      node.has_visual_font = true
+                      node.visual_font_size = sys.font_size
+                      node.visual_font_weight = sys.font_weight
+                      node.visual_font_family = sys.font_family
+                      node.visual_italic = false
+                      lbl.set_font(sys_font)
+                    }
                     None => ()
                   }
                   match node.field {

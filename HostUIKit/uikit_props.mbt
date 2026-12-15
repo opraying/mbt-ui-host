@@ -55,9 +55,9 @@ fn UIKitSurface::set_prop(
     Wrap(w) =>
       if node.kind == Label {
         uikit_clear_label_measures(node)
-        node.wrap_mode = match w {
-          Wrap => 1
-          NoWrap => 2
+        node.label_lines = match w {
+          Wrap => 0
+          NoWrap => 1
         }
         match node.label {
           Some(lbl) =>
@@ -418,11 +418,14 @@ fn UIKitSurface::set_prop(
       if node.kind == Popover {
         node.want_open = is_open
         if is_open {
-          self.has_pending_popovers = true
-        } else if node.popover_shown {
-          node.applying.val = true
-          self.close_popover_overlay(node)
-          node.applying.val = false
+          self.track_open_popover(node.id)
+        } else {
+          self.untrack_open_popover(node.id)
+          if node.popover_shown {
+            node.applying.val = true
+            self.close_popover_overlay(node)
+            node.applying.val = false
+          }
         }
       }
     Disabled(d) => {
