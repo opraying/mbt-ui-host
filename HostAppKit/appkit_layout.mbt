@@ -8,15 +8,13 @@ fn AppKitSurface::viewport_size(
         Some(cv) => {
           let b = cv.bounds()
           match self.nodes.get(0) {
-            Some(root_node) => {
-              let lf = root_node.last_frame
-              if lf.x != b.origin.x ||
-                lf.y != b.origin.y ||
-                lf.w != b.size.width ||
-                lf.h != b.size.height {
+            Some(root_node) =>
+              if root_node.last_x != b.origin.x ||
+                root_node.last_y != b.origin.y ||
+                root_node.last_w != b.size.width ||
+                root_node.last_h != b.size.height {
                 self.sync_root_frame()
               }
-            }
             None => ()
           }
           (b.size.width, b.size.height)
@@ -326,7 +324,6 @@ fn apply_node_transform(node : AppKitNode) -> Unit {
     Some(sup) => sup.set_wants_layer(true)
     None => ()
   }
-  let f = node.last_frame
   let vis : @FabricStyle.ViewVisuals = {
     ..@FabricStyle.ViewVisuals::default(),
     transform: {
@@ -339,7 +336,11 @@ fn apply_node_transform(node : AppKitNode) -> Unit {
     transform_ops: node.transform_ops,
     transform_origin: node.transform_origin,
   }
-  let m = vis.resolve_transform_matrix(f.w, f.h, centered_anchor=false)
+  let m = vis.resolve_transform_matrix(
+    node.last_w,
+    node.last_h,
+    centered_anchor=false,
+  )
   ignore(
     node.view.set_layer_affine_transform({
       a: m.a,
@@ -371,17 +372,17 @@ fn child_overflows_parent_frame(
   if child.has_overflow_hit_descendant {
     return true
   }
-  let cf = child.last_frame
-  if cf.w <= 0.0 || cf.h <= 0.0 {
+  let cw = child.last_w
+  let ch = child.last_h
+  if cw <= 0.0 || ch <= 0.0 {
     return false
   }
-  let pf = parent.last_frame
   let tx = child.translate_x
   let ty = child.translate_y
-  cf.x + tx < -0.5 ||
-  cf.y + ty < -0.5 ||
-  cf.x + cf.w + tx > pf.w + 0.5 ||
-  cf.y + cf.h + ty > pf.h + 0.5
+  child.last_x + tx < -0.5 ||
+  child.last_y + ty < -0.5 ||
+  child.last_x + cw + tx > parent.last_w + 0.5 ||
+  child.last_y + ch + ty > parent.last_h + 0.5
 }
 
 ///|
@@ -524,8 +525,7 @@ fn AppKitSurface::can_defer_offscreen_frame(
   if !self.in_live_resize || node.kind == Scroll || node.kind == Popover {
     return false
   }
-  let prev = node.last_frame
-  if prev.w <= 0.0 || prev.h <= 0.0 {
+  if node.last_w <= 0.0 || node.last_h <= 0.0 {
     return false
   }
   let scroll_id = self.find_enclosing_scroll_id(node)
@@ -533,7 +533,7 @@ fn AppKitSurface::can_defer_offscreen_frame(
     return false
   }
   guard self.nodes.get(scroll_id) is Some(sc) else { return false }
-  if sc.last_frame.h <= 0.0 {
+  if sc.last_h <= 0.0 {
     return false
   }
   let mut new_anc_y = 0.0
@@ -547,25 +547,25 @@ fn AppKitSurface::can_defer_offscreen_frame(
     if anc.has_deferred_frame {
       return true
     }
-    new_anc_y = new_anc_y + anc.last_frame.y
+    new_anc_y = new_anc_y + anc.last_y
     old_anc_y = old_anc_y +
       (if anc.frame_pass_id == self.layout_frame_pass_id {
         anc.prev_frame_y
       } else {
-        anc.last_frame.y
+        anc.last_y
       })
     cur_id = anc.parent_id
   }
   let scroll_y = sc.last_scroll_y
   let clip_h = match sc.clip_view {
-    Some(cv) => cv.as_nsview().bounds().size.height.max(sc.last_frame.h)
-    None => sc.last_frame.h
+    Some(cv) => cv.as_nsview().bounds().size.height.max(sc.last_h)
+    None => sc.last_h
   }
   let margin = 320.0
   let vis_top = scroll_y - margin
   let vis_bot = scroll_y + clip_h + margin
-  let old_top = old_anc_y + prev.y
-  let old_bot = old_top + prev.h
+  let old_top = old_anc_y + node.last_y
+  let old_bot = old_top + node.last_h
   let new_top = new_anc_y + new_y
   let new_bot = new_top + new_h
   (old_bot < vis_top || old_top > vis_bot) &&
@@ -583,17 +583,21 @@ fn AppKitSurface::flush_deferred_frames(self : AppKitSurface) -> Unit {
     for id in pending {
       match self.nodes.get(id) {
         Some(node) =>
-          match node.pending_deferred_frame {
-            Some(r) => {
-              node.pending_deferred_frame = None
-              node.has_deferred_frame = false
-              self.apply_frame_now(id, node, r.x, r.y, r.w, r.h)
-            }
-            None => node.has_deferred_frame = false
+          if node.has_deferred_frame {
+            node.has_deferred_frame = false
+            self.apply_frame_now(
+              id,
+              node,
+              node.defer_x,
+              node.defer_y,
+              node.defer_w,
+              node.defer_h,
+            )
           }
         None => ()
       }
     }
+    self.flush_batched_frames()
     self.flush_dirty_overflow_hit()
   })
 }
@@ -612,7 +616,10 @@ fn AppKitSurface::set_frame(
   }
   guard self.nodes.get(node_id) is Some(node) else { return }
   if self.can_defer_offscreen_frame(node, y, h) {
-    node.pending_deferred_frame = Some(@Taffy.Rect::new(x~, y~, w~, h~))
+    node.defer_x = x
+    node.defer_y = y
+    node.defer_w = w
+    node.defer_h = h
     if !node.has_deferred_frame {
       node.has_deferred_frame = true
       self.deferred_frame_nodes.push(node_id)
@@ -620,7 +627,6 @@ fn AppKitSurface::set_frame(
     return
   }
   if node.has_deferred_frame {
-    node.pending_deferred_frame = None
     node.has_deferred_frame = false
   }
   self.apply_frame_now(node_id, node, x, y, w, h)
@@ -636,20 +642,34 @@ fn AppKitSurface::apply_frame_now(
   w : Double,
   h : Double,
 ) -> Unit {
-  let prev = node.last_frame
-  let size_changed = prev.w != w ||
-    prev.h != h ||
-    prev.w <= 0.0 ||
-    prev.h <= 0.0
-  let pos_changed = prev.x != x || prev.y != y
+  let prev_w = node.last_w
+  let prev_h = node.last_h
+  let prev_x = node.last_x
+  let prev_y = node.last_y
+  let size_changed = prev_w != w ||
+    prev_h != h ||
+    prev_w <= 0.0 ||
+    prev_h <= 0.0
+  let pos_changed = prev_x != x || prev_y != y
   if node.frame_pass_id != self.layout_frame_pass_id {
-    node.prev_frame_y = prev.y
+    node.prev_frame_y = prev_y
     node.frame_pass_id = self.layout_frame_pass_id
   }
-  node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
-  let has_transform = appkit_node_has_transform(node)
+  node.last_x = x
+  node.last_y = y
+  node.last_w = w
+  node.last_h = h
+  let can_batch = node.kind != Scroll &&
+    node.kind != Popover &&
+    !node.paint_tiled
   if pos_changed || size_changed {
-    node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
+    if can_batch {
+      self.queue_batched_frame(node.view, x, y, w, h, size_changed)
+    } else if !size_changed {
+      node.view.set_frame_origin(@CoreFoundation.CGPoint::new(x, y))
+    } else {
+      node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
+    }
     if size_changed && !node.logical_children.is_empty() {
       self.mark_overflow_hit_dirty(node_id)
     }
@@ -664,7 +684,7 @@ fn AppKitSurface::apply_frame_now(
       }
     }
   }
-  if has_transform && size_changed {
+  if size_changed && appkit_node_has_transform(node) {
     apply_node_transform(node)
   }
   if size_changed && node.cursor_mode is Some(_) {
@@ -672,23 +692,86 @@ fn AppKitSurface::apply_frame_now(
   }
   if node.kind != Popover {
     if size_changed {
-      sync_appkit_corner_radius(node, w, h)
+      let skip_corners = if node.corner_radius <= 0.0 &&
+        !node_has_outer_decoration(node) &&
+        node.clip_container is None &&
+        !node.clips_to_bounds &&
+        node.kind != Image {
+        true
+      } else {
+        let eff = clamp_appkit_corner_radius(node.corner_radius, w, h)
+        let fits_cont = corner_curve_fits_continuous(
+          node.corner_curve,
+          eff,
+          w,
+          h,
+        )
+        if node.last_applied_eff_radius == eff &&
+          node.last_applied_continuous == fits_cont {
+          match node.clip_container {
+            Some(cc) =>
+              if can_batch {
+                self.queue_batched_frame(
+                  cc,
+                  0.0,
+                  0.0,
+                  w.max(0.0),
+                  h.max(0.0),
+                  true,
+                )
+              } else {
+                cc.set_frame(
+                  @CoreFoundation.CGRect::new(0.0, 0.0, w.max(0.0), h.max(0.0)),
+                )
+              }
+            None => ()
+          }
+          true
+        } else {
+          false
+        }
+      }
+      if !skip_corners && node.kind != Spacer {
+        sync_appkit_clipping_and_corners(node)
+      }
       match node.backdrop_view {
-        Some(bv) => bv.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+        Some(bv) =>
+          if can_batch {
+            self.queue_batched_frame(bv, 0.0, 0.0, w, h, true)
+          } else {
+            bv.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+          }
         None => ()
       }
       match node.border_box {
         Some(bx) =>
-          bx.as_nsview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+          if can_batch {
+            self.queue_batched_frame(bx.as_nsview(), 0.0, 0.0, w, h, true)
+          } else {
+            bx
+            .as_nsview()
+            .set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+          }
         None => ()
       }
       if node.border_sides_spec is Some(_) {
         sync_appkit_border_layers(node)
       }
-      sync_appkit_shadows(node)
-      sync_appkit_outline(node)
-      sync_appkit_gradient(node)
-      sync_appkit_paint(node)
+      if !node.shadows_spec.is_empty() ||
+        node.outer_shadow_layer is Some(_) ||
+        node.inset_shadow_layer is Some(_) ||
+        node.shadow_bg_cover_layer is Some(_) {
+        sync_appkit_shadows(node)
+      }
+      if node.outline_spec is Some(_) || node.outline_layer is Some(_) {
+        sync_appkit_outline(node)
+      }
+      if node.gradient_spec is Some(_) || node.gradient_layer is Some(_) {
+        sync_appkit_gradient(node)
+      }
+      if node.paint_spec is Some(_) || !node.paint_layers.is_empty() {
+        sync_appkit_paint(node)
+      }
       match node.cover_layer {
         Some(cl) =>
           @QuartzCore.CATransaction::without_actions(fn() {
@@ -702,17 +785,34 @@ fn AppKitSurface::apply_frame_now(
     if node.kind == RowButton {
       match node.button {
         Some(hit) =>
-          hit.as_nsview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+          if can_batch {
+            self.queue_batched_frame(hit.as_nsview(), 0.0, 0.0, w, h, true)
+          } else {
+            hit
+            .as_nsview()
+            .set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
+          }
         None => ()
       }
     } else if node.kind == Image {
       match node.image_view {
         Some(iv) =>
-          iv
-          .as_nsview()
-          .set_frame(
-            @CoreFoundation.CGRect::new(0.0, 0.0, w.max(0.0), h.max(0.0)),
-          )
+          if can_batch {
+            self.queue_batched_frame(
+              iv.as_nsview(),
+              0.0,
+              0.0,
+              w.max(0.0),
+              h.max(0.0),
+              true,
+            )
+          } else {
+            iv
+            .as_nsview()
+            .set_frame(
+              @CoreFoundation.CGRect::new(0.0, 0.0, w.max(0.0), h.max(0.0)),
+            )
+          }
         None => ()
       }
     } else if node.kind == Label ||
@@ -751,8 +851,8 @@ fn AppKitSurface::apply_layout(
   }
   if node.insets != next_insets {
     node.insets = next_insets
-    if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-      layout_text_child(node, node.last_frame.w, node.last_frame.h)
+    if node.last_w > 0.0 || node.last_h > 0.0 {
+      layout_text_child(node, node.last_w, node.last_h)
     }
   }
 }
@@ -786,6 +886,7 @@ fn AppKitSurface::set_scroll_offset_on_node(
   y : Double,
 ) -> Unit {
   self.flush_deferred_frames()
+  self.flush_batched_frames()
   if node.kind != Scroll || node.user_scrolling {
     return
   }
@@ -888,6 +989,7 @@ fn AppKitSurface::reveal_node(
   margin : Double,
 ) -> Bool {
   self.flush_deferred_frames()
+  self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return false }
   let mut pid = node.parent_id
   for _ in 0..<256 {

@@ -34,8 +34,8 @@ fn refresh_text_style(node : AppKitNode) -> Unit {
       color_key=color_token_key(node.color),
     )
     sync_label_text(node)
-    if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-      layout_text_child(node, node.last_frame.w, node.last_frame.h)
+    if node.last_w > 0.0 || node.last_h > 0.0 {
+      layout_text_child(node, node.last_w, node.last_h)
     }
     return
   }
@@ -49,8 +49,8 @@ fn refresh_text_style(node : AppKitNode) -> Unit {
   tf.set_text_color(Some(resolve_color(node.color)))
   sync_label_text(node)
   if (node.kind == Label || node.kind == Paragraph) &&
-    (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-    layout_text_child(node, node.last_frame.w, node.last_frame.h)
+    (node.last_w > 0.0 || node.last_h > 0.0) {
+    layout_text_child(node, node.last_w, node.last_h)
   }
 }
 
@@ -239,8 +239,8 @@ fn AppKitSurface::swap_text_field_secure(
     node,
     clamp_appkit_corner_radius(node.corner_radius, fw, fh),
   )
-  if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-    layout_text_child(node, node.last_frame.w, node.last_frame.h)
+  if node.last_w > 0.0 || node.last_h > 0.0 {
+    layout_text_child(node, node.last_w, node.last_h)
   }
   if was_focused {
     self.focused_node = Some(node.id)
@@ -320,8 +320,8 @@ fn sync_appkit_image_presentation(node : AppKitNode) -> Unit {
               cl.set_frame_rect(
                 0.0,
                 0.0,
-                node.last_frame.w.max(0.0),
-                node.last_frame.h.max(0.0),
+                node.last_w.max(0.0),
+                node.last_h.max(0.0),
               )
               img.with_cg_image(fn(cg_opt) {
                 match cg_opt {
@@ -425,8 +425,8 @@ fn AppKitSurface::set_prop_on_node(
       if (
           node.kind == Label || node.kind == Paragraph || node.kind == TextField
         ) &&
-        (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-        layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        (node.last_w > 0.0 || node.last_h > 0.0) {
+        layout_text_child(node, node.last_w, node.last_h)
       }
     }
     Align(a) =>
@@ -438,8 +438,8 @@ fn AppKitSurface::set_prop_on_node(
       node.wrap_mode = w
       if node.kind == Label {
         sync_label_text(node)
-        if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-          layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        if node.last_w > 0.0 || node.last_h > 0.0 {
+          layout_text_child(node, node.last_w, node.last_h)
         }
       }
     }
@@ -577,8 +577,8 @@ fn AppKitSurface::set_prop_on_node(
           Some(tf) => {
             tf.set_text(t)
             tf.as_nsview().set_hidden(t.is_empty())
-            if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-              layout_switch_children(node, node.last_frame.w, node.last_frame.h)
+            if node.last_w > 0.0 || node.last_h > 0.0 {
+              layout_switch_children(node, node.last_w, node.last_h)
             }
           }
           None => ()

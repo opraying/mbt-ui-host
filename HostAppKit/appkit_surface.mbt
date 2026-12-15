@@ -64,7 +64,10 @@ priv struct AppKitNode {
   mut slider_min : Double
   mut slider_max : Double
   mut slider_step : Double
-  mut last_frame : @Taffy.Rect
+  mut last_x : Double
+  mut last_y : Double
+  mut last_w : Double
+  mut last_h : Double
   mut disabled : Bool
   mut is_hidden : Bool
   mut opacity : Double
@@ -81,7 +84,12 @@ priv struct AppKitNode {
   mut overflow_dirty : Bool
   mut scroll_ancestor_id : Int32
   mut has_deferred_frame : Bool
-  mut pending_deferred_frame : @Taffy.Rect?
+  mut defer_x : Double
+  mut defer_y : Double
+  mut defer_w : Double
+  mut defer_h : Double
+  mut last_applied_eff_radius : Double
+  mut last_applied_continuous : Bool
   mut prev_frame_y : Double
   mut frame_pass_id : Int32
   mut image_fit : @UiHostCore.ImageFit
@@ -187,6 +195,11 @@ priv struct AppKitNode {
   mut label_dirty : Bool
   /// Memoized `(constraint, width, height)` measurements of `label_attr`.
   label_measures : Array[(Double, Double, Double)]
+  mut unwrapped_w : Double
+  mut unwrapped_h : Double
+  mut last_wrap_avail : Double
+  mut last_wrap_w : Double
+  mut last_wrap_h : Double
   mut text_raw_baseline : Double?
   rich_runs : Array[AppKitRichRun]
   mut rich_raw : String
@@ -215,19 +228,12 @@ fn default_appkit_font_key() -> AppKitFontKey {
 #derive(Eq, Hash)
 priv struct AppKitTextMeasureKey {
   text : String
-  text_transform : Int32
-  font_size_bits : Int64
-  font_weight : Int32
   font_family : String
-  font_italic : Bool
+  font_size_bits : Int64
   line_height_bits : Int64
   letter_spacing_bits : Int64
-  max_lines : Int32
-  single_line : Bool
-  has_class : Bool
-  selectable : Bool
   avail_w_q : Int64
-  scale_q : Int32
+  flags : UInt64
 }
 
 ///|
@@ -268,8 +274,8 @@ pub struct AppKitSurface {
   priv dirty_ax_buttons : Array[Int32]
   priv mut last_hub_dims : (Double, Double, Double)?
   priv font_cache : Map[AppKitFontKey, @AppKit.NSFont]
-  priv mut text_measure_hot : Map[AppKitTextMeasureKey, (Double, Double)]
-  priv mut text_measure_warm : Map[AppKitTextMeasureKey, (Double, Double)]
+  priv mut text_measure_hot : Map[AppKitTextMeasureKey, (Double, Double, Bool)]
+  priv mut text_measure_warm : Map[AppKitTextMeasureKey, (Double, Double, Bool)]
   priv mut text_measure_hits : Int64
   priv mut text_measure_misses : Int64
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
@@ -286,6 +292,10 @@ pub struct AppKitSurface {
   priv mut cached_safe_key : (UInt64, Bool, Double, (Double, Double)?)?
   priv mut layout_frame_pass_id : Int32
   priv mut in_live_resize : Bool
+  priv mut batch_frame_ptrs : FixedArray[UInt64]
+  priv mut batch_frame_rects : FixedArray[Double]
+  priv mut batch_frame_flags : FixedArray[Int32]
+  priv mut batch_frame_len : Int32
   priv mut has_pending_popovers : Bool
   priv mut closed : Bool
 }
@@ -350,7 +360,10 @@ fn make_base_node(
     slider_min: 0.0,
     slider_max: 1.0,
     slider_step: 0.0,
-    last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0),
+    last_x: 0.0,
+    last_y: 0.0,
+    last_w: 0.0,
+    last_h: 0.0,
     disabled: false,
     is_hidden: false,
     opacity: 1.0,
@@ -367,7 +380,12 @@ fn make_base_node(
     overflow_dirty: false,
     scroll_ancestor_id: -1,
     has_deferred_frame: false,
-    pending_deferred_frame: None,
+    defer_x: 0.0,
+    defer_y: 0.0,
+    defer_w: 0.0,
+    defer_h: 0.0,
+    last_applied_eff_radius: -1.0,
+    last_applied_continuous: false,
     prev_frame_y: 0.0,
     frame_pass_id: -1,
     image_fit: Contain,
@@ -463,6 +481,11 @@ fn make_base_node(
     label_attr: None,
     label_dirty: false,
     label_measures: [],
+    unwrapped_w: -1.0,
+    unwrapped_h: -1.0,
+    last_wrap_avail: -1.0,
+    last_wrap_w: -1.0,
+    last_wrap_h: -1.0,
     text_raw_baseline: None,
     rich_runs: [],
     rich_raw: "",
@@ -510,12 +533,10 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   let root_base = make_base_node(0, Root, root_view, backing_scale=win_scale)
   let root_node : AppKitNode = {
     ..root_base,
-    last_frame: @Taffy.Rect::new(
-      x=b.origin.x,
-      y=b.origin.y,
-      w=b.size.width,
-      h=b.size.height,
-    ),
+    last_x: b.origin.x,
+    last_y: b.origin.y,
+    last_w: b.size.width,
+    last_h: b.size.height,
     testid: "root",
   }
   let nodes : Map[Int32, AppKitNode] = Map([])
@@ -568,6 +589,10 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     cached_safe_key: None,
     layout_frame_pass_id: 0,
     in_live_resize: false,
+    batch_frame_ptrs: FixedArray::make(256, 0UL),
+    batch_frame_rects: FixedArray::make(1024, 0.0),
+    batch_frame_flags: FixedArray::make(256, 0),
+    batch_frame_len: 0,
     has_pending_popovers: false,
     closed: false,
   }
@@ -591,7 +616,10 @@ pub fn AppKitSurface::new_headless(
   let root_base = make_base_node(0, Root, root_view, backing_scale=2.0)
   let root_node : AppKitNode = {
     ..root_base,
-    last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w~, h~),
+    last_x: 0.0,
+    last_y: 0.0,
+    last_w: w,
+    last_h: h,
     testid: "root",
   }
   let nodes : Map[Int32, AppKitNode] = Map([])
@@ -644,6 +672,10 @@ pub fn AppKitSurface::new_headless(
     cached_safe_key: None,
     layout_frame_pass_id: 0,
     in_live_resize: false,
+    batch_frame_ptrs: FixedArray::make(256, 0UL),
+    batch_frame_rects: FixedArray::make(1024, 0.0),
+    batch_frame_flags: FixedArray::make(256, 0),
+    batch_frame_len: 0,
     has_pending_popovers: false,
     closed: false,
   }
@@ -1034,7 +1066,7 @@ fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
       let changed = (node.backing_scale - scale).abs() > 0.001
       node.backing_scale = scale
       if changed {
-        node.label_measures.clear()
+        clear_label_measures(node)
       }
       sync_node_decoration_scales(node, scale, rebuild_tiles=changed)
     }
@@ -1047,7 +1079,7 @@ fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
 fn AppKitSurface::text_measure_cache_get(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-) -> (Double, Double)? {
+) -> (Double, Double, Bool)? {
   match self.text_measure_hot.get(key) {
     Some(v) => {
       self.text_measure_hits += 1L
@@ -1079,7 +1111,7 @@ fn AppKitSurface::text_measure_cache_get(
 fn AppKitSurface::text_measure_cache_peek(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-) -> (Double, Double)? {
+) -> (Double, Double, Bool)? {
   match self.text_measure_hot.get(key) {
     Some(v) => Some(v)
     None => self.text_measure_warm.get(key)
@@ -1091,7 +1123,7 @@ fn AppKitSurface::text_measure_cache_peek(
 fn AppKitSurface::text_measure_cache_put(
   self : AppKitSurface,
   key : AppKitTextMeasureKey,
-  size : (Double, Double),
+  size : (Double, Double, Bool),
 ) -> Unit {
   if self.text_measure_hot.length() >= TEXT_MEASURE_CACHE_HALF_CAP {
     self.text_measure_warm = self.text_measure_hot
@@ -1108,7 +1140,7 @@ pub fn AppKitSurface::trim_caches(self : AppKitSurface) -> Unit {
   self.text_measure_hot.clear()
   self.text_measure_warm.clear()
   for _, node in self.nodes {
-    node.label_measures.clear()
+    clear_label_measures(node)
   }
 }
 
@@ -1137,6 +1169,7 @@ pub fn AppKitSurface::set_viewport_size(
   width : Double,
   height : Double,
 ) -> Unit {
+  self.flush_batched_frames()
   let w = if width > 0.0 { width } else { 1.0 }
   let h = if height > 0.0 { height } else { 1.0 }
   self.headless_width = w
@@ -1150,7 +1183,10 @@ pub fn AppKitSurface::set_viewport_size(
   match self.nodes.get(0) {
     Some(root_node) => {
       root_node.view.set_frame(rect)
-      root_node.last_frame = @Taffy.Rect::new(x=0.0, y=0.0, w~, h~)
+      root_node.last_x = 0.0
+      root_node.last_y = 0.0
+      root_node.last_w = w
+      root_node.last_h = h
     }
     None => ()
   }
@@ -1159,24 +1195,22 @@ pub fn AppKitSurface::set_viewport_size(
 
 ///|
 fn AppKitSurface::sync_root_frame(self : AppKitSurface) -> Unit {
+  self.flush_batched_frames()
   guard self.window is Some(win) else { return }
   match (win.content_view(), self.nodes.get(0)) {
     (Some(cv), Some(root_node)) => {
       let b = cv.bounds()
-      let lf = root_node.last_frame
-      if lf.x == b.origin.x &&
-        lf.y == b.origin.y &&
-        lf.w == b.size.width &&
-        lf.h == b.size.height {
+      if root_node.last_x == b.origin.x &&
+        root_node.last_y == b.origin.y &&
+        root_node.last_w == b.size.width &&
+        root_node.last_h == b.size.height {
         return
       }
       root_node.view.set_frame(b)
-      root_node.last_frame = @Taffy.Rect::new(
-        x=b.origin.x,
-        y=b.origin.y,
-        w=b.size.width,
-        h=b.size.height,
-      )
+      root_node.last_x = b.origin.x
+      root_node.last_y = b.origin.y
+      root_node.last_w = b.size.width
+      root_node.last_h = b.size.height
     }
     _ => ()
   }
@@ -1497,6 +1531,63 @@ fn AppKitSurface::schedule_flush(
 }
 
 ///|
+fn AppKitSurface::queue_batched_frame(
+  self : AppKitSurface,
+  view : @AppKit.NSView,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  size_changed : Bool,
+) -> Unit {
+  let n = self.batch_frame_len
+  let cap = self.batch_frame_ptrs.length()
+  if n >= cap {
+    let next_cap = cap * 2
+    let next_ptrs = FixedArray::make(next_cap, 0UL)
+    let next_rects = FixedArray::make(next_cap * 4, 0.0)
+    let next_flags = FixedArray::make(next_cap, 0)
+    for i in 0..<n {
+      next_ptrs[i] = self.batch_frame_ptrs[i]
+      next_flags[i] = self.batch_frame_flags[i]
+    }
+    for j in 0..<(n * 4) {
+      next_rects[j] = self.batch_frame_rects[j]
+    }
+    self.batch_frame_ptrs = next_ptrs
+    self.batch_frame_rects = next_rects
+    self.batch_frame_flags = next_flags
+  }
+  self.batch_frame_ptrs[n] = view
+    .as_object()
+    .raw_ptr()
+    .addr()
+    .reinterpret_as_uint64()
+  let off = n * 4
+  self.batch_frame_rects[off] = x
+  self.batch_frame_rects[off + 1] = y
+  self.batch_frame_rects[off + 2] = w
+  self.batch_frame_rects[off + 3] = h
+  self.batch_frame_flags[n] = if size_changed { 1 } else { 0 }
+  self.batch_frame_len = n + 1
+}
+
+///|
+fn AppKitSurface::flush_batched_frames(self : AppKitSurface) -> Unit {
+  let n = self.batch_frame_len
+  if n <= 0 {
+    return
+  }
+  self.batch_frame_len = 0
+  @AppKit.apply_frames_batch(
+    n,
+    self.batch_frame_ptrs,
+    self.batch_frame_rects,
+    self.batch_frame_flags,
+  )
+}
+
+///|
 fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
   if self.closed {
     return
@@ -1508,6 +1599,7 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     }
   }
   @QuartzCore.CATransaction::without_actions(fn() {
+    self.flush_batched_frames()
     flush_pending_label_syncs()
     self.flush_pending_attaches()
     self.flush_pending_scrolls()
@@ -1806,6 +1898,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.dirty_ax_buttons.clear()
   self.dirty_overflow_nodes.clear()
   self.deferred_frame_nodes.clear()
+  self.batch_frame_len = 0
   self.cached_safe_insets = None
   self.cached_safe_key = None
   self.in_live_resize = false

@@ -313,7 +313,7 @@ fn sync_label_text(node : AppKitNode) -> Unit {
   if !appkit_node_is_label(node) {
     return
   }
-  node.label_measures.clear()
+  clear_label_measures(node)
   node.text_raw_baseline = None
   if !node.label_dirty {
     node.label_dirty = true
@@ -353,8 +353,8 @@ fn flush_pending_label_syncs() -> Unit {
     if node.label_dirty {
       node.label_dirty = false
       rebuild_label_text(node)
-      if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-        layout_text_child(node, node.last_frame.w, node.last_frame.h)
+      if node.last_w > 0.0 || node.last_h > 0.0 {
+        layout_text_child(node, node.last_w, node.last_h)
       }
     }
   }
@@ -646,8 +646,8 @@ fn upgrade_label_to_field(node : AppKitNode) -> Unit {
   node.label_attr = None
   sync_label_text(node)
   flush_label_text(node)
-  if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-    layout_text_child(node, node.last_frame.w, node.last_frame.h)
+  if node.last_w > 0.0 || node.last_h > 0.0 {
+    layout_text_child(node, node.last_w, node.last_h)
   }
 }
 
@@ -713,6 +713,20 @@ fn align_line_height_to_scale(h : Double, scale : Double) -> Double {
 }
 
 ///|
+
+///|
+fn clear_label_measures(node : AppKitNode) -> Unit {
+  node.unwrapped_w = -1.0
+  node.unwrapped_h = -1.0
+  node.last_wrap_avail = -1.0
+  node.last_wrap_w = -1.0
+  node.last_wrap_h = -1.0
+  if !node.label_measures.is_empty() {
+    node.label_measures.clear()
+  }
+}
+
+///|
 fn build_text_measure_key(
   node : AppKitNode,
   single : Bool,
@@ -727,36 +741,55 @@ fn build_text_measure_key(
     -1L
   }
   let scale_q = (scale * 100.0).round().to_int()
+  let mut flags : UInt64 = (node.text_transform & 0x7).to_uint64()
+  if node.font_key.italic {
+    flags = flags | 8UL
+  }
+  if single {
+    flags = flags | 16UL
+  }
+  if appkit_node_has_class(node) {
+    flags = flags | 32UL
+  }
+  if selectable {
+    flags = flags | 64UL
+  }
+  flags = flags |
+    ((node.font_key.weight.reinterpret_as_uint() & 0xFFFU).to_uint64() << 8)
+  flags = flags |
+    ((node.text_max_lines.reinterpret_as_uint() & 0xFFFFU).to_uint64() << 20)
+  flags = flags | ((scale_q.reinterpret_as_uint() & 0xFFFFU).to_uint64() << 36)
   {
     text: node.label_text,
-    text_transform: node.text_transform,
-    font_size_bits: node.font_key.size_bits,
-    font_weight: node.font_key.weight,
     font_family: node.font_key.family,
-    font_italic: node.font_key.italic,
+    font_size_bits: node.font_key.size_bits,
     line_height_bits: lh.reinterpret_as_int64(),
     letter_spacing_bits: node.text_letter_spacing.reinterpret_as_int64(),
-    max_lines: node.text_max_lines,
-    single_line: single,
-    has_class: appkit_node_has_class(node),
-    selectable,
     avail_w_q,
-    scale_q,
+    flags,
   }
 }
 
 ///|
 fn label_measures_lookup(node : AppKitNode, key : Double) -> (Double, Double)? {
+  if key < 0.0 {
+    if node.unwrapped_w >= 0.0 {
+      return Some((node.unwrapped_w, node.unwrapped_h))
+    }
+  } else {
+    if node.unwrapped_w >= 0.0 && key >= node.unwrapped_w {
+      return Some((node.unwrapped_w, node.unwrapped_h))
+    }
+    if node.last_wrap_avail == key {
+      return Some((node.last_wrap_w, node.last_wrap_h))
+    }
+  }
+  if node.label_measures.is_empty() {
+    return None
+  }
   for e in node.label_measures {
     if e.0 == key {
       return Some((e.1, e.2))
-    }
-  }
-  if key > 0.0 {
-    for e in node.label_measures {
-      if e.0 < 0.0 && key >= e.1 {
-        return Some((e.1, e.2))
-      }
     }
   }
   None
@@ -770,20 +803,19 @@ fn label_measures_store(
   h : Double,
   also_unconstrained : Bool,
 ) -> Unit {
-  if node.label_measures.length() >= 8 {
-    node.label_measures.clear()
+  if key < 0.0 || also_unconstrained {
+    node.unwrapped_w = w
+    node.unwrapped_h = h
   }
-  node.label_measures.push((key, w, h))
-  if also_unconstrained && key > 0.0 {
-    let mut has_unconstrained = false
-    for e in node.label_measures {
-      if e.0 < 0.0 {
-        has_unconstrained = true
-        break
+  if key > 0.0 {
+    node.last_wrap_avail = key
+    node.last_wrap_w = w
+    node.last_wrap_h = h
+    if !also_unconstrained {
+      if node.label_measures.length() >= 8 {
+        node.label_measures.clear()
       }
-    }
-    if !has_unconstrained {
-      node.label_measures.push((-1.0, w, h))
+      node.label_measures.push((key, w, h))
     }
   }
 }
@@ -816,17 +848,17 @@ fn measure_static_label(
   if node.rich_runs.is_empty() {
     let cache_key = build_text_measure_key(node, single, false, key, scale)
     match surface.text_measure_cache_get(cache_key) {
-      Some(hit) => {
-        label_measures_store(node, key, hit.0, hit.1, false)
-        return hit
+      Some((w, h, unwrapped_ok)) => {
+        label_measures_store(node, key, w, h, unwrapped_ok)
+        return (w, h)
       }
       None => ()
     }
     if key > 0.0 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
       match surface.text_measure_cache_peek(un_key) {
-        Some((w0, h0)) if key >= w0 => {
-          label_measures_store(node, -1.0, w0, h0, false)
+        Some((w0, h0, _)) if key >= w0 => {
+          label_measures_store(node, -1.0, w0, h0, true)
           return (w0, h0)
         }
         _ => ()
@@ -868,11 +900,12 @@ fn measure_static_label(
         scale,
       )
     }
-    label_measures_store(node, key, w, h, single_line_fit)
-    surface.text_measure_cache_put(cache_key, (w, h))
+    let unwrapped_ok = single_line_fit || key < 0.0
+    label_measures_store(node, key, w, h, unwrapped_ok)
+    surface.text_measure_cache_put(cache_key, (w, h, unwrapped_ok))
     if single_line_fit && key > 0.0 {
       let un_key = build_text_measure_key(node, single, false, -1.0, scale)
-      surface.text_measure_cache_put(un_key, (w, h))
+      surface.text_measure_cache_put(un_key, (w, h, true))
     }
     return (w, h)
   }
@@ -948,16 +981,16 @@ fn measure_label_text(
   let cache_key_opt : AppKitTextMeasureKey? = if node.rich_runs.is_empty() {
     let ck = build_text_measure_key(node, single, true, avail_key, scale)
     match surface.text_measure_cache_get(ck) {
-      Some(hit) => {
-        label_measures_store(node, avail_key, hit.0, hit.1, false)
-        return hit
+      Some((w, h, unwrapped_ok)) => {
+        label_measures_store(node, avail_key, w, h, unwrapped_ok)
+        return (w, h)
       }
       None => {
         if avail_key > 0.0 {
           let un_key = build_text_measure_key(node, single, true, -1.0, scale)
           match surface.text_measure_cache_peek(un_key) {
-            Some((w0, h0)) if avail_key >= w0 => {
-              label_measures_store(node, -1.0, w0, h0, false)
+            Some((w0, h0, _)) if avail_key >= w0 => {
+              label_measures_store(node, -1.0, w0, h0, true)
               return (w0, h0)
             }
             _ => ()
@@ -1011,13 +1044,14 @@ fn measure_label_text(
   } else {
     ceil_to_scale_eps(sz.height, scale)
   }
-  label_measures_store(node, avail_key, w, h, single_line_fit)
+  let unwrapped_ok = single_line_fit || avail_key < 0.0
+  label_measures_store(node, avail_key, w, h, unwrapped_ok)
   match cache_key_opt {
     Some(ck) => {
-      surface.text_measure_cache_put(ck, (w, h))
+      surface.text_measure_cache_put(ck, (w, h, unwrapped_ok))
       if single_line_fit && avail_key > 0.0 {
         let un_key = build_text_measure_key(node, single, true, -1.0, scale)
-        surface.text_measure_cache_put(un_key, (w, h))
+        surface.text_measure_cache_put(un_key, (w, h, true))
       }
     }
     None => ()

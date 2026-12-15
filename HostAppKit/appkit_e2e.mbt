@@ -87,6 +87,7 @@ pub fn AppKitSurface::frame_by_testid(
   self : AppKitSurface,
   testid : String,
 ) -> @Taffy.Rect? {
+  self.flush_batched_frames()
   match self.by_testid.get(testid) {
     Some(id) =>
       match self.nodes.get(id) {
@@ -210,6 +211,7 @@ pub fn AppKitSurface::click_through_window_testid(
   self : AppKitSurface,
   testid : String,
 ) -> Bool {
+  self.flush_batched_frames()
   guard self.by_testid.get(testid) is Some(id) else { return false }
   guard self.nodes.get(id) is Some(node) else { return false }
   let target = node.view
@@ -561,6 +563,7 @@ fn prop_to_json(prop : @UiHostCore.HostProp) -> @json.Json {
 ///|
 /// Export a deterministic JSON snapshot of the live AppKit widget tree and host state.
 pub fn AppKitSurface::snapshot_json(self : AppKitSurface) -> @json.Json {
+  self.flush_batched_frames()
   fn node_json(id : Int32) -> @json.Json {
     match self.nodes.get(id) {
       Some(n) => {
@@ -672,6 +675,7 @@ pub fn AppKitSurface::capture_window_png(
   self : AppKitSurface,
   path : String,
 ) -> Bool {
+  self.flush_batched_frames()
   let content = match self.window {
     Some(win) =>
       match win.content_view() {
@@ -704,6 +708,7 @@ pub fn AppKitSurface::capture_window_png(
 fn AppKitSurface::capture_bitmap_rep(
   self : AppKitSurface,
 ) -> Result[(@AppKit.NSBitmapImageRep, Int32, Int32, Double), String] {
+  self.flush_batched_frames()
   let content = match self.window {
     Some(win) =>
       match win.content_view() {

@@ -194,6 +194,7 @@ fn ensure_clip_container(node : AppKitNode) -> @AppKit.NSView {
       }
       node.clip_container = Some(cc)
       node.cached_layer = None
+      node.last_applied_eff_radius = -1.0
       cc
     }
   }
@@ -204,6 +205,7 @@ fn teardown_clip_container(node : AppKitNode) -> Unit {
   guard node.clip_container is Some(cc) else { return }
   node.clip_container = None
   node.cached_layer = None
+  node.last_applied_eff_radius = -1.0
   let host = node.content_view
   let subs = cc.subviews()
   let to_move : Array[@AppKit.NSView] = []
@@ -230,6 +232,9 @@ fn teardown_clip_container(node : AppKitNode) -> Unit {
 
 ///|
 fn sync_appkit_focus_ring_radius(node : AppKitNode, eff_rad : Double) -> Unit {
+  if eff_rad <= 0.0 && !node.focus_ring_rad_set {
+    return
+  }
   let ring_view_opt : @AppKit.NSView? = match node.field {
     Some(tf) if node.kind == TextField || node.kind == SearchField =>
       Some(tf.as_nsview())
@@ -291,7 +296,7 @@ fn node_layout_size(node : AppKitNode) -> (Double, Double) {
   if node.kind == Popover {
     (node.popover_width, node.popover_height)
   } else {
-    (node.last_frame.w, node.last_frame.h)
+    (node.last_w, node.last_h)
   }
 }
 
@@ -378,6 +383,26 @@ fn get_ca_fill_rule_even_odd_ns() -> @Foundation.NSString {
       cached_ca_fill_rule_even_odd.val = Some(ns)
       ns
     }
+  }
+}
+
+///|
+fn corner_curve_fits_continuous(
+  curve : @TailwindTokens.CornerCurve,
+  eff_rad : Double,
+  fw : Double,
+  fh : Double,
+) -> Bool {
+  match curve {
+    Continuous => {
+      let short_side = fw.min(fh)
+      if short_side <= 0.0 {
+        true
+      } else {
+        eff_rad * 3.056 <= short_side
+      }
+    }
+    _ => false
   }
 }
 
@@ -580,14 +605,17 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
     None => ()
   }
   sync_appkit_focus_ring_radius(node, eff)
+  node.last_applied_eff_radius = eff
+  node.last_applied_continuous = corner_curve_fits_continuous(
+    node.corner_curve,
+    eff,
+    fw,
+    fh,
+  )
 }
 
 ///|
-fn sync_appkit_corner_radius(
-  node : AppKitNode,
-  _w : Double,
-  _h : Double,
-) -> Unit {
+fn sync_appkit_corner_radius(node : AppKitNode, w : Double, h : Double) -> Unit {
   if node.kind == Spacer {
     return
   }
@@ -596,6 +624,19 @@ fn sync_appkit_corner_radius(
     node.clip_container is None &&
     !node.clips_to_bounds &&
     node.kind != Image {
+    return
+  }
+  let eff = clamp_appkit_corner_radius(node.corner_radius, w, h)
+  let fits_cont = corner_curve_fits_continuous(node.corner_curve, eff, w, h)
+  if node.last_applied_eff_radius == eff &&
+    node.last_applied_continuous == fits_cont {
+    match node.clip_container {
+      Some(cc) =>
+        cc.set_frame(
+          @CoreFoundation.CGRect::new(0.0, 0.0, w.max(0.0), h.max(0.0)),
+        )
+      None => ()
+    }
     return
   }
   sync_appkit_clipping_and_corners(node)
@@ -1309,7 +1350,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
     let (w, h) = if node.kind == Popover {
       (node.popover_width.max(0.0), node.popover_height.max(0.0))
     } else {
-      (node.last_frame.w.max(0.0), node.last_frame.h.max(0.0))
+      (node.last_w.max(0.0), node.last_h.max(0.0))
     }
     sync_appkit_dashed_border(
       node,
@@ -1334,7 +1375,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
   let (w, h) = if node.kind == Popover {
     (node.popover_width.max(0.0), node.popover_height.max(0.0))
   } else {
-    (node.last_frame.w.max(0.0), node.last_frame.h.max(0.0))
+    (node.last_w.max(0.0), node.last_h.max(0.0))
   }
   let flipped = target.is_flipped()
   @QuartzCore.CATransaction::without_actions(fn() {
@@ -2018,8 +2059,8 @@ fn AppKitSurface::apply_visuals_on_node(
       }
       if node.kind == TextField &&
         (full || font_dirty) &&
-        (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-        layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        (node.last_w > 0.0 || node.last_h > 0.0) {
+        layout_text_child(node, node.last_w, node.last_h)
       }
       if node.kind == Label || node.kind == Paragraph {
         let metrics_dirty = font_dirty ||
@@ -2122,9 +2163,8 @@ fn AppKitSurface::apply_visuals_on_node(
           }
           None => ()
         }
-        if node.kind == TextField &&
-          (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-          layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        if node.kind == TextField && (node.last_w > 0.0 || node.last_h > 0.0) {
+          layout_text_child(node, node.last_w, node.last_h)
         }
       }
       if full || !(patch.system is Keep) {

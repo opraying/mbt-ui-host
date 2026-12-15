@@ -1416,8 +1416,8 @@ test "Wave3D APPKIT-W3D-01: in-place resize reuses outer shadow, outline, and bo
   let outer_sub0 = node.outer_shadow_sublayers[0]
   let outline_l = node.outline_layer.unwrap()
   let top_edge = node.border_layers.unwrap()[0].unwrap()
-  assert_eq(node.last_frame.w, 160.0)
-  assert_eq(node.last_frame.h, 80.0)
+  assert_eq(node.last_w, 160.0)
+  assert_eq(node.last_h, 80.0)
 
   session.begin_batch()
   session.set_class(
@@ -1425,8 +1425,8 @@ test "Wave3D APPKIT-W3D-01: in-place resize reuses outer shadow, outline, and bo
   )
   session.end_batch()
 
-  assert_eq(node.last_frame.w, 240.0)
-  assert_eq(node.last_frame.h, 100.0)
+  assert_eq(node.last_w, 240.0)
+  assert_eq(node.last_h, 100.0)
   assert_true(physical_equal(node.outer_shadow_layer.unwrap(), outer_host))
   assert_true(physical_equal(node.outer_shadow_sublayers[0], outer_sub0))
   assert_true(physical_equal(node.outline_layer.unwrap(), outline_l))
@@ -1474,9 +1474,9 @@ test "Wave3D APPKIT-W3D-02: in_live_resize defers off-screen scroll child frame 
   let far_node = surface.nodes
     .get(surface.node_by_testid("w3d-far").unwrap())
     .unwrap()
-  assert_eq(near_node.last_frame.w, 200.0)
-  assert_eq(far_node.last_frame.w, 200.0)
-  assert_true(far_node.last_frame.y >= 900.0)
+  assert_eq(near_node.last_w, 200.0)
+  assert_eq(far_node.last_w, 200.0)
+  assert_true(far_node.last_y >= 900.0)
 
   surface.in_live_resize = true
   session.begin_batch()
@@ -1484,15 +1484,15 @@ test "Wave3D APPKIT-W3D-02: in_live_resize defers off-screen scroll child frame 
   session.set_class(far_id, "w-[260px] h-[60px] shrink-0 bg-white")
   session.end_batch()
 
-  assert_eq(near_node.last_frame.w, 260.0)
+  assert_eq(near_node.last_w, 260.0)
   assert_false(near_node.has_deferred_frame)
   assert_true(far_node.has_deferred_frame)
-  assert_eq(far_node.last_frame.w, 200.0)
+  assert_eq(far_node.last_w, 200.0)
 
   surface.in_live_resize = false
   surface.flush_deferred_frames()
   assert_false(far_node.has_deferred_frame)
-  assert_eq(far_node.last_frame.w, 260.0)
+  assert_eq(far_node.last_w, 260.0)
 
   session.dispose()
   surface.close()
@@ -1545,14 +1545,14 @@ test "Wave3E P0-1: in_live_resize deferred child flushes on set_scroll_offset an
   session.end_batch()
   assert_true(fp_node.has_deferred_frame)
   assert_true(fc_node.has_deferred_frame)
-  assert_eq(fc_node.last_frame.w, 120.0)
+  assert_eq(fc_node.last_w, 120.0)
 
   // Programmatic scroll via set_scroll_offset must flush deferred frames immediately.
   surface.set_scroll_offset(sc_hid, 0.0, 200.0)
   assert_false(fp_node.has_deferred_frame)
   assert_false(fc_node.has_deferred_frame)
-  assert_eq(fp_node.last_frame.w, 240.0)
-  assert_eq(fc_node.last_frame.w, 150.0)
+  assert_eq(fp_node.last_w, 240.0)
+  assert_eq(fc_node.last_w, 150.0)
 
   // Reset scroll to top (drain pending_scrolls via commit before next batch), defer again, then test reveal_node flushes before convertRect.
   surface.set_scroll_offset(sc_hid, 0.0, 0.0)
@@ -1566,7 +1566,7 @@ test "Wave3E P0-1: in_live_resize deferred child flushes on set_scroll_offset an
   assert_true(surface.reveal_node(fc_hid, 16.0))
   assert_false(fp_node.has_deferred_frame)
   assert_false(fc_node.has_deferred_frame)
-  assert_eq(fc_node.last_frame.w, 170.0)
+  assert_eq(fc_node.last_w, 170.0)
 
   surface.in_live_resize = false
   session.dispose()
