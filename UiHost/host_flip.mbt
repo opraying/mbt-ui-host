@@ -3,11 +3,17 @@ priv struct HostFlipState {
   matched_exits : Map[String, @Taffy.Rect]
   entered_nodes : Map[Int32, Bool]
   mut pending_layout_anim : @UiHostCore.LayoutAnimationConfig?
+  mut captured_in_batch : Bool
 }
 
 ///|
 fn HostFlipState::new() -> HostFlipState {
-  { matched_exits: Map([]), entered_nodes: Map([]), pending_layout_anim: None, }
+  {
+    matched_exits: Map([]),
+    entered_nodes: Map([]),
+    pending_layout_anim: None,
+    captured_in_batch: false,
+  }
 }
 
 ///|
@@ -15,6 +21,7 @@ fn HostFlipState::clear(self : HostFlipState) -> Unit {
   self.matched_exits.clear()
   self.entered_nodes.clear()
   self.pending_layout_anim = None
+  self.captured_in_batch = false
 }
 
 ///|
@@ -99,11 +106,19 @@ fn[Node] record_host_matched_exits(
   hf.entered_nodes.remove(live.id)
   match node_matched_geometry_spec(live.props) {
     Some((gid, _)) => {
-      // Prefer `live.last_frame` captured cleanly in `capture_host_flip_first`
-      // BEFORE DOM mutations so unmount never forces a mid-reconcile reflow.
-      let rect_opt = match live.last_frame {
-        Some(rect) => Some(rect)
-        None => (m.presentation_frame)(live.node)
+      // Only reuse `live.last_frame` when freshly captured in the active batch
+      // (`capture_host_flip_first` BEFORE DOM mutations); imperative unmounts
+      // outside a batch read the live presentation frame to avoid stale rects.
+      let rect_opt = if hf.captured_in_batch {
+        match live.last_frame {
+          Some(rect) => Some(rect)
+          None => (m.presentation_frame)(live.node)
+        }
+      } else {
+        match (m.presentation_frame)(live.node) {
+          Some(rect) => Some(rect)
+          None => live.last_frame
+        }
       }
       match rect_opt {
         Some(rect) => hf.matched_exits[gid] = rect
@@ -123,8 +138,26 @@ fn[Node] record_host_matched_exits(
 /// when a transaction/layout animation is pending.
 fn[Node] capture_host_flip_first(
   m : @UiHostCore.HostMotionOps[Node],
+  hf : HostFlipState,
   nodes : Array[HostNode[Node]],
   has_tx_or_layout_anim : Bool,
+  visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
+) -> Unit {
+  hf.captured_in_batch = true
+  capture_host_flip_first_walk(
+    m,
+    nodes,
+    has_tx_or_layout_anim,
+    visuals_transition?,
+  )
+}
+
+///|
+fn[Node] capture_host_flip_first_walk(
+  m : @UiHostCore.HostMotionOps[Node],
+  nodes : Array[HostNode[Node]],
+  has_tx_or_layout_anim : Bool,
+  visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
 ) -> Unit {
   for live in nodes {
     if !live.disposed {
@@ -134,10 +167,17 @@ fn[Node] capture_host_flip_first(
         (None, false)
       }
       let has_matched = node_matched_geometry_spec(live.props) is Some(_)
+      let has_visuals_layout = match visuals_transition {
+        Some(get_vt) => {
+          let (tx_layout, vt_opt) = get_vt(live)
+          tx_layout && !(vt_opt is Some(Immediate))
+        }
+        None => false
+      }
       let should_capture = match view_tr {
         Some(Immediate) => has_matched
         Some(_) if view_layout => true
-        _ => has_tx_or_layout_anim || has_matched
+        _ => has_tx_or_layout_anim || has_matched || has_visuals_layout
       }
       if should_capture {
         match (m.presentation_frame)(live.node) {
@@ -146,7 +186,12 @@ fn[Node] capture_host_flip_first(
         }
       }
       if !live.children.is_empty() {
-        capture_host_flip_first(m, live.children, has_tx_or_layout_anim)
+        capture_host_flip_first_walk(
+          m,
+          live.children,
+          has_tx_or_layout_anim,
+          visuals_transition?,
+        )
       }
     }
   }
@@ -196,6 +241,7 @@ fn[Node] run_host_layout_flip_pass(
     }
   }
   hf.matched_exits.clear()
+  hf.captured_in_batch = false
 }
 
 ///|

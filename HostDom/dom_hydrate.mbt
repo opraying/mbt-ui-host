@@ -206,8 +206,27 @@ fn DomNativeSurface::replay_staged_props(
   id : Int32,
   props : Array[@UiHostCore.HostProp],
 ) -> Unit {
+  let prev_defer = self.defer_button_label
+  self.defer_button_label = true
+  let mut saw_btn_label = false
   for prop in props {
+    match prop {
+      Title(_) | Symbol(_) => saw_btn_label = true
+      _ => ()
+    }
     self.set_prop(id, prop)
+  }
+  self.defer_button_label = prev_defer
+  if saw_btn_label {
+    match self.nodes.get(id) {
+      Some(node) =>
+        match node.widget {
+          DButton(btn) | DPopover(_, btn, _) | DMenuButton(_, btn, _) =>
+            render_button_label(self.doc, btn, node.title, node.symbol)
+          _ => ()
+        }
+      None => ()
+    }
   }
 }
 

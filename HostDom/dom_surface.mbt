@@ -56,7 +56,7 @@ priv struct DomNode {
   mut role_class : String?
   mut color_class : String?
   mut variant_class : String?
-  user_classes : Array[String]
+  mut last_user_class : String
   mut is_composing : Bool
   mut testid : String
   mut pre_hydration_val : String?
@@ -96,6 +96,7 @@ pub struct DomNativeSurface {
   priv env_unsubs : Array[() -> Unit]
   priv mut adopt_el_override : @Dom.Element?
   priv mut hydrating : Bool
+  priv mut defer_button_label : Bool
   priv staged_nodes : Map[Int32, StagedDomNode]
   priv mut closed : Bool
 }
@@ -151,34 +152,177 @@ fn DomNode::emit(self : DomNode, ev : @UiHostCore.HostEvent) -> Unit {
 }
 
 ///|
+extern "js" fn set_attr_if_changed_js(
+  el : @JsRuntime.Any,
+  name : String,
+  value : String,
+) -> Unit =
+  #|(el, name, value) => {
+  #|  try {
+  #|    if (!el || typeof el.setAttribute !== "function") return;
+  #|    if (typeof el.getAttribute === "function" && el.getAttribute(name) === value) return;
+  #|    el.setAttribute(name, value);
+  #|  } catch (_e) {}
+  #|}
+
+///|
+extern "js" fn remove_attr_if_present_js(
+  el : @JsRuntime.Any,
+  name : String,
+) -> Unit =
+  #|(el, name) => {
+  #|  try {
+  #|    if (!el || typeof el.removeAttribute !== "function") return;
+  #|    if (typeof el.hasAttribute === "function") {
+  #|      if (!el.hasAttribute(name)) return;
+  #|    } else if (typeof el.getAttribute === "function" && el.getAttribute(name) === null) {
+  #|      return;
+  #|    }
+  #|    el.removeAttribute(name);
+  #|  } catch (_e) {}
+  #|}
+
+///|
+extern "js" fn set_style_if_changed_js(
+  el : @JsRuntime.Any,
+  prop : String,
+  value : String,
+) -> Unit =
+  #|(el, prop, value) => {
+  #|  const s = el && el.style;
+  #|  if (s && s[prop] !== value) s[prop] = value;
+  #|}
+
+///|
+extern "js" fn set_text_if_changed_js(
+  el : @JsRuntime.Any,
+  value : String,
+) -> Unit =
+  #|(el, value) => {
+  #|  if (el && el.textContent !== value) el.textContent = value;
+  #|}
+
+///|
+extern "js" fn add_class_fast_js(el : @JsRuntime.Any, cls : String) -> Unit =
+  #|(el, cls) => {
+  #|  const cl = el && el.classList;
+  #|  if (!cl) return;
+  #|  if (typeof cl.contains === "function" && cl.contains(cls)) return;
+  #|  cl.add(cls);
+  #|}
+
+///|
+extern "js" fn remove_class_fast_js(el : @JsRuntime.Any, cls : String) -> Unit =
+  #|(el, cls) => {
+  #|  const cl = el && el.classList;
+  #|  if (!cl) return;
+  #|  if (typeof cl.contains === "function" && !cl.contains(cls)) return;
+  #|  cl.remove(cls);
+  #|}
+
+///|
+extern "js" fn sync_user_classes_js(
+  el : @JsRuntime.Any,
+  prev : String,
+  next : String,
+) -> Unit =
+  #|(el, prev, next) => {
+  #|  if (!el || prev === next) return;
+  #|  const cl = el.classList;
+  #|  if (!prev) {
+  #|    const clean = next.trim();
+  #|    if (!clean) return;
+  #|    const isStrClass = typeof el.className === "string";
+  #|    const cur = isStrClass ? el.className : "";
+  #|    if (isStrClass && (cur === clean || cur.endsWith(" " + clean))) return;
+  #|    const rawToks = clean.split(/\s+/);
+  #|    const missing = [];
+  #|    const seen = new Set();
+  #|    for (let i = 0; i < rawToks.length; i++) {
+  #|      const t = rawToks[i];
+  #|      if (!t || seen.has(t)) continue;
+  #|      seen.add(t);
+  #|      if (!cl || typeof cl.contains !== "function" || !cl.contains(t)) {
+  #|        missing.push(t);
+  #|      }
+  #|    }
+  #|    if (missing.length === 0) return;
+  #|    if (isStrClass && el.nodeType === 1 && cur.indexOf(" ") === -1) {
+  #|      el.className = cur ? cur + " " + missing.join(" ") : missing.join(" ");
+  #|      return;
+  #|    }
+  #|    if (!cl) return;
+  #|    for (let i = 0; i < missing.length; i++) {
+  #|      cl.add(missing[i]);
+  #|    }
+  #|    return;
+  #|  }
+  #|  if (!cl) return;
+  #|  const prevArr = prev.trim() ? prev.trim().split(/\s+/) : [];
+  #|  const nextArr = next.trim() ? next.trim().split(/\s+/) : [];
+  #|  const prevSet = new Set(prevArr);
+  #|  const nextSet = new Set(nextArr);
+  #|  for (let i = 0; i < prevArr.length; i++) {
+  #|    const c = prevArr[i];
+  #|    if (c && !nextSet.has(c)) cl.remove(c);
+  #|  }
+  #|  for (let i = 0; i < nextArr.length; i++) {
+  #|    const c = nextArr[i];
+  #|    if (c && !prevSet.has(c)) cl.add(c);
+  #|  }
+  #|}
+
+///|
+extern "js" fn button_label_matches_js(
+  btn : @JsRuntime.Any,
+  glyph : String,
+  title : String,
+) -> Bool =
+  #|(btn, glyph, title) => {
+  #|  if (!btn || !btn.childNodes) return false;
+  #|  const kids = btn.childNodes;
+  #|  const isGlyphSpan = (n) =>
+  #|    n &&
+  #|    n.tagName === "SPAN" &&
+  #|    n.className === "uin-icon" &&
+  #|    typeof n.getAttribute === "function" &&
+  #|    n.getAttribute("aria-hidden") === "true" &&
+  #|    n.textContent === glyph;
+  #|  const isTitleSpan = (n) =>
+  #|    n &&
+  #|    n.tagName === "SPAN" &&
+  #|    !n.className &&
+  #|    (typeof n.hasAttribute !== "function" || !n.hasAttribute("aria-hidden")) &&
+  #|    n.textContent === title;
+  #|  if (!glyph && !title) return kids.length === 0;
+  #|  if (!glyph && title) return kids.length === 1 && isTitleSpan(kids[0]);
+  #|  if (glyph && !title) return kids.length === 1 && isGlyphSpan(kids[0]);
+  #|  return kids.length === 2 && isGlyphSpan(kids[0]) && isTitleSpan(kids[1]);
+  #|}
+
+///|
 fn set_attr_safe(el : @Dom.Element, name : String, value : String) -> Unit {
-  el.set_attribute(name, value) catch {
-    _ => ()
-  }
+  set_attr_if_changed_js(el.as_any(), name, value)
 }
 
 ///|
 fn remove_attr_safe(el : @Dom.Element, name : String) -> Unit {
-  el.remove_attribute(name) catch {
-    _ => ()
-  }
+  remove_attr_if_present_js(el.as_any(), name)
 }
 
 ///|
-fn set_style_prop(
+extern "js" fn set_style_prop(
   style : @JsRuntime.Any,
   prop : String,
   value : String,
-) -> Unit {
-  style.set_prop(prop, @JsRuntime.any(value))
-}
+) -> Unit =
+  #|(style, prop, value) => {
+  #|  if (style && style[prop] !== value) style[prop] = value;
+  #|}
 
 ///|
 fn set_style(el : @Dom.Element, prop : String, value : String) -> Unit {
-  let style = el.as_any().get_prop("style")
-  if !@JsRuntime.is_nullish(style) {
-    set_style_prop(style, prop, value)
-  }
+  set_style_if_changed_js(el.as_any(), prop, value)
 }
 
 ///|
@@ -186,10 +330,7 @@ fn add_class(el : @Dom.Element, cls : String) -> Unit {
   if cls.is_empty() {
     return
   }
-  let cl = el.as_any().get_prop("classList")
-  if !@JsRuntime.is_nullish(cl) {
-    ignore(cl.call("add", [@JsRuntime.any(cls)]))
-  }
+  add_class_fast_js(el.as_any(), cls)
 }
 
 ///|
@@ -197,10 +338,7 @@ fn remove_class(el : @Dom.Element, cls : String) -> Unit {
   if cls.is_empty() {
     return
   }
-  let cl = el.as_any().get_prop("classList")
-  if !@JsRuntime.is_nullish(cl) {
-    ignore(cl.call("remove", [@JsRuntime.any(cls)]))
-  }
+  remove_class_fast_js(el.as_any(), cls)
 }
 
 ///|
@@ -439,7 +577,7 @@ fn new_dom_node(
     role_class: None,
     color_class: None,
     variant_class: None,
-    user_classes: [],
+    last_user_class: "",
     is_composing: false,
     testid: "",
     pre_hydration_val: None,
@@ -548,21 +686,24 @@ fn render_button_label(
   title : String,
   symbol : String,
 ) -> Unit {
-  btn.set_text_content("")
-  if !symbol.is_empty() {
-    let icon_span = create_el_or_abort(doc, "span")
-    icon_span.set_class_name("uin-icon")
-    set_attr_safe(icon_span, "aria-hidden", "true")
-    icon_span.set_text_content(sf_symbol_to_glyph(symbol))
-    ignore(btn.append_child(icon_span.as_node())) catch {
-      _ => ()
+  let glyph = if !symbol.is_empty() { sf_symbol_to_glyph(symbol) } else { "" }
+  if !button_label_matches_js(btn.as_any(), glyph, title) {
+    btn.set_text_content("")
+    if !glyph.is_empty() {
+      let icon_span = create_el_or_abort(doc, "span")
+      icon_span.set_class_name("uin-icon")
+      set_attr_safe(icon_span, "aria-hidden", "true")
+      icon_span.set_text_content(glyph)
+      ignore(btn.append_child(icon_span.as_node())) catch {
+        _ => ()
+      }
     }
-  }
-  if !title.is_empty() {
-    let lbl_span = create_el_or_abort(doc, "span")
-    lbl_span.set_text_content(title)
-    ignore(btn.append_child(lbl_span.as_node())) catch {
-      _ => ()
+    if !title.is_empty() {
+      let lbl_span = create_el_or_abort(doc, "span")
+      lbl_span.set_text_content(title)
+      ignore(btn.append_child(lbl_span.as_node())) catch {
+        _ => ()
+      }
     }
   }
   if !title.is_empty() {
@@ -663,6 +804,7 @@ pub fn DomNativeSurface::new(
     env_unsubs: [],
     adopt_el_override: None,
     hydrating: false,
+    defer_button_label: false,
     staged_nodes: Map([]),
     closed: false,
   }

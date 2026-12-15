@@ -286,15 +286,18 @@ fn DomNativeSurface::set_prop(
       set_style(outer, "userSelect", if sel { "text" } else { "none" })
     Text(t) =>
       match node.widget {
-        DText(el) => el.set_text_content(t)
+        DText(el) => set_text_if_changed_js(el.as_any(), t)
         _ => ()
       }
     Title(t) => {
       node.title = t
       match node.widget {
         DButton(btn) | DPopover(_, btn, _) | DMenuButton(_, btn, _) =>
-          render_button_label(self.doc, btn, node.title, node.symbol)
-        DCheckbox(_, _, span) | DSwitch(_, _, span) => span.set_text_content(t)
+          if !self.defer_button_label {
+            render_button_label(self.doc, btn, node.title, node.symbol)
+          }
+        DCheckbox(_, _, span) | DSwitch(_, _, span) =>
+          set_text_if_changed_js(span.as_any(), t)
         _ => ()
       }
     }
@@ -425,10 +428,12 @@ fn DomNativeSurface::set_prop(
         DIcon(el) => {
           set_attr_safe(el, "data-symbol", sym)
           set_attr_safe(el, "aria-label", sym)
-          el.set_text_content(sf_symbol_to_glyph(sym))
+          set_text_if_changed_js(el.as_any(), sf_symbol_to_glyph(sym))
         }
         DButton(btn) | DPopover(_, btn, _) | DMenuButton(_, btn, _) =>
-          render_button_label(self.doc, btn, node.title, node.symbol)
+          if !self.defer_button_label {
+            render_button_label(self.doc, btn, node.title, node.symbol)
+          }
         _ => ()
       }
     }
@@ -464,7 +469,9 @@ fn DomNativeSurface::set_prop(
       }
     Disabled(d) => {
       let target = node.focus_el()
-      target.as_any().set_prop("disabled", @JsRuntime.any(d))
+      if dom_bool_prop_js(target.as_any(), "disabled") != d {
+        target.as_any().set_prop("disabled", @JsRuntime.any(d))
+      }
       if d {
         set_attr_safe(target, "disabled", "")
         set_attr_safe(outer, "aria-disabled", "true")
@@ -658,32 +665,9 @@ fn DomNativeSurface::set_prop(
       }
     }
     ClassName(cls) =>
-      if self.css_native {
-        let next_classes : Array[String] = []
-        let next_seen : Map[String, Bool] = Map([])
-        for tok in cls.split(" ") {
-          let s = tok.to_owned()
-          if !s.is_empty() && !next_seen.contains(s) {
-            next_seen[s] = true
-            next_classes.push(s)
-          }
-        }
-        for old_cls in node.user_classes {
-          if !next_seen.contains(old_cls) {
-            remove_class(outer, old_cls)
-          }
-        }
-        let prev_seen : Map[String, Bool] = Map([])
-        for old_cls in node.user_classes {
-          prev_seen[old_cls] = true
-        }
-        node.user_classes.clear()
-        for next_cls in next_classes {
-          if !prev_seen.contains(next_cls) {
-            add_class(outer, next_cls)
-          }
-          node.user_classes.push(next_cls)
-        }
+      if self.css_native && node.last_user_class != cls {
+        sync_user_classes_js(outer.as_any(), node.last_user_class, cls)
+        node.last_user_class = cls
       }
     CustomProp(ck, cv) =>
       match @UiHostCore.map_custom_html_attr(ck) {

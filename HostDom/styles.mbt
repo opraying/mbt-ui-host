@@ -99,7 +99,7 @@ const DOM_THEME_CSS_BODY : String =
   #|  flex-direction: column;
   #|}
   #|.uin-root *, .uin-root *::before, .uin-root *::after { box-sizing: border-box; }
-  #|.uin-safe-probe { position: fixed; top: 0; left: 0; width: 0; height: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); pointer-events: none; visibility: hidden; }
+  #|.uin-safe-probe { position: fixed; top: 0; left: 0; width: 0; height: 0; contain: strict; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); pointer-events: none; visibility: hidden; }
   #|.uin-vstack { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #|.uin-hstack { display: flex; flex-direction: row; align-items: center; min-width: 0; min-height: 0; }
   #|p.uin-hstack { display: block; margin: 0; white-space: pre-wrap; word-break: break-word; }

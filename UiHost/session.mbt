@@ -1431,15 +1431,19 @@ fn[Node] UiHostSession::run_dirty_style_and_commit(
   }
   match (self.host.motion, self.host_flip) {
     (Some(m), Some(hf)) if !self.reduce_motion_val &&
-      !self.root_live.children.is_empty() =>
+      !self.root_live.children.is_empty() => {
+      let vt_fn = self.style_driver.map(fn(sd) { sd.visuals_transition_of })
       capture_host_flip_first(
         m,
+        hf,
         self.root_live.children,
         has_active_host_tx_anim(
           self.pending_tx_anim.val,
           hf.pending_layout_anim,
         ),
+        visuals_transition?=vt_fn,
       )
+    }
     _ => ()
   }
   let t_sty0 = (self.now_us)()
@@ -1999,13 +2003,16 @@ pub fn[Node] UiHostSession::begin_batch(self : UiHostSession[Node]) -> Unit {
         Some(tr) => self.pending_tx_anim.val = Some(tr)
         None => ()
       }
+      let vt_fn = self.style_driver.map(fn(sd) { sd.visuals_transition_of })
       capture_host_flip_first(
         m,
+        hf,
         self.root_live.children,
         has_active_host_tx_anim(
           self.pending_tx_anim.val,
           hf.pending_layout_anim,
         ),
+        visuals_transition?=vt_fn,
       )
     }
     _ => ()
