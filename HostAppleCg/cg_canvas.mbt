@@ -68,8 +68,10 @@ priv struct AppleTextKey {
 let apple_text_lines : Map[AppleTextKey, AppleTextLine] = Map([])
 
 ///|
-let apple_text_fonts : Map[AppleFontKey, @Objc2Runtime.CFRetained[@CoreText.CTFont]] = Map([],
-)
+let apple_text_fonts : Map[
+  AppleFontKey,
+  @Objc2Runtime.CFRetained[@CoreText.CTFont],
+] = Map([])
 
 ///|
 const APPLE_TEXT_LINE_CACHE : Int32 = 2048
@@ -123,10 +125,7 @@ fn apple_cg_text_line(
     if v.is_nan() {
       0U
     } else {
-      (v.clamp(min=0.0, max=1.0) * 255.0)
-      .round()
-      .to_int()
-      .reinterpret_as_uint() &
+      (v.clamp(min=0.0, max=1.0) * 255.0).round().to_int().reinterpret_as_uint() &
       0xFFU
     }
   }
@@ -510,6 +509,7 @@ fn apple_text_may_reach(
   y - font_size * 2.0 < ry + rh
 }
 
+///|
 fn apple_hdb_u16_le(b : Bytes, off : Int32) -> Int32 {
   b[off].to_int() | (b[off + 1].to_int() << 8)
 }
@@ -623,7 +623,10 @@ fn apple_hdb_read_paint(
       p += 20
     }
     Some(
-      (@CoreGraphics.CGBatchPaint::Linear(x0, y0, x1, y1, apple_scratch_stops), p),
+      (
+        @CoreGraphics.CGBatchPaint::Linear(x0, y0, x1, y1, apple_scratch_stops),
+        p,
+      ),
     )
   } else {
     None
@@ -766,7 +769,10 @@ fn replay_hdb1_bytes_on_cg_context(
       if pos + 8 > n {
         return abort_clean()
       }
-      batch.translate(apple_hdb_f32_le(hdb1, pos), apple_hdb_f32_le(hdb1, pos + 4))
+      batch.translate(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+      )
       pos += 8
     } else if op == @UiCanvas.DRAW_BATCH_OP_SCALE {
       if pos + 8 > n {
@@ -1030,7 +1036,17 @@ fn replay_hdb1_bytes_on_cg_context(
       batch.save()
       batch.translate(dx, dy + dh)
       batch.scale(1.0, -1.0)
-      batch.blit_rgba8(0.0, 0.0, dw, dh, iw, ih, pix, premultiplied=premul, srgb=true)
+      batch.blit_rgba8(
+        0.0,
+        0.0,
+        dw,
+        dh,
+        iw,
+        ih,
+        pix,
+        premultiplied=premul,
+        srgb=true,
+      )
       batch.restore()
     } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_PATH {
       if pos >= n {
@@ -1242,6 +1258,64 @@ pub fn render_hdb1_to_cg_image(
 }
 
 ///|
+fn hdb1_starts_with_opaque_full_fill(
+  hdb1 : Bytes,
+  width : Double,
+  height : Double,
+  scale : Double,
+  surf_w : Double,
+  surf_h : Double,
+) -> Bool {
+  if surf_w <= 0.0 ||
+    surf_h <= 0.0 ||
+    scale <= 0.0 ||
+    scale.is_nan() ||
+    scale.is_inf() ||
+    width.is_nan() ||
+    width.is_inf() ||
+    height.is_nan() ||
+    height.is_inf() ||
+    width <= 0.0 ||
+    height <= 0.0 {
+    return false
+  }
+  if hdb1.length() < 41 || !@UiCanvas.draw_batch_is_hdb1(hdb1) {
+    return false
+  }
+  if apple_hdb_u32_le(hdb1, 4) < 1U || hdb1[8] != @UiCanvas.DRAW_BATCH_OP_FILL_RECT {
+    return false
+  }
+  let x = apple_hdb_f32_le(hdb1, 9)
+  let y = apple_hdb_f32_le(hdb1, 13)
+  let w = apple_hdb_f32_le(hdb1, 17)
+  let h = apple_hdb_f32_le(hdb1, 21)
+  let r = apple_hdb_f32_le(hdb1, 25)
+  let g = apple_hdb_f32_le(hdb1, 29)
+  let b = apple_hdb_f32_le(hdb1, 33)
+  let a = apple_hdb_f32_le(hdb1, 37)
+  let finite = fn(v : Double) { !v.is_nan() && !v.is_inf() }
+  if !finite(x) ||
+    !finite(y) ||
+    !finite(w) ||
+    !finite(h) ||
+    !finite(r) ||
+    !finite(g) ||
+    !finite(b) ||
+    !finite(a) ||
+    w <= 0.0 ||
+    h <= 0.0 ||
+    a < 1.0 {
+    return false
+  }
+  let ph = (height * scale).round().to_int().max(1).to_double()
+  let px0 = x * scale
+  let px1 = (x + w) * scale
+  let py_top = ph - (y + h) * scale
+  let py_bot = ph - y * scale
+  px0 <= 0.0 && py_top <= 0.0 && px1 >= surf_w && py_bot >= surf_h
+}
+
+///|
 /// Rasterize canonical `"HDB1"` bytes directly into a pre-allocated sRGB BGRA8
 /// `IOSurface` (`target`), streaming opcodes without allocating an intermediate
 /// `DrawBatchCmd` array or `CGImage`.
@@ -1277,8 +1351,11 @@ pub fn render_hdb1_to_iosurface(
       )
     _ => (None, None)
   }
+  let (surf_w, surf_h) = target.with_raw(fn(raw) {
+    (raw.width().to_double(), raw.height().to_double())
+  })
   let mut executed = 0
-  let ok : Ref[Bool] = { val: true }
+  let ok : Ref[Bool] = { val: true, }
   let locked = @CoreGraphics.cg_render_into_iosurface(
     target,
     fn(raw) {
@@ -1288,7 +1365,15 @@ pub fn render_hdb1_to_iosurface(
         None => ok.val = false
       }
     },
-    clear=copy_from is None,
+    clear=copy_from is None &&
+      !hdb1_starts_with_opaque_full_fill(
+        hdb1,
+        width.to_double(),
+        height.to_double(),
+        scale,
+        surf_w,
+        surf_h,
+      ),
     copy_from~,
   )
   if locked && ok.val {

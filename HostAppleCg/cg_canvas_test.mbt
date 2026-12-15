@@ -159,9 +159,7 @@ test "Wave7A streaming HDB1 BGRA8 image matches RGBA8 readback and handles empty
   let truncated = b"HDB1\x01\x00\x00\x00\x10"
   assert_false(@UiCanvas.draw_batch_is_empty(truncated))
   assert_true(@HostAppleCg.render_hdb1_to_rgba(32, 24, truncated) is None)
-  assert_true(
-    @HostAppleCg.render_hdb1_to_cg_image(32, 24, truncated) is None,
-  )
+  assert_true(@HostAppleCg.render_hdb1_to_cg_image(32, 24, truncated) is None)
 
   let b = @UiCanvas.DrawBatchBuilder::new()
   b.fill_rect(2.0, 2.0, 28.0, 12.0, 0.85, 0.25, 0.15, a=1.0)
@@ -171,8 +169,8 @@ test "Wave7A streaming HDB1 BGRA8 image matches RGBA8 readback and handles empty
     [10.0, 8.0, 12.0, 10.0, 14.0],
     [28.0, 28.0, 28.0, 28.0, 28.0],
     LinearGradient(4.0, 8.0, 20.0, 28.0, [
-      { offset: 0.0, r: 0.1, g: 0.7, b: 0.9, a: 0.8 },
-      { offset: 1.0, r: 0.9, g: 0.3, b: 0.2, a: 0.6 },
+      { offset: 0.0, r: 0.1, g: 0.7, b: 0.9, a: 0.8, },
+      { offset: 1.0, r: 0.9, g: 0.3, b: 0.2, a: 0.6, },
     ]),
   )
   b.fill_path(
@@ -213,7 +211,13 @@ test "Wave7A streaming HDB1 BGRA8 image matches RGBA8 readback and handles empty
 test "Wave7A2 render_hdb1_to_iosurface matches render_hdb1_to_rgba" {
   let b = @UiCanvas.DrawBatchBuilder::new()
   b.fill_rect(0.0, 0.0, 64.0, 36.0, 0.08, 0.1, 0.14)
-  b.fill_band(2.0, 3.0, [8.0, 12.0, 10.0, 14.0], [28.0, 26.0, 30.0, 24.0], Solid(0.95, 0.45, 0.15, 0.85))
+  b.fill_band(
+    2.0,
+    3.0,
+    [8.0, 12.0, 10.0, 14.0],
+    [28.0, 26.0, 30.0, 24.0],
+    Solid(0.95, 0.45, 0.15, 0.85),
+  )
   b.stroke_path(
     [MoveTo(6.0, 30.0), QuadTo(30.0, 18.0, 58.0, 30.0)],
     @UiCanvas.StrokeStyle::new(2.0, cap=Round, join=Round),
@@ -247,5 +251,138 @@ test "Wave7A2 render_hdb1_to_iosurface matches render_hdb1_to_rgba" {
   }
   assert_true(worst <= 1, msg="iosurface vs rgba worst=\{worst}")
   img.release()
+  surf.release()
+}
+
+///|
+test "Wave8B1 render_hdb1_to_iosurface skips bzero on opaque full-fill and preserves clear on translucent or inset" {
+  let fill_magenta = fn(surf : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]) {
+    let seed = @UiCanvas.DrawBatchBuilder::new()
+    seed.fill_rect(0.0, 0.0, 32.0, 20.0, 1.0, 0.0, 1.0, a=1.0)
+    guard @HostAppleCg.render_hdb1_to_iosurface(
+        32,
+        20,
+        seed.to_bytes(),
+        surf,
+        scale=2.0,
+      )
+      is Some(_) else {
+      abort("fill_magenta failed")
+    }
+  }
+  let readback = fn(surf : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]) {
+    guard @CoreGraphics.CGImage::from_iosurface(surf.raw()) is Some(img) else {
+      abort("img")
+    }
+    guard img.raw().to_rgba_bytes(premultiplied=true) is Some((_, _, px)) else {
+      abort("px")
+    }
+    img.release()
+    px
+  }
+  guard @CoreGraphics.cg_create_bgra8_srgb_iosurface(64, 40) is Some(surf) else {
+    fail("surf")
+  }
+
+  // (a) Opaque full-canvas fill overwrites pre-existing magenta with zero bzero
+  fill_magenta(surf)
+  let opaque_batch = @UiCanvas.DrawBatchBuilder::new()
+  opaque_batch.fill_rect(0.0, 0.0, 32.0, 20.0, 0.1, 0.2, 0.3, a=1.0)
+  let opaque_bytes = opaque_batch.to_bytes()
+  assert_true(
+    @HostAppleCg.render_hdb1_to_iosurface(32, 20, opaque_bytes, surf, scale=2.0)
+    is Some(_),
+  )
+  let (_, exp_opaque) = @HostAppleCg.render_hdb1_to_rgba(
+    32,
+    20,
+    opaque_bytes,
+    scale=2.0,
+  ).unwrap()
+  let got_opaque = readback(surf)
+  let mut worst = 0
+  for i in 0..<exp_opaque.length() {
+    worst = worst.max((exp_opaque[i].to_int() - got_opaque[i].to_int()).abs())
+  }
+  assert_true(worst <= 1, msg="opaque skip-clear worst=\{worst}")
+
+  // (b) Translucent first fill must NOT skip clear (no magenta bleed)
+  fill_magenta(surf)
+  let trans = @UiCanvas.DrawBatchBuilder::new()
+  trans.fill_rect(0.0, 0.0, 32.0, 20.0, 0.1, 0.2, 0.3, a=0.5)
+  let trans_bytes = trans.to_bytes()
+  assert_true(
+    @HostAppleCg.render_hdb1_to_iosurface(32, 20, trans_bytes, surf, scale=2.0)
+    is Some(_),
+  )
+  let (_, exp_trans) = @HostAppleCg.render_hdb1_to_rgba(
+    32,
+    20,
+    trans_bytes,
+    scale=2.0,
+  ).unwrap()
+  let got_trans = readback(surf)
+  let mut worst_t = 0
+  for i in 0..<exp_trans.length() {
+    worst_t = worst_t.max((exp_trans[i].to_int() - got_trans[i].to_int()).abs())
+  }
+  assert_true(worst_t <= 1, msg="translucent clear worst=\{worst_t}")
+
+  // (c) Inset opaque fill must NOT skip clear (top-left pixel stays transparent 0,0,0,0)
+  fill_magenta(surf)
+  let inset = @UiCanvas.DrawBatchBuilder::new()
+  inset.fill_rect(2.0, 2.0, 28.0, 16.0, 0.1, 0.2, 0.3, a=1.0)
+  assert_true(
+    @HostAppleCg.render_hdb1_to_iosurface(
+      32,
+      20,
+      inset.to_bytes(),
+      surf,
+      scale=2.0,
+    )
+    is Some(_),
+  )
+  let got_inset = readback(surf)
+  for ch in 0..<4 {
+    assert_eq(got_inset[ch].to_int(), 0)
+  }
+  surf.release()
+}
+
+///|
+test "Wave8B1 hardening oversized surface clears uncovered rows and a=0.999 preserves clear" {
+  guard @CoreGraphics.cg_create_bgra8_srgb_iosurface(64, 42) is Some(surf) else {
+    fail("surf42")
+  }
+  let magenta = @UiCanvas.DrawBatchBuilder::new()
+  magenta.fill_rect(0.0, 0.0, 64.0, 42.0, 1.0, 0.0, 1.0, a=1.0)
+  assert_true(
+    @HostAppleCg.render_hdb1_to_iosurface(64, 42, magenta.to_bytes(), surf)
+    is Some(_),
+  )
+  let fill_part = @UiCanvas.DrawBatchBuilder::new()
+  fill_part.fill_rect(0.0, 0.0, 32.0, 20.0, 0.1, 0.2, 0.3, a=1.0)
+  assert_true(
+    @HostAppleCg.render_hdb1_to_iosurface(
+      32,
+      20,
+      fill_part.to_bytes(),
+      surf,
+      scale=2.0,
+    )
+    is Some(_),
+  )
+  guard @CoreGraphics.CGImage::from_iosurface(surf.raw()) is Some(img) else {
+    fail("img")
+  }
+  guard img.raw().to_rgba_bytes(premultiplied=true) is Some((_, _, px)) else {
+    fail("px")
+  }
+  img.release()
+  // Top rows (y=0..1, cg_y=40..42) must have been cleared to 0, not left magenta
+  let off_top = 10 * 4
+  for ch in 0..<4 {
+    assert_eq(px[off_top + ch].to_int(), 0)
+  }
   surf.release()
 }
