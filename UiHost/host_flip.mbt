@@ -99,9 +99,11 @@ fn[Node] record_host_matched_exits(
   hf.entered_nodes.remove(live.id)
   match node_matched_geometry_spec(live.props) {
     Some((gid, _)) => {
-      let rect_opt = match (m.presentation_frame)(live.node) {
+      // Prefer `live.last_frame` captured cleanly in `capture_host_flip_first`
+      // BEFORE DOM mutations so unmount never forces a mid-reconcile reflow.
+      let rect_opt = match live.last_frame {
         Some(rect) => Some(rect)
-        None => live.last_frame
+        None => (m.presentation_frame)(live.node)
       }
       match rect_opt {
         Some(rect) => hf.matched_exits[gid] = rect
@@ -131,10 +133,11 @@ fn[Node] capture_host_flip_first(
       } else {
         (None, false)
       }
+      let has_matched = node_matched_geometry_spec(live.props) is Some(_)
       let should_capture = match view_tr {
-        Some(Immediate) => false
+        Some(Immediate) => has_matched
         Some(_) if view_layout => true
-        _ => has_tx_or_layout_anim
+        _ => has_tx_or_layout_anim || has_matched
       }
       if should_capture {
         match (m.presentation_frame)(live.node) {
@@ -150,8 +153,16 @@ fn[Node] capture_host_flip_first(
 }
 
 ///|
+priv enum HostFlipAction[Node] {
+  FlipFrame(Node, @Taffy.Rect, @Taffy.Rect, @UiHostCore.AnimTransition)
+  PresenceEnter(Node, @UiHostCore.PresenceEffect, @UiHostCore.AnimTransition)
+}
+
+///|
 /// FLIP "Last + Invert + Play" pass after DOM reconcile, `apply_visuals`, and
 /// `apply_layout` complete when `engine_layout == false`.
+/// Uses strict two-phase Read-Then-Write batching so DOM `getBoundingClientRect`
+/// reads never interleave with attribute/animation writes (avoiding N forced reflows).
 fn[Node] run_host_layout_flip_pass(
   m : @UiHostCore.HostMotionOps[Node],
   hf : HostFlipState,
@@ -164,27 +175,38 @@ fn[Node] run_host_layout_flip_pass(
   let layout_anim = hf.pending_layout_anim
   hf.pending_layout_anim = None
   if !reduce_motion {
-    walk_host_layout_flip(
+    let actions : Array[HostFlipAction[Node]] = []
+    collect_host_layout_flip(
       m,
       hf,
       nodes,
       active_pan_id,
       pending_tx_anim,
       layout_anim,
+      actions,
       visuals_transition?,
     )
+    for act in actions {
+      match act {
+        FlipFrame(node, from_rect, to_rect, tr) =>
+          (m.animate_frame)(node, from_rect, to_rect, tr)
+        PresenceEnter(node, fx, enter_tr) =>
+          (m.animate_presence_enter)(node, fx, enter_tr)
+      }
+    }
   }
   hf.matched_exits.clear()
 }
 
 ///|
-fn[Node] walk_host_layout_flip(
+fn[Node] collect_host_layout_flip(
   m : @UiHostCore.HostMotionOps[Node],
   hf : HostFlipState,
   nodes : Array[HostNode[Node]],
   active_pan_id : Int32?,
   pending_tx_anim : @UiHostCore.AnimTransition?,
   layout_anim : @UiHostCore.LayoutAnimationConfig?,
+  actions : Array[HostFlipAction[Node]],
   visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
 ) -> Unit {
   for live in nodes {
@@ -199,10 +221,20 @@ fn[Node] walk_host_layout_flip(
         visuals_transition?,
       )
       let mut handled_matched = false
-      if matched_spec is Some(_) || eff_tr is Some(_) {
+      let is_first_mount = live.last_frame is None
+      // Skip expensive `presentation_frame` (`getBoundingClientRect`) on newly mounted
+      // non-matched nodes: they cannot FLIP on mount, and `capture_host_flip_first`
+      // snapshots their rect before the next layout mutation.
+      let need_measure = match (is_first_mount, matched_spec, eff_tr) {
+        (true, Some((gid, _)), _) => hf.matched_exits.contains(gid)
+        (true, None, _) => false
+        (false, _, Some(_)) => true
+        (false, Some(_), _) => true
+        (false, None, None) => false
+      }
+      if need_measure {
         match (m.presentation_frame)(live.node) {
           Some(next_rect) => {
-            let is_first_mount = live.last_frame is None
             if is_first_mount {
               match matched_spec {
                 Some((gid, mtr_opt)) =>
@@ -222,11 +254,8 @@ fn[Node] walk_host_layout_flip(
                         Immediate => ()
                         _ =>
                           if rect_changed_gt_half_px(from_rect, next_rect) {
-                            (m.animate_frame)(
-                              live.node,
-                              from_rect,
-                              next_rect,
-                              tr,
+                            actions.push(
+                              FlipFrame(live.node, from_rect, next_rect, tr),
                             )
                           }
                       }
@@ -240,7 +269,7 @@ fn[Node] walk_host_layout_flip(
               match (live.last_frame, eff_tr) {
                 (Some(prev_rect), Some(tr)) =>
                   if rect_changed_gt_half_px(prev_rect, next_rect) {
-                    (m.animate_frame)(live.node, prev_rect, next_rect, tr)
+                    actions.push(FlipFrame(live.node, prev_rect, next_rect, tr))
                   }
                 _ => ()
               }
@@ -262,7 +291,7 @@ fn[Node] walk_host_layout_flip(
               )
               match enter_tr {
                 Immediate => ()
-                _ => (m.animate_presence_enter)(live.node, fx, enter_tr)
+                _ => actions.push(PresenceEnter(live.node, fx, enter_tr))
               }
             }
           }
@@ -270,13 +299,14 @@ fn[Node] walk_host_layout_flip(
         }
       }
       if !live.children.is_empty() {
-        walk_host_layout_flip(
+        collect_host_layout_flip(
           m,
           hf,
           live.children,
           active_pan_id,
           pending_tx_anim,
           layout_anim,
+          actions,
           visuals_transition?,
         )
       }

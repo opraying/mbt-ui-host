@@ -106,7 +106,7 @@ fn DomMotion::lock_retiring_element(self : DomMotion, node_id : Int32) -> Unit {
   el.set_style_property("margin", "0px")
   el.set_style_property("box-sizing", "border-box")
   el.set_style_property("pointer-events", "none")
-  el.set_style_property("z-index", "9999")
+  el.set_style_property("z-index", "0")
 }
 
 ///|
@@ -164,11 +164,10 @@ pub fn DomMotion::motion_ops(
       if curve.is_instant() {
         return
       }
-      let changes = @HostMotionCommon.build_frame_changes(
+      let changes = @HostMotionCommon.build_dom_flip_changes(
         from_rect,
         to_rect,
         curve,
-        bounds_mode=FromPresentation,
         epsilon=0.5,
       )
       if !changes.is_empty() {
@@ -230,9 +229,10 @@ pub fn DomMotion::motion_ops(
           }
         }
       }
-      let (w, h) = self.node_size(node_id)
+      // CSS DOM transform-origin defaults to 50% 50% (centered anchor), so pass
+      // (0.0, 0.0) to avoid forced getBoundingClientRect reflows and off-center tx shifts.
       let changes = @HostMotionCommon.build_presence_changes(
-        w, h, effect, curve, true,
+        0.0, 0.0, effect, curve, true,
       )
       if !changes.is_empty() {
         self.enter_anims += 1
@@ -244,9 +244,8 @@ pub fn DomMotion::motion_ops(
       if curve.is_instant() {
         return false
       }
-      let (w, h) = self.node_size(node_id)
       let changes = @HostMotionCommon.build_presence_changes(
-        w, h, effect, curve, false,
+        0.0, 0.0, effect, curve, false,
       )
       if changes.is_empty() {
         return false

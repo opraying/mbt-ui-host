@@ -175,6 +175,66 @@ pub fn build_frame_changes(
 }
 
 ///|
+/// GPU-composited DOM FLIP lowering (`from_rect -> to_rect`) that never mutates
+/// CSS `width` / `height` on the main thread. When size changes, emits a single
+/// centered `AffineTransform` (`matrix(sx, 0, 0, sy, dcx, dcy) -> identity`)
+/// aligned with CSS `transform-origin: 50% 50%`; when only position changes,
+/// emits a pure GPU `Position` translate.
+pub fn build_dom_flip_changes(
+  from_rect : @Taffy.Rect,
+  to_rect : @Taffy.Rect,
+  curve : @MotionCurve.Curve,
+  epsilon~ : Double = 0.5,
+) -> Array[@MotionUi.Change] {
+  let dx = from_rect.x - to_rect.x
+  let dy = from_rect.y - to_rect.y
+  let dw = (from_rect.w - to_rect.w).abs()
+  let dh = (from_rect.h - to_rect.h).abs()
+  let pos_moved = if epsilon > 0.0 {
+    dx.abs() > epsilon || dy.abs() > epsilon
+  } else {
+    dx != 0.0 || dy != 0.0
+  }
+  let size_changed = if epsilon > 0.0 {
+    dw > epsilon || dh > epsilon
+  } else {
+    dw != 0.0 || dh != 0.0
+  }
+  if !pos_moved && !size_changed {
+    return []
+  }
+  if size_changed && to_rect.w > 0.5 && to_rect.h > 0.5 {
+    let sx = from_rect.w / to_rect.w
+    let sy = from_rect.h / to_rect.h
+    let dcx = from_rect.x + from_rect.w * 0.5 - (to_rect.x + to_rect.w * 0.5)
+    let dcy = from_rect.y + from_rect.h * 0.5 - (to_rect.y + to_rect.h * 0.5)
+    [
+      @MotionUi.Change::new(
+        AffineTransform,
+        from=Affine(
+          @MotionUi.centered_affine(0.0, 0.0, tx=dcx, ty=dcy, sx~, sy~),
+        ),
+        to=Affine(@MotionUi.centered_affine(0.0, 0.0)),
+        curve~,
+        mode=FromPresentation,
+      ),
+    ]
+  } else if pos_moved {
+    [
+      @MotionUi.Change::new(
+        Position,
+        from=Point(from_rect.x, from_rect.y),
+        to=Point(to_rect.x, to_rect.y),
+        curve~,
+        mode=Residual,
+      ),
+    ]
+  } else {
+    []
+  }
+}
+
+///|
 /// Lower patched visual property differences (`opacity`, `transform`, `background`,
 /// `corner_radii`, uniform `border_sides`) into compositor `@MotionUi.Change`s.
 pub fn build_visual_changes(

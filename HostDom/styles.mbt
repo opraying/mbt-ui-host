@@ -77,10 +77,21 @@ const DOM_THEME_CSS_HEAD : String =
 
 ///|
 const DOM_THEME_CSS_BODY : String =
+  #|html, body {
+  #|  font-family: var(--font-sans, var(--uin-font-sans));
+  #|  -webkit-font-smoothing: antialiased;
+  #|  -moz-osx-font-smoothing: grayscale;
+  #|  text-rendering: optimizeLegibility;
+  #|  box-sizing: border-box;
+  #|}
+  #|*, *::before, *::after { box-sizing: border-box; }
   #|.uin-root {
-  #|  font-family: var(--uin-font-sans);
+  #|  font-family: var(--font-sans, var(--uin-font-sans));
   #|  font-size: 13px;
   #|  line-height: 1.4;
+  #|  -webkit-font-smoothing: antialiased;
+  #|  -moz-osx-font-smoothing: grayscale;
+  #|  text-rendering: optimizeLegibility;
   #|  color: var(--uin-fg-primary);
   #|  background: var(--uin-bg-window);
   #|  box-sizing: border-box;
