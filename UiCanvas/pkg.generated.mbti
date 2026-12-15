@@ -81,7 +81,11 @@ pub fn canvas_stats_size(String) -> (Double, Double)?
 
 pub fn draw_batch_decode(Bytes) -> Array[DrawBatchCmd]?
 
+pub fn draw_batch_is_empty(Bytes) -> Bool
+
 pub fn draw_batch_is_hdb1(Bytes) -> Bool
+
+pub fn draw_batch_is_visually_empty(Bytes) -> Bool
 
 pub fn estimate_text_advance(String, Double, weight? : Int32) -> Double
 

@@ -49,14 +49,41 @@ priv struct AppleTextLine {
 }
 
 ///|
-let apple_text_lines : Map[String, AppleTextLine] = Map([])
+#derive(Eq, Hash)
+priv struct AppleFontKey {
+  bold : Bool
+  size_bits : Int64
+}
 
 ///|
-let apple_text_fonts : Map[String, @Objc2Runtime.CFRetained[@CoreText.CTFont]] = Map([],
+#derive(Eq, Hash)
+priv struct AppleTextKey {
+  bold : Bool
+  size_bits : Int64
+  rgba : UInt32
+  text : String
+}
+
+///|
+let apple_text_lines : Map[AppleTextKey, AppleTextLine] = Map([])
+
+///|
+let apple_text_fonts : Map[AppleFontKey, @Objc2Runtime.CFRetained[@CoreText.CTFont]] = Map([],
 )
 
 ///|
 const APPLE_TEXT_LINE_CACHE : Int32 = 2048
+
+///|
+let apple_scratch_batch : Ref[@CoreGraphics.CGDrawBatch] = {
+  val: @CoreGraphics.CGDrawBatch::new(capacity=4096),
+}
+
+///|
+let apple_scratch_stops : Array[(Double, Double, Double, Double, Double)] = []
+
+///|
+let apple_scratch_dash : Array[Double] = []
 
 ///|
 fn apple_cg_text_font(
@@ -64,7 +91,10 @@ fn apple_cg_text_font(
   size : Double,
   resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
 ) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]? {
-  let key = "\{if weight >= 600 { 1 } else { 0 }}|\{size}"
+  let key : AppleFontKey = {
+    bold: weight >= 600,
+    size_bits: size.reinterpret_as_int64(),
+  }
   match apple_text_fonts.get(key) {
     Some(f) => Some(f)
     None =>
@@ -89,10 +119,24 @@ fn apple_cg_text_line(
   a : Double,
   resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
 ) -> AppleTextLine? {
-  let q = fn(v : Double) {
-    (v.clamp(min=0.0, max=1.0) * 255.0).round().to_int()
+  let q = fn(v : Double) -> UInt32 {
+    if v.is_nan() {
+      0U
+    } else {
+      (v.clamp(min=0.0, max=1.0) * 255.0)
+      .round()
+      .to_int()
+      .reinterpret_as_uint() &
+      0xFFU
+    }
   }
-  let key = "\{if weight >= 600 { 1 } else { 0 }}|\{size}|\{q(r)},\{q(g)},\{q(b)},\{q(a)}|\{text}"
+  let rgba = (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | q(a)
+  let key : AppleTextKey = {
+    bold: weight >= 600,
+    size_bits: size.reinterpret_as_int64(),
+    rgba,
+    text,
+  }
   match apple_text_lines.get(key) {
     Some(l) => return Some(l)
     None => ()
@@ -202,16 +246,16 @@ fn apple_cg_draw_text_at(
     Left => x
     _ => @UiCanvas.text_align_left(align, x, entry.width)
   }
-  ctx.with_gstate(fn() {
-    @CoreGraphics.cg_context_translate_ctm(Some(ctx), x, y)
-    @CoreGraphics.cg_context_scale_ctm(Some(ctx), 1.0, -1.0)
-    @CoreGraphics.cg_context_set_text_matrix(
-      Some(ctx),
-      @CoreGraphics.cg_affine_transform_make(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
-    )
-    @CoreGraphics.cg_context_set_text_position(Some(ctx), 0.0, 0.0)
-    @CoreText.ct_line_draw(entry.line.raw(), ctx)
-  })
+  @CoreGraphics.cg_context_save_g_state(Some(ctx))
+  @CoreGraphics.cg_context_translate_ctm(Some(ctx), x, y)
+  @CoreGraphics.cg_context_scale_ctm(Some(ctx), 1.0, -1.0)
+  @CoreGraphics.cg_context_set_text_matrix(
+    Some(ctx),
+    @CoreGraphics.cg_affine_transform_make(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+  )
+  @CoreGraphics.cg_context_set_text_position(Some(ctx), 0.0, 0.0)
+  @CoreText.ct_line_draw(entry.line.raw(), ctx)
+  @CoreGraphics.cg_context_restore_g_state(Some(ctx))
 }
 
 ///|
@@ -466,6 +510,633 @@ fn apple_text_may_reach(
   y - font_size * 2.0 < ry + rh
 }
 
+fn apple_hdb_u16_le(b : Bytes, off : Int32) -> Int32 {
+  b[off].to_int() | (b[off + 1].to_int() << 8)
+}
+
+///|
+fn apple_hdb_u32_le(b : Bytes, off : Int32) -> UInt32 {
+  b[off].to_uint() |
+  (b[off + 1].to_uint() << 8) |
+  (b[off + 2].to_uint() << 16) |
+  (b[off + 3].to_uint() << 24)
+}
+
+///|
+fn apple_hdb_f32_le(b : Bytes, off : Int32) -> Double {
+  Float::reinterpret_from_uint(apple_hdb_u32_le(b, off)).to_double()
+}
+
+///|
+fn apple_hdb_utf8(b : Bytes, off : Int32, len : Int32) -> String? {
+  if off < 0 || len < 0 || off + len > b.length() {
+    return None
+  }
+  let sb = StringBuilder()
+  let mut i = off
+  let end = off + len
+  while i < end {
+    let b0 = b[i].to_int()
+    if b0 < 0x80 {
+      sb.write_char(Int32::unsafe_to_char(b0))
+      i += 1
+    } else if (b0 & 0xE0) == 0xC0 && i + 1 < end {
+      let b1 = b[i + 1].to_int()
+      sb.write_char(Int32::unsafe_to_char(((b0 & 0x1F) << 6) | (b1 & 0x3F)))
+      i += 2
+    } else if (b0 & 0xF0) == 0xE0 && i + 2 < end {
+      let b1 = b[i + 1].to_int()
+      let b2 = b[i + 2].to_int()
+      sb.write_char(
+        Int32::unsafe_to_char(
+          ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F),
+        ),
+      )
+      i += 3
+    } else if (b0 & 0xF8) == 0xF0 && i + 3 < end {
+      let b1 = b[i + 1].to_int()
+      let b2 = b[i + 2].to_int()
+      let b3 = b[i + 3].to_int()
+      sb.write_char(
+        Int32::unsafe_to_char(
+          ((b0 & 0x07) << 18) |
+          ((b1 & 0x3F) << 12) |
+          ((b2 & 0x3F) << 6) |
+          (b3 & 0x3F),
+        ),
+      )
+      i += 4
+    } else {
+      sb.write_char(Int32::unsafe_to_char(0xFFFD))
+      i += 1
+    }
+  }
+  Some(sb.to_string())
+}
+
+///|
+fn apple_hdb_read_paint(
+  bytes : Bytes,
+  pos : Int32,
+  n : Int32,
+) -> (@CoreGraphics.CGBatchPaint, Int32)? {
+  if pos >= n {
+    return None
+  }
+  let tag = bytes[pos].to_int()
+  let mut p = pos + 1
+  if tag == 0 {
+    if p + 16 > n {
+      return None
+    }
+    let paint = @CoreGraphics.CGBatchPaint::Solid(
+      apple_hdb_f32_le(bytes, p),
+      apple_hdb_f32_le(bytes, p + 4),
+      apple_hdb_f32_le(bytes, p + 8),
+      apple_hdb_f32_le(bytes, p + 12),
+    )
+    Some((paint, p + 16))
+  } else if tag == 1 {
+    if p + 18 > n {
+      return None
+    }
+    let x0 = apple_hdb_f32_le(bytes, p)
+    let y0 = apple_hdb_f32_le(bytes, p + 4)
+    let x1 = apple_hdb_f32_le(bytes, p + 8)
+    let y1 = apple_hdb_f32_le(bytes, p + 12)
+    let sc = apple_hdb_u16_le(bytes, p + 16)
+    p += 18
+    if sc < 0 || p + sc * 20 > n {
+      return None
+    }
+    apple_scratch_stops.clear()
+    for _ in 0..<sc {
+      apple_scratch_stops.push(
+        (
+          apple_hdb_f32_le(bytes, p),
+          apple_hdb_f32_le(bytes, p + 4),
+          apple_hdb_f32_le(bytes, p + 8),
+          apple_hdb_f32_le(bytes, p + 12),
+          apple_hdb_f32_le(bytes, p + 16),
+        ),
+      )
+      p += 20
+    }
+    Some(
+      (@CoreGraphics.CGBatchPaint::Linear(x0, y0, x1, y1, apple_scratch_stops), p),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+fn apple_hdb_stream_path(
+  batch : @CoreGraphics.CGDrawBatch,
+  bytes : Bytes,
+  pos : Int32,
+  n : Int32,
+) -> Int32? {
+  if pos + 4 > n {
+    return None
+  }
+  let count_u = apple_hdb_u32_le(bytes, pos)
+  let mut p = pos + 4
+  if count_u > 4000000U {
+    return None
+  }
+  let count = count_u.reinterpret_as_int()
+  batch.begin_path()
+  for _ in 0..<count {
+    if p >= n {
+      return None
+    }
+    let verb = bytes[p].to_int()
+    p += 1
+    if verb == 0 {
+      if p + 8 > n {
+        return None
+      }
+      batch.move_to(apple_hdb_f32_le(bytes, p), apple_hdb_f32_le(bytes, p + 4))
+      p += 8
+    } else if verb == 1 {
+      if p + 8 > n {
+        return None
+      }
+      batch.line_to(apple_hdb_f32_le(bytes, p), apple_hdb_f32_le(bytes, p + 4))
+      p += 8
+    } else if verb == 2 {
+      if p + 16 > n {
+        return None
+      }
+      batch.quad_to(
+        apple_hdb_f32_le(bytes, p),
+        apple_hdb_f32_le(bytes, p + 4),
+        apple_hdb_f32_le(bytes, p + 8),
+        apple_hdb_f32_le(bytes, p + 12),
+      )
+      p += 16
+    } else if verb == 3 {
+      if p + 24 > n {
+        return None
+      }
+      batch.curve_to(
+        apple_hdb_f32_le(bytes, p),
+        apple_hdb_f32_le(bytes, p + 4),
+        apple_hdb_f32_le(bytes, p + 8),
+        apple_hdb_f32_le(bytes, p + 12),
+        apple_hdb_f32_le(bytes, p + 16),
+        apple_hdb_f32_le(bytes, p + 20),
+      )
+      p += 24
+    } else if verb == 4 {
+      batch.close_path()
+    } else {
+      return None
+    }
+  }
+  Some(p)
+}
+
+///|
+/// Stream canonical `"HDB1"` binary commands directly into the reusable
+/// `CGDrawBatch` scratch buffer without intermediate AST/path/float allocations.
+fn replay_hdb1_bytes_on_cg_context(
+  ctx : @CoreGraphics.CGContext,
+  height : Int32,
+  hdb1 : Bytes,
+  scale~ : Double = 1.0,
+  repaint~ : (Double, Double, Double, Double)? = None,
+) -> Int32? {
+  if !@UiCanvas.draw_batch_is_hdb1(hdb1) {
+    return None
+  }
+  let count_u = apple_hdb_u32_le(hdb1, 4)
+  if count_u > 1000000U {
+    return None
+  }
+  let count = count_u.reinterpret_as_int()
+  let n = hdb1.length()
+  let batch = apple_scratch_batch.val
+  batch.clear()
+  let s = if scale > 0.0 { scale } else { 1.0 }
+  if height > 0 {
+    let ph = (height.to_double() * s).round().to_int().max(1).to_double()
+    batch.translate(0.0, ph)
+    batch.scale(s, -s)
+  } else if s != 1.0 {
+    batch.scale(s, s)
+  }
+  match repaint {
+    Some((x, y, w, h)) => {
+      batch.save()
+      batch.clip_rect(x, y, w, h)
+      batch.clear_rect(x, y, w, h)
+    }
+    None => ()
+  }
+  let mut pos = 8
+  let mut total = 0
+  let mut in_session = false
+  let mut max_bytes = batch.byte_len()
+  let abort_clean = fn() -> Int32? {
+    max_bytes = max_bytes.max(batch.byte_len())
+    batch.clear()
+    if in_session {
+      @CoreGraphics.cg_context_replay_end(ctx)
+    }
+    apple_scratch_stops.clear()
+    apple_scratch_dash.clear()
+    if max_bytes > 524288 {
+      apple_scratch_batch.val = @CoreGraphics.CGDrawBatch::new(capacity=4096)
+    }
+    None
+  }
+  for _ in 0..<count {
+    if pos >= n {
+      return abort_clean()
+    }
+    let op = hdb1[pos]
+    pos += 1
+    if op == @UiCanvas.DRAW_BATCH_OP_SAVE {
+      batch.save()
+    } else if op == @UiCanvas.DRAW_BATCH_OP_RESTORE {
+      batch.restore()
+    } else if op == @UiCanvas.DRAW_BATCH_OP_TRANSLATE {
+      if pos + 8 > n {
+        return abort_clean()
+      }
+      batch.translate(apple_hdb_f32_le(hdb1, pos), apple_hdb_f32_le(hdb1, pos + 4))
+      pos += 8
+    } else if op == @UiCanvas.DRAW_BATCH_OP_SCALE {
+      if pos + 8 > n {
+        return abort_clean()
+      }
+      batch.scale(apple_hdb_f32_le(hdb1, pos), apple_hdb_f32_le(hdb1, pos + 4))
+      pos += 8
+    } else if op == @UiCanvas.DRAW_BATCH_OP_ROTATE {
+      if pos + 4 > n {
+        return abort_clean()
+      }
+      batch.rotate(apple_hdb_f32_le(hdb1, pos))
+      pos += 4
+    } else if op == @UiCanvas.DRAW_BATCH_OP_SET_ALPHA {
+      if pos + 4 > n {
+        return abort_clean()
+      }
+      batch.set_alpha(apple_hdb_f32_le(hdb1, pos))
+      pos += 4
+    } else if op == @UiCanvas.DRAW_BATCH_OP_CLIP_RECT {
+      if pos + 16 > n {
+        return abort_clean()
+      }
+      batch.clip_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+      )
+      pos += 16
+    } else if op == @UiCanvas.DRAW_BATCH_OP_CLIP_ROUND_RECT {
+      if pos + 24 > n {
+        return abort_clean()
+      }
+      batch.clip_rounded_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+      )
+      pos += 24
+    } else if op == @UiCanvas.DRAW_BATCH_OP_CLEAR_RECT {
+      if pos + 16 > n {
+        return abort_clean()
+      }
+      batch.clear_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+      )
+      pos += 16
+    } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_RECT {
+      if pos + 32 > n {
+        return abort_clean()
+      }
+      batch.fill_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+      )
+      pos += 32
+    } else if op == @UiCanvas.DRAW_BATCH_OP_STROKE_RECT {
+      if pos + 36 > n {
+        return abort_clean()
+      }
+      batch.stroke_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+        apple_hdb_f32_le(hdb1, pos + 32),
+      )
+      pos += 36
+    } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_ROUND_RECT {
+      if pos + 40 > n {
+        return abort_clean()
+      }
+      batch.fill_rounded_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+        apple_hdb_f32_le(hdb1, pos + 32),
+        apple_hdb_f32_le(hdb1, pos + 36),
+      )
+      pos += 40
+    } else if op == @UiCanvas.DRAW_BATCH_OP_STROKE_ROUND_RECT {
+      if pos + 44 > n {
+        return abort_clean()
+      }
+      batch.stroke_rounded_rect(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+        apple_hdb_f32_le(hdb1, pos + 32),
+        apple_hdb_f32_le(hdb1, pos + 36),
+        apple_hdb_f32_le(hdb1, pos + 40),
+      )
+      pos += 44
+    } else if op == @UiCanvas.DRAW_BATCH_OP_DRAW_LINE {
+      if pos + 36 > n {
+        return abort_clean()
+      }
+      batch.draw_line(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+        apple_hdb_f32_le(hdb1, pos + 32),
+      )
+      pos += 36
+    } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_CIRCLE {
+      if pos + 28 > n {
+        return abort_clean()
+      }
+      batch.fill_circle(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+      )
+      pos += 28
+    } else if op == @UiCanvas.DRAW_BATCH_OP_STROKE_CIRCLE {
+      if pos + 32 > n {
+        return abort_clean()
+      }
+      batch.stroke_circle(
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+      )
+      pos += 32
+    } else if op == @UiCanvas.DRAW_BATCH_OP_DRAW_ARC {
+      if pos + 41 > n {
+        return abort_clean()
+      }
+      let flags = hdb1[pos + 40].to_int()
+      apple_append_arc_to_cg_batch(
+        batch,
+        apple_hdb_f32_le(hdb1, pos),
+        apple_hdb_f32_le(hdb1, pos + 4),
+        apple_hdb_f32_le(hdb1, pos + 8),
+        apple_hdb_f32_le(hdb1, pos + 12),
+        apple_hdb_f32_le(hdb1, pos + 16),
+        apple_hdb_f32_le(hdb1, pos + 20),
+        apple_hdb_f32_le(hdb1, pos + 24),
+        apple_hdb_f32_le(hdb1, pos + 28),
+        apple_hdb_f32_le(hdb1, pos + 32),
+        apple_hdb_f32_le(hdb1, pos + 36),
+        (flags & 1) != 0,
+        (flags & 2) != 0,
+      )
+      pos += 41
+    } else if op == @UiCanvas.DRAW_BATCH_OP_DRAW_TEXT {
+      if pos + 35 > n {
+        return abort_clean()
+      }
+      let x = apple_hdb_f32_le(hdb1, pos)
+      let y = apple_hdb_f32_le(hdb1, pos + 4)
+      let font_size = apple_hdb_f32_le(hdb1, pos + 8)
+      let r = apple_hdb_f32_le(hdb1, pos + 12)
+      let g = apple_hdb_f32_le(hdb1, pos + 16)
+      let b = apple_hdb_f32_le(hdb1, pos + 20)
+      let a = apple_hdb_f32_le(hdb1, pos + 24)
+      let weight = apple_hdb_u16_le(hdb1, pos + 28)
+      let align : @UiCanvas.TextAlign = match hdb1[pos + 30].to_int() {
+        1 => Center
+        2 => Right
+        _ => Left
+      }
+      let utf8_len_u = apple_hdb_u32_le(hdb1, pos + 31)
+      pos += 35
+      let utf8_len_64 = utf8_len_u.to_int64()
+      if utf8_len_64 < 0L || pos.to_int64() + utf8_len_64 > n.to_int64() {
+        return abort_clean()
+      }
+      let utf8_len = utf8_len_u.reinterpret_as_int()
+      guard apple_hdb_utf8(hdb1, pos, utf8_len) is Some(text) else {
+        return abort_clean()
+      }
+      pos += utf8_len
+      if repaint is Some(rect) &&
+        !apple_text_may_reach(rect, text, x, y, font_size) {
+        continue
+      }
+      in_session = true
+      max_bytes = max_bytes.max(batch.byte_len())
+      total += apple_flush_cg_batch(batch, ctx, session=true)
+      apple_cg_draw_text_at(
+        ctx,
+        text,
+        x,
+        y,
+        font_size,
+        weight,
+        r,
+        g,
+        b,
+        a,
+        default_apple_ct_font,
+        align~,
+      )
+      total += 1
+    } else if op == @UiCanvas.DRAW_BATCH_OP_DRAW_BITMAP_RGBA {
+      if pos + 33 > n {
+        return abort_clean()
+      }
+      let dx = apple_hdb_f32_le(hdb1, pos)
+      let dy = apple_hdb_f32_le(hdb1, pos + 4)
+      let dw = apple_hdb_f32_le(hdb1, pos + 8)
+      let dh = apple_hdb_f32_le(hdb1, pos + 12)
+      let iw = apple_hdb_u32_le(hdb1, pos + 20).reinterpret_as_int()
+      let ih = apple_hdb_u32_le(hdb1, pos + 24).reinterpret_as_int()
+      let premul = (hdb1[pos + 28].to_int() & 1) != 0
+      let byte_len_u = apple_hdb_u32_le(hdb1, pos + 29)
+      pos += 33
+      let byte_len_64 = byte_len_u.to_int64()
+      if iw <= 0 ||
+        ih <= 0 ||
+        byte_len_64 > 2147483647L ||
+        byte_len_64 / 4L / iw.to_int64() < ih.to_int64() ||
+        pos.to_int64() + byte_len_64 > n.to_int64() {
+        return abort_clean()
+      }
+      let byte_len = byte_len_u.reinterpret_as_int()
+      let pix = Bytes::makei(byte_len, fn(idx) { hdb1[pos + idx] })
+      pos += byte_len
+      batch.save()
+      batch.translate(dx, dy + dh)
+      batch.scale(1.0, -1.0)
+      batch.blit_rgba8(0.0, 0.0, dw, dh, iw, ih, pix, premultiplied=premul, srgb=true)
+      batch.restore()
+    } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_PATH {
+      if pos >= n {
+        return abort_clean()
+      }
+      let even_odd = hdb1[pos].to_int() == 1
+      pos += 1
+      guard apple_hdb_read_paint(hdb1, pos, n) is Some((paint, next_pos)) else {
+        return abort_clean()
+      }
+      guard apple_hdb_stream_path(batch, hdb1, next_pos, n) is Some(after_path) else {
+        return abort_clean()
+      }
+      batch.fill_path(paint, even_odd~)
+      pos = after_path
+    } else if op == @UiCanvas.DRAW_BATCH_OP_STROKE_PATH {
+      if pos + 16 > n {
+        return abort_clean()
+      }
+      let width = apple_hdb_f32_le(hdb1, pos)
+      let cap : @CoreGraphics.CGBatchLineCap = match hdb1[pos + 4].to_int() {
+        1 => Round
+        2 => Square
+        _ => Butt
+      }
+      let join : @CoreGraphics.CGBatchLineJoin = match hdb1[pos + 5].to_int() {
+        1 => Round
+        2 => Bevel
+        _ => Miter
+      }
+      let miter_limit = apple_hdb_f32_le(hdb1, pos + 6)
+      let dash_offset = apple_hdb_f32_le(hdb1, pos + 10)
+      let nd = apple_hdb_u16_le(hdb1, pos + 14)
+      pos += 16
+      if nd < 0 || pos + nd * 4 > n {
+        return abort_clean()
+      }
+      apple_scratch_dash.clear()
+      for _ in 0..<nd {
+        apple_scratch_dash.push(apple_hdb_f32_le(hdb1, pos))
+        pos += 4
+      }
+      guard apple_hdb_read_paint(hdb1, pos, n) is Some((paint, next_pos)) else {
+        return abort_clean()
+      }
+      guard apple_hdb_stream_path(batch, hdb1, next_pos, n) is Some(after_path) else {
+        return abort_clean()
+      }
+      batch.stroke_path(
+        paint,
+        line_width=width,
+        cap~,
+        join~,
+        miter_limit~,
+        dash=apple_scratch_dash,
+        dash_offset~,
+      )
+      pos = after_path
+    } else if op == @UiCanvas.DRAW_BATCH_OP_FILL_BAND {
+      if pos + 12 > n {
+        return abort_clean()
+      }
+      let x0 = apple_hdb_f32_le(hdb1, pos)
+      let dx = apple_hdb_f32_le(hdb1, pos + 4)
+      let nu = apple_hdb_u32_le(hdb1, pos + 8)
+      pos += 12
+      if nu > 4000000U {
+        return abort_clean()
+      }
+      let bn = nu.reinterpret_as_int()
+      if bn.to_int64() * 8L > (n - pos).to_int64() {
+        return abort_clean()
+      }
+      let tops_off = pos
+      let bots_off = pos + bn * 4
+      pos += bn * 8
+      guard apple_hdb_read_paint(hdb1, pos, n) is Some((paint, next_pos)) else {
+        return abort_clean()
+      }
+      if bn >= 2 {
+        batch.fill_band_f32_bytes(x0, dx, bn, hdb1, tops_off, bots_off, paint)
+      }
+      pos = next_pos
+    } else {
+      return abort_clean()
+    }
+  }
+  if pos != n {
+    return abort_clean()
+  }
+  if repaint is Some(_) {
+    batch.restore()
+  }
+  max_bytes = max_bytes.max(batch.byte_len())
+  total += apple_flush_cg_batch(batch, ctx, session=in_session)
+  if in_session {
+    @CoreGraphics.cg_context_replay_end(ctx)
+  }
+  apple_scratch_stops.clear()
+  apple_scratch_dash.clear()
+  if max_bytes > 524288 {
+    apple_scratch_batch.val = @CoreGraphics.CGDrawBatch::new(capacity=4096)
+  }
+  Some(total)
+}
+
 ///|
 /// Rasterize canonical `"HDB1"` bytes into an offscreen premultiplied sRGB
 /// `CGBitmapContext` and return `(executed_ops, rgba8_bytes)`.
@@ -475,12 +1146,8 @@ pub fn render_hdb1_to_rgba(
   hdb1 : Bytes,
   scale~ : Double = 1.0,
 ) -> (Int32, Bytes)? {
-  if width <= 0 || height <= 0 {
+  if width <= 0 || height <= 0 || !@UiCanvas.draw_batch_is_hdb1(hdb1) {
     return None
-  }
-  let cmds = match @UiCanvas.draw_batch_decode(hdb1) {
-    Some(xs) => xs
-    None => return None
   }
   let s = if scale > 0.0 { scale } else { 1.0 }
   let pw = (width.to_double() * s).round().to_int().max(1)
@@ -490,9 +1157,16 @@ pub fn render_hdb1_to_rgba(
     Some(c) => c
     None => return None
   }
-  let executed = ctx.with_raw(fn(raw) {
-    replay_hdb1_on_cg_context(raw, height, cmds, scale=s)
-  })
+  let executed = match
+    ctx.with_raw(fn(raw) {
+      replay_hdb1_bytes_on_cg_context(raw, height, hdb1, scale=s)
+    }) {
+    Some(n) => n
+    None => {
+      ctx.release()
+      return None
+    }
+  }
   let rgba = match ctx.with_raw(fn(raw) { raw.read_rgba8() }) {
     Some((_, _, pix)) => Some(pix)
     None => None
@@ -505,7 +1179,8 @@ pub fn render_hdb1_to_rgba(
 }
 
 ///|
-/// Rasterize canonical `"HDB1"` bytes into `(executed_ops, retained_CGImage)`.
+/// Rasterize canonical `"HDB1"` bytes into `(executed_ops, retained_CGImage)`
+/// backed by native little-endian `BGRA8888` in sRGB (`kCGColorSpaceSRGB`).
 ///
 /// With `base` (the previous frame, same pixel size) and `repaint` (a rect
 /// in device pixels, see `@UiCanvas.CanvasDamage::repaint_rect`) the image
@@ -518,17 +1193,14 @@ pub fn render_hdb1_to_cg_image(
   base~ : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]? = None,
   repaint~ : (Int32, Int32, Int32, Int32)? = None,
 ) -> (Int32, @Objc2Runtime.CFRetained[@CoreGraphics.CGImage])? {
-  if width <= 0 || height <= 0 {
+  if width <= 0 || height <= 0 || !@UiCanvas.draw_batch_is_hdb1(hdb1) {
     return None
-  }
-  let cmds = match @UiCanvas.draw_batch_decode(hdb1) {
-    Some(xs) => xs
-    None => return None
   }
   let s = if scale > 0.0 { scale } else { 1.0 }
   let pw = (width.to_double() * s).round().to_int().max(1)
   let ph = (height.to_double() * s).round().to_int().max(1)
   let mut executed = 0
+  let ok : Ref[Bool] = { val: true, }
   // The image takes over the bitmap: no per-frame copy of the canvas.
   let (base, repaint) = match (base, repaint) {
     (Some(img), Some((x, y, w, h))) =>
@@ -545,16 +1217,83 @@ pub fn render_hdb1_to_cg_image(
       )
     _ => (None, None)
   }
-  let cg_opt = @CoreGraphics.cg_render_rgba8_image(
+  let cg_opt = @CoreGraphics.cg_render_bgra8_image(
     pw,
     ph,
     fn(raw) {
-      executed = replay_hdb1_on_cg_context(raw, height, cmds, scale=s, repaint~)
+      match
+        replay_hdb1_bytes_on_cg_context(raw, height, hdb1, scale=s, repaint~) {
+        Some(n) => executed = n
+        None => ok.val = false
+      }
     },
     base~,
   )
   match cg_opt {
-    Some(cg) => Some((executed, cg))
+    Some(cg) =>
+      if ok.val {
+        Some((executed, cg))
+      } else {
+        cg.release()
+        None
+      }
     None => None
+  }
+}
+
+///|
+/// Rasterize canonical `"HDB1"` bytes directly into a pre-allocated sRGB BGRA8
+/// `IOSurface` (`target`), streaming opcodes without allocating an intermediate
+/// `DrawBatchCmd` array or `CGImage`.
+///
+/// When `copy_from` is `Some(prev)` and `repaint` is `Some((x, y, w, h))` in
+/// device pixels, `prev`'s pixels are `memcpy`'d into `target` before only
+/// `repaint` is redrawn.
+pub fn render_hdb1_to_iosurface(
+  width : Int32,
+  height : Int32,
+  hdb1 : Bytes,
+  target : @Objc2Runtime.CFRetained[@IOSurface.IOSurface],
+  scale~ : Double = 1.0,
+  copy_from~ : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]? = None,
+  repaint~ : (Int32, Int32, Int32, Int32)? = None,
+) -> Int32? {
+  if width <= 0 || height <= 0 || !@UiCanvas.draw_batch_is_hdb1(hdb1) {
+    return None
+  }
+  let s = if scale > 0.0 { scale } else { 1.0 }
+  let (copy_from, repaint) = match (copy_from, repaint) {
+    (Some(prev), Some((x, y, w, h))) =>
+      (
+        Some(prev),
+        Some(
+          (
+            x.to_double() / s,
+            y.to_double() / s,
+            w.to_double() / s,
+            h.to_double() / s,
+          ),
+        ),
+      )
+    _ => (None, None)
+  }
+  let mut executed = 0
+  let ok : Ref[Bool] = { val: true }
+  let locked = @CoreGraphics.cg_render_into_iosurface(
+    target,
+    fn(raw) {
+      match
+        replay_hdb1_bytes_on_cg_context(raw, height, hdb1, scale=s, repaint~) {
+        Some(n) => executed = n
+        None => ok.val = false
+      }
+    },
+    clear=copy_from is None,
+    copy_from~,
+  )
+  if locked && ok.val {
+    Some(executed)
+  } else {
+    None
   }
 }

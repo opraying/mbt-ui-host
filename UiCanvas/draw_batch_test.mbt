@@ -101,3 +101,75 @@ test "HDB1 DrawBatchBuilder encodes and decodes all 19 opcodes round-trip" {
   assert_eq(@UiCanvas.draw_batch_decode(truncated), None)
   assert_eq(@UiCanvas.draw_batch_decode(b"BAD!1234"), None)
 }
+
+///|
+test "Wave7A2 draw_batch_is_visually_empty distinguishes state-only batches" {
+  let empty = @UiCanvas.DrawBatchBuilder::new().to_bytes()
+  assert_true(@UiCanvas.draw_batch_is_visually_empty(empty))
+
+  let state_only = @UiCanvas.DrawBatchBuilder::new()
+  state_only.save()
+  state_only.translate(1.0, 2.0)
+  state_only.scale(2.0, 2.0)
+  state_only.rotate(0.25)
+  state_only.set_alpha(0.5)
+  state_only.clip_rect(0.0, 0.0, 40.0, 20.0)
+  state_only.clip_round_rect(1.0, 1.0, 20.0, 10.0, 2.0, 2.0)
+  state_only.restore()
+  assert_true(@UiCanvas.draw_batch_is_visually_empty(state_only.to_bytes()))
+
+  let overlay_idle = @UiCanvas.DrawBatchBuilder::new()
+  overlay_idle.save()
+  overlay_idle.clip_rect(0.0, 0.0, 100.0, 50.0)
+  overlay_idle.restore()
+  let overlay_bytes = overlay_idle.to_bytes()
+  assert_true(@UiCanvas.draw_batch_is_visually_empty(overlay_bytes))
+
+  let with_fill = @UiCanvas.DrawBatchBuilder::new()
+  with_fill.save()
+  with_fill.clip_rect(0.0, 0.0, 100.0, 50.0)
+  with_fill.fill_rect(2.0, 2.0, 10.0, 10.0, 1.0, 0.0, 0.0)
+  with_fill.restore()
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(with_fill.to_bytes()))
+
+  let with_clear = @UiCanvas.DrawBatchBuilder::new()
+  with_clear.clear_rect(0.0, 0.0, 10.0, 10.0)
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(with_clear.to_bytes()))
+
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(b"BAD!1234"))
+  let truncated = Bytes::makei(overlay_bytes.length() - 2, fn(i) {
+    overlay_bytes[i]
+  })
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(truncated))
+}
+
+///|
+test "Wave7A3 trailing garbage rejected by draw_batch_is_empty and draw_batch_is_visually_empty" {
+  let empty = @UiCanvas.DrawBatchBuilder::new().to_bytes()
+  assert_true(@UiCanvas.draw_batch_is_empty(empty))
+  assert_true(@UiCanvas.draw_batch_is_visually_empty(empty))
+
+  let empty_plus_garbage = Bytes::makei(empty.length() + 1, fn(i) {
+    if i < empty.length() {
+      empty[i]
+    } else {
+      b'\x00'
+    }
+  })
+  assert_false(@UiCanvas.draw_batch_is_empty(empty_plus_garbage))
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(empty_plus_garbage))
+
+  let overlay = @UiCanvas.DrawBatchBuilder::new()
+  overlay.save()
+  overlay.clip_rect(0.0, 0.0, 100.0, 50.0)
+  overlay.restore()
+  let overlay_bytes = overlay.to_bytes()
+  let overlay_plus_garbage = Bytes::makei(overlay_bytes.length() + 1, fn(i) {
+    if i < overlay_bytes.length() {
+      overlay_bytes[i]
+    } else {
+      b'\x01'
+    }
+  })
+  assert_false(@UiCanvas.draw_batch_is_visually_empty(overlay_plus_garbage))
+}

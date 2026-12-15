@@ -26,6 +26,16 @@ priv struct UIKitCanvasState {
   mut last_ops : Int32
   mut renders : Int32
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
+  mut damage : @UiCanvas.CanvasDamage?
+  mut shown_frame : Int64?
+  mut surf_front : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_back : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_px : (Int32, Int32)
+  mut has_contents : Bool
+  mut layer_configured : Bool
+  mut layer_w : Double
+  mut layer_h : Double
+  mut layer_scale : Double
 }
 
 ///|
@@ -38,11 +48,29 @@ fn uikit_canvas_scale(surface : UIKitSurface, st : UIKitCanvasState) -> Double {
 }
 
 ///|
-fn uikit_canvas_ensure_layer(
+fn uikit_canvas_release_surfaces(st : UIKitCanvasState) -> Unit {
+  match st.surf_front {
+    Some(s) => s.release()
+    None => ()
+  }
+  match st.surf_back {
+    Some(s) => s.release()
+    None => ()
+  }
+  st.surf_front = None
+  st.surf_back = None
+  st.surf_px = (0, 0)
+  st.shown_frame = None
+}
+
+///|
+fn uikit_canvas_present_layer(
   st : UIKitCanvasState,
   w : Double,
   h : Double,
-) -> @QuartzCore.CALayer {
+  scale : Double,
+  set_contents : (@QuartzCore.CALayer) -> Unit,
+) -> Unit {
   let host = st.view.layer()
   let cl = match st.content_layer {
     Some(existing) => existing
@@ -54,22 +82,72 @@ fn uikit_canvas_ensure_layer(
       fresh
     }
   }
+  let lw = w.max(0.0)
+  let lh = h.max(0.0)
+  let need_setup = !st.layer_configured
+  let need_frame = need_setup || st.layer_w != lw || st.layer_h != lh
+  let need_scale = need_setup || st.layer_scale != scale
   @QuartzCore.CATransaction::without_actions(fn() {
     if cl.superlayer() != Some(host) {
       host.add_sublayer(cl)
     }
-    cl.set_masks_to_bounds(true)
-    cl.set_frame_rect(0.0, 0.0, w.max(0.0), h.max(0.0))
+    if need_setup {
+      cl.set_masks_to_bounds(true)
+      cl.set_contents_gravity("resize")
+    }
+    if need_frame {
+      cl.set_frame_rect(0.0, 0.0, lw, lh)
+    }
+    if need_scale {
+      cl.set_contents_scale(scale)
+    }
+    set_contents(cl)
   })
-  cl
+  st.layer_configured = true
+  st.layer_w = lw
+  st.layer_h = lh
+  st.layer_scale = scale
+  st.has_contents = true
+}
+
+///|
+fn uikit_canvas_present_cgimage(
+  st : UIKitCanvasState,
+  w : Double,
+  h : Double,
+  scale : Double,
+  cg : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage],
+) -> Unit {
+  uikit_canvas_present_layer(st, w, h, scale, fn(cl) {
+    cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
+  })
+}
+
+///|
+fn uikit_canvas_present_iosurface(
+  st : UIKitCanvasState,
+  w : Double,
+  h : Double,
+  scale : Double,
+  surf : @Objc2Runtime.CFRetained[@IOSurface.IOSurface],
+) -> Unit {
+  uikit_canvas_present_layer(st, w, h, scale, fn(cl) {
+    surf.with_raw(fn(raw) { cl.set_contents_iosurface(Some(raw)) })
+  })
 }
 
 ///|
 fn uikit_canvas_clear_layer(st : UIKitCanvasState) -> Unit {
-  match st.content_layer {
-    Some(cl) =>
-      @QuartzCore.CATransaction::without_actions(fn() { cl.set_contents(None) })
-    None => ()
+  uikit_canvas_release_surfaces(st)
+  if st.has_contents {
+    match st.content_layer {
+      Some(cl) =>
+        @QuartzCore.CATransaction::without_actions(fn() {
+          cl.set_contents(None)
+        })
+      None => ()
+    }
+    st.has_contents = false
   }
 }
 
@@ -94,22 +172,111 @@ fn uikit_canvas_paint(
   let mut ops = 0
   match st.batch {
     Some(hdb1) =>
-      match render_hdb1_to_cg_image(pw, ph, hdb1, scale~) {
-        Some((executed, cg)) => {
-          ops = executed
-          let cl = uikit_canvas_ensure_layer(st, w, h)
-          @QuartzCore.CATransaction::without_actions(fn() {
-            cl.set_contents_gravity("resize")
-            cl.set_contents_scale(scale)
-            cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
-          })
-          cg.release()
+      if @UiCanvas.draw_batch_is_visually_empty(hdb1) {
+        uikit_canvas_clear_layer(st)
+        ops = 0
+      } else {
+        let px = (
+          (pw.to_double() * scale).round().to_int().max(1),
+          (ph.to_double() * scale).round().to_int().max(1),
+        )
+        if st.surf_px != px {
+          uikit_canvas_release_surfaces(st)
+          st.surf_px = px
         }
-        None => uikit_canvas_clear_layer(st)
+        let repaint = match (st.damage, st.surf_front) {
+          (Some(d), Some(_)) =>
+            d.repaint_rect(st.shown_frame, scale, px.0, px.1)
+          _ => None
+        }
+        let next_frame = match st.damage {
+          Some(d) => Some(d.frame)
+          None => None
+        }
+        let fallback_cgimage = fn() {
+          uikit_canvas_release_surfaces(st)
+          match render_hdb1_to_cg_image(pw, ph, hdb1, scale~) {
+            Some((executed, cg)) => {
+              ops = executed
+              uikit_canvas_present_cgimage(st, w, h, scale, cg)
+              cg.release()
+            }
+            None => uikit_canvas_clear_layer(st)
+          }
+        }
+        match st.surf_front {
+          None =>
+            match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+              Some(fresh) =>
+                match
+                  @HostAppleCg.render_hdb1_to_iosurface(
+                    pw,
+                    ph,
+                    hdb1,
+                    fresh,
+                    scale~,
+                  ) {
+                  Some(executed) => {
+                    ops = executed
+                    st.surf_front = Some(fresh)
+                    st.shown_frame = next_frame
+                    uikit_canvas_present_iosurface(st, w, h, scale, fresh)
+                  }
+                  None => {
+                    fresh.release()
+                    uikit_canvas_clear_layer(st)
+                  }
+                }
+              None => fallback_cgimage()
+            }
+          Some(front) => {
+            let back_opt = match st.surf_back {
+              Some(existing) => Some(existing)
+              None =>
+                match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+                  Some(allocated) => {
+                    st.surf_back = Some(allocated)
+                    Some(allocated)
+                  }
+                  None => None
+                }
+            }
+            match back_opt {
+              Some(back) => {
+                let copy_from = if repaint is Some(_) {
+                  Some(front)
+                } else {
+                  None
+                }
+                match
+                  @HostAppleCg.render_hdb1_to_iosurface(
+                    pw,
+                    ph,
+                    hdb1,
+                    back,
+                    scale~,
+                    copy_from~,
+                    repaint~,
+                  ) {
+                  Some(executed) => {
+                    ops = executed
+                    st.surf_front = Some(back)
+                    st.surf_back = Some(front)
+                    st.shown_frame = next_frame
+                    uikit_canvas_present_iosurface(st, w, h, scale, back)
+                  }
+                  None => uikit_canvas_clear_layer(st)
+                }
+              }
+              None => fallback_cgimage()
+            }
+          }
+        }
       }
     None =>
       match st.rgba {
         Some(bytes) => {
+          uikit_canvas_release_surfaces(st)
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
           let rh = if st.rgba_h > 0 { st.rgba_h } else { ph }
           match
@@ -121,12 +288,7 @@ fn uikit_canvas_paint(
             ) {
             Some(cg) => {
               ops = 1
-              let cl = uikit_canvas_ensure_layer(st, w, h)
-              @QuartzCore.CATransaction::without_actions(fn() {
-                cl.set_contents_gravity("resize")
-                cl.set_contents_scale(1.0)
-                cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
-              })
+              uikit_canvas_present_cgimage(st, w, h, 1.0, cg)
               cg.release()
             }
             None => uikit_canvas_clear_layer(st)
@@ -181,6 +343,16 @@ pub fn register_canvas_view(
           last_ops: 0,
           renders: 0,
           emit: None,
+          damage: None,
+          shown_frame: None,
+          surf_front: None,
+          surf_back: None,
+          surf_px: (0, 0),
+          has_contents: false,
+          layer_configured: false,
+          layer_w: -1.0,
+          layer_h: -1.0,
+          layer_scale: -1.0,
         }
         id
       },
@@ -199,11 +371,20 @@ pub fn register_canvas_view(
       set_prop=fn(id, prop) {
         guard states.get(id) is Some(st) else { return }
         match prop {
-          CustomProp("batch", Bytes(bs)) => {
-            st.batch = Some(bs)
-            st.rgba = None
-            st.dirty = true
-          }
+          CustomProp("batch", Bytes(bs)) =>
+            match (st.rgba, st.batch) {
+              (None, Some(prev)) if physical_equal(prev, bs) => ()
+              (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(
+                  prev,
+                ) &&
+                @UiCanvas.draw_batch_is_visually_empty(bs) =>
+                st.batch = Some(bs)
+              _ => {
+                st.batch = Some(bs)
+                st.rgba = None
+                st.dirty = true
+              }
+            }
           CustomProp("rgba", Bytes(bs)) => {
             st.rgba = Some(bs)
             st.batch = None
@@ -235,6 +416,8 @@ pub fn register_canvas_view(
             st.last_ops = 0
             st.dirty = true
           }
+          CustomProp(key, Str(s)) if key == @UiCanvas.CANVAS_DAMAGE_PROP =>
+            st.damage = @UiCanvas.canvas_damage_decode(s)
           _ => ()
         }
       },
@@ -245,6 +428,7 @@ pub fn register_canvas_view(
             st.batch = None
             st.dirty = true
           }
+          k if k == @UiCanvas.CANVAS_DAMAGE_PROP => st.damage = None
           "rgba" => {
             st.rgba = None
             st.dirty = true
@@ -366,6 +550,8 @@ pub fn register_canvas_view(
               Some(cl) => {
                 cl.remove_from_superlayer()
                 st.content_layer = None
+                st.layer_configured = false
+                st.has_contents = false
               }
               None => ()
             }

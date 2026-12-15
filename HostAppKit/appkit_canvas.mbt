@@ -38,20 +38,32 @@ priv struct AppKitCanvasState {
   mut batch_error : String
   /// `damage` prop of the current batch
   mut damage : @UiCanvas.CanvasDamage?
-  /// Frame on screen (from its `damage` prop), its image and pixel size:
-  /// a later frame based on it repaints only its damage rect.
+  /// Frame on screen (from its `damage` prop), ping-pong IOSurfaces and pixel
+  /// size: a later frame based on it repaints only its damage rect into back.
   mut shown_frame : Int64?
-  mut shown_image : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage]?
-  mut shown_px : (Int32, Int32)
+  mut surf_front : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_back : @Objc2Runtime.CFRetained[@IOSurface.IOSurface]?
+  mut surf_px : (Int32, Int32)
+  mut has_contents : Bool
+  mut layer_configured : Bool
+  mut layer_w : Double
+  mut layer_h : Double
+  mut layer_scale : Double
 }
 
 ///|
-fn appkit_canvas_forget_shown(st : AppKitCanvasState) -> Unit {
-  match st.shown_image {
-    Some(img) => img.release()
+fn appkit_canvas_release_surfaces(st : AppKitCanvasState) -> Unit {
+  match st.surf_front {
+    Some(s) => s.release()
     None => ()
   }
-  st.shown_image = None
+  match st.surf_back {
+    Some(s) => s.release()
+    None => ()
+  }
+  st.surf_front = None
+  st.surf_back = None
+  st.surf_px = (0, 0)
   st.shown_frame = None
 }
 
@@ -154,8 +166,14 @@ fn AppKitCanvasState::new(view : @AppKit.NSView) -> AppKitCanvasState {
     batch_error: "",
     damage: None,
     shown_frame: None,
-    shown_image: None,
-    shown_px: (0, 0),
+    surf_front: None,
+    surf_back: None,
+    surf_px: (0, 0),
+    has_contents: false,
+    layer_configured: false,
+    layer_w: -1.0,
+    layer_h: -1.0,
+    layer_scale: -1.0,
   }
 }
 
@@ -172,12 +190,14 @@ fn appkit_canvas_backing_scale(st : AppKitCanvasState) -> Double {
 }
 
 ///|
-fn appkit_canvas_ensure_layer(
+fn appkit_canvas_present_layer(
   st : AppKitCanvasState,
   w : Double,
   h : Double,
-) -> @QuartzCore.CALayer? {
-  guard st.view.ensure_layer() is Some(host) else { return None }
+  scale : Double,
+  set_contents : (@QuartzCore.CALayer) -> Unit,
+) -> Unit {
+  guard st.view.ensure_layer() is Some(host) else { return }
   let cl = match st.content_layer {
     Some(existing) => existing
     None => {
@@ -188,23 +208,72 @@ fn appkit_canvas_ensure_layer(
       fresh
     }
   }
+  let lw = w.max(0.0)
+  let lh = h.max(0.0)
+  let need_setup = !st.layer_configured
+  let need_frame = need_setup || st.layer_w != lw || st.layer_h != lh
+  let need_scale = need_setup || st.layer_scale != scale
   @QuartzCore.CATransaction::without_actions(fn() {
     if cl.superlayer() != Some(host) {
       host.add_sublayer(cl)
     }
-    cl.set_masks_to_bounds(true)
-    cl.set_frame_rect(0.0, 0.0, w.max(0.0), h.max(0.0))
+    if need_setup {
+      cl.set_masks_to_bounds(true)
+      cl.set_contents_gravity("resize")
+    }
+    if need_frame {
+      cl.set_frame_rect(0.0, 0.0, lw, lh)
+    }
+    if need_scale {
+      cl.set_contents_scale(scale)
+    }
+    set_contents(cl)
   })
-  Some(cl)
+  st.layer_configured = true
+  st.layer_w = lw
+  st.layer_h = lh
+  st.layer_scale = scale
+  st.has_contents = true
+}
+
+///|
+fn appkit_canvas_present_cgimage(
+  st : AppKitCanvasState,
+  w : Double,
+  h : Double,
+  scale : Double,
+  cg : @Objc2Runtime.CFRetained[@CoreGraphics.CGImage],
+) -> Unit {
+  appkit_canvas_present_layer(st, w, h, scale, fn(cl) {
+    cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
+  })
+}
+
+///|
+fn appkit_canvas_present_iosurface(
+  st : AppKitCanvasState,
+  w : Double,
+  h : Double,
+  scale : Double,
+  surf : @Objc2Runtime.CFRetained[@IOSurface.IOSurface],
+) -> Unit {
+  appkit_canvas_present_layer(st, w, h, scale, fn(cl) {
+    surf.with_raw(fn(raw) { cl.set_contents_iosurface(Some(raw)) })
+  })
 }
 
 ///|
 fn appkit_canvas_clear_layer(st : AppKitCanvasState) -> Unit {
-  appkit_canvas_forget_shown(st)
-  match st.content_layer {
-    Some(cl) =>
-      @QuartzCore.CATransaction::without_actions(fn() { cl.set_contents(None) })
-    None => ()
+  appkit_canvas_release_surfaces(st)
+  if st.has_contents {
+    match st.content_layer {
+      Some(cl) =>
+        @QuartzCore.CATransaction::without_actions(fn() {
+          cl.set_contents(None)
+        })
+      None => ()
+    }
+    st.has_contents = false
   }
 }
 
@@ -237,51 +306,119 @@ fn appkit_canvas_paint(
   }
   match (st.batch, via_batch) {
     (Some(_), Some(executed)) => {
-      appkit_canvas_forget_shown(st)
+      appkit_canvas_release_surfaces(st)
       ops = executed
     }
-    (Some(hdb1), None) => {
-      let px = (
-        (pw.to_double() * scale).round().to_int().max(1),
-        (ph.to_double() * scale).round().to_int().max(1),
-      )
-      let repaint = match (st.damage, st.shown_image) {
-        (Some(d), Some(_)) if st.shown_px == px =>
-          d.repaint_rect(st.shown_frame, scale, px.0, px.1)
-        _ => None
-      }
-      let base = if repaint is Some(_) { st.shown_image } else { None }
-      match render_hdb1_to_cg_image(pw, ph, hdb1, scale~, base~, repaint~) {
-        Some((executed, cg)) => {
-          st.renderer_label = "CoreGraphics"
-          ops = executed
-          match appkit_canvas_ensure_layer(st, w, h) {
-            Some(cl) =>
-              @QuartzCore.CATransaction::without_actions(fn() {
-                cl.set_contents_gravity("resize")
-                cl.set_contents_scale(scale)
-                cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
-              })
-            None => ()
-          }
-          // Kept as the base of a next frame that repaints only part of it.
-          appkit_canvas_forget_shown(st)
-          match st.damage {
-            Some(d) => {
-              st.shown_image = Some(cg)
-              st.shown_frame = Some(d.frame)
-              st.shown_px = px
+    (Some(hdb1), None) =>
+      if @UiCanvas.draw_batch_is_visually_empty(hdb1) {
+        appkit_canvas_clear_layer(st)
+        st.renderer_label = "CoreGraphics"
+        ops = 0
+      } else {
+        let px = (
+          (pw.to_double() * scale).round().to_int().max(1),
+          (ph.to_double() * scale).round().to_int().max(1),
+        )
+        if st.surf_px != px {
+          appkit_canvas_release_surfaces(st)
+          st.surf_px = px
+        }
+        let repaint = match (st.damage, st.surf_front) {
+          (Some(d), Some(_)) =>
+            d.repaint_rect(st.shown_frame, scale, px.0, px.1)
+          _ => None
+        }
+        let next_frame = match st.damage {
+          Some(d) => Some(d.frame)
+          None => None
+        }
+        let fallback_cgimage = fn() {
+          appkit_canvas_release_surfaces(st)
+          match render_hdb1_to_cg_image(pw, ph, hdb1, scale~) {
+            Some((executed, cg)) => {
+              st.renderer_label = "CoreGraphics"
+              ops = executed
+              appkit_canvas_present_cgimage(st, w, h, scale, cg)
+              cg.release()
             }
-            None => cg.release()
+            None => appkit_canvas_clear_layer(st)
           }
         }
-        None => appkit_canvas_clear_layer(st)
+        match st.surf_front {
+          None =>
+            match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+              Some(fresh) =>
+                match
+                  @HostAppleCg.render_hdb1_to_iosurface(
+                    pw,
+                    ph,
+                    hdb1,
+                    fresh,
+                    scale~,
+                  ) {
+                  Some(executed) => {
+                    st.renderer_label = "CoreGraphics"
+                    ops = executed
+                    st.surf_front = Some(fresh)
+                    st.shown_frame = next_frame
+                    appkit_canvas_present_iosurface(st, w, h, scale, fresh)
+                  }
+                  None => {
+                    fresh.release()
+                    appkit_canvas_clear_layer(st)
+                  }
+                }
+              None => fallback_cgimage()
+            }
+          Some(front) => {
+            let back_opt = match st.surf_back {
+              Some(existing) => Some(existing)
+              None =>
+                match @CoreGraphics.cg_create_bgra8_srgb_iosurface(px.0, px.1) {
+                  Some(allocated) => {
+                    st.surf_back = Some(allocated)
+                    Some(allocated)
+                  }
+                  None => None
+                }
+            }
+            match back_opt {
+              Some(back) => {
+                let copy_from = if repaint is Some(_) {
+                  Some(front)
+                } else {
+                  None
+                }
+                match
+                  @HostAppleCg.render_hdb1_to_iosurface(
+                    pw,
+                    ph,
+                    hdb1,
+                    back,
+                    scale~,
+                    copy_from~,
+                    repaint~,
+                  ) {
+                  Some(executed) => {
+                    st.renderer_label = "CoreGraphics"
+                    ops = executed
+                    st.surf_front = Some(back)
+                    st.surf_back = Some(front)
+                    st.shown_frame = next_frame
+                    appkit_canvas_present_iosurface(st, w, h, scale, back)
+                  }
+                  None => appkit_canvas_clear_layer(st)
+                }
+              }
+              None => fallback_cgimage()
+            }
+          }
+        }
       }
-    }
     (None, _) =>
       match st.rgba {
         Some(bytes) => {
-          appkit_canvas_forget_shown(st)
+          appkit_canvas_release_surfaces(st)
           let rw = if st.rgba_w > 0 { st.rgba_w } else { pw }
           let rh = if st.rgba_h > 0 { st.rgba_h } else { ph }
           match
@@ -293,15 +430,7 @@ fn appkit_canvas_paint(
             ) {
             Some(cg) => {
               ops = 1
-              match appkit_canvas_ensure_layer(st, w, h) {
-                Some(cl) =>
-                  @QuartzCore.CATransaction::without_actions(fn() {
-                    cl.set_contents_gravity("resize")
-                    cl.set_contents_scale(1.0)
-                    cg.with_raw(fn(raw) { cl.set_contents_cgimage(Some(raw)) })
-                  })
-                None => ()
-              }
+              appkit_canvas_present_cgimage(st, w, h, 1.0, cg)
               cg.release()
             }
             None => appkit_canvas_clear_layer(st)
@@ -362,11 +491,20 @@ pub fn register_canvas_view(
       set_prop=fn(id, prop) {
         guard states.get(id) is Some(st) else { return }
         match prop {
-          CustomProp("batch", Bytes(bs)) => {
-            st.batch = Some(bs)
-            st.rgba = None
-            st.dirty = true
-          }
+          CustomProp("batch", Bytes(bs)) =>
+            match (st.rgba, st.batch) {
+              (None, Some(prev)) if physical_equal(prev, bs) => ()
+              (None, Some(prev)) if st.backend == @UiGpu.GPU_BACKEND_NATIVE &&
+                !st.batch_live &&
+                @UiCanvas.draw_batch_is_visually_empty(prev) &&
+                @UiCanvas.draw_batch_is_visually_empty(bs) =>
+                st.batch = Some(bs)
+              _ => {
+                st.batch = Some(bs)
+                st.rgba = None
+                st.dirty = true
+              }
+            }
           CustomProp("rgba", Bytes(bs)) => {
             st.rgba = Some(bs)
             st.batch = None
@@ -549,6 +687,8 @@ pub fn register_canvas_view(
               Some(cl) => {
                 cl.remove_from_superlayer()
                 st.content_layer = None
+                st.layer_configured = false
+                st.has_contents = false
               }
               None => ()
             }

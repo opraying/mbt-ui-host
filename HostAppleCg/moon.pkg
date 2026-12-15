@@ -4,6 +4,7 @@ import {
   "opraying/objc2/Objc2Runtime",
   "opraying/objc2/CoreFoundation",
   "opraying/objc2/CoreGraphics",
+  "opraying/objc2/IOSurface",
   "opraying/objc2/CoreText",
   "opraying/ui-host/UiCanvas",
 }

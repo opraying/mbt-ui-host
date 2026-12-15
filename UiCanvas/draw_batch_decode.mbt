@@ -8,6 +8,66 @@ pub fn draw_batch_is_hdb1(bytes : Bytes) -> Bool {
 }
 
 ///|
+/// Return `true` iff `bytes` is a valid `"HDB1"` stream with zero draw commands.
+pub fn draw_batch_is_empty(bytes : Bytes) -> Bool {
+  draw_batch_is_hdb1(bytes) &&
+  bytes.length() == 8 &&
+  hdb_rd_u32_le(bytes, 4) == 0U
+}
+
+///|
+/// Return `true` iff `bytes` is a valid `"HDB1"` stream containing zero
+/// visual drawing ops (only state/clip ops or 0 ops).
+pub fn draw_batch_is_visually_empty(bytes : Bytes) -> Bool {
+  if !draw_batch_is_hdb1(bytes) {
+    return false
+  }
+  let count_u = hdb_rd_u32_le(bytes, 4)
+  if count_u > 1000000U {
+    return false
+  }
+  if count_u == 0U {
+    return bytes.length() == 8
+  }
+  let count = count_u.reinterpret_as_int()
+  let n = bytes.length()
+  let mut pos = 8
+  for _ in 0..<count {
+    if pos >= n {
+      return false
+    }
+    let op = bytes[pos]
+    pos += 1
+    if op == DRAW_BATCH_OP_SAVE || op == DRAW_BATCH_OP_RESTORE {
+      continue
+    } else if op == DRAW_BATCH_OP_ROTATE || op == DRAW_BATCH_OP_SET_ALPHA {
+      if pos + 4 > n {
+        return false
+      }
+      pos += 4
+    } else if op == DRAW_BATCH_OP_TRANSLATE || op == DRAW_BATCH_OP_SCALE {
+      if pos + 8 > n {
+        return false
+      }
+      pos += 8
+    } else if op == DRAW_BATCH_OP_CLIP_RECT {
+      if pos + 16 > n {
+        return false
+      }
+      pos += 16
+    } else if op == DRAW_BATCH_OP_CLIP_ROUND_RECT {
+      if pos + 24 > n {
+        return false
+      }
+      pos += 24
+    } else {
+      return false
+    }
+  }
+  pos == n
+}
+
+///|
 pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
   if !draw_batch_is_hdb1(bytes) {
     return None
@@ -287,7 +347,8 @@ pub fn draw_batch_decode(bytes : Bytes) -> Array[DrawBatchCmd]? {
       let byte_len_64 = byte_len_u.to_int64()
       if img_w <= 0 ||
         img_h <= 0 ||
-        byte_len_64 < img_w.to_int64() * img_h.to_int64() * 4L ||
+        byte_len_64 > 2147483647L ||
+        byte_len_64 / 4L / img_w.to_int64() < img_h.to_int64() ||
         pos.to_int64() + byte_len_64 > n.to_int64() {
         return None
       }

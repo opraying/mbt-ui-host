@@ -151,3 +151,101 @@ test "a frame repainted over its base matches the frame drawn in full" {
   full.release()
   part.release()
 }
+
+///|
+test "Wave7A streaming HDB1 BGRA8 image matches RGBA8 readback and handles empty/malformed streams" {
+  let empty = @UiCanvas.DrawBatchBuilder::new().to_bytes()
+  assert_true(@UiCanvas.draw_batch_is_empty(empty))
+  let truncated = b"HDB1\x01\x00\x00\x00\x10"
+  assert_false(@UiCanvas.draw_batch_is_empty(truncated))
+  assert_true(@HostAppleCg.render_hdb1_to_rgba(32, 24, truncated) is None)
+  assert_true(
+    @HostAppleCg.render_hdb1_to_cg_image(32, 24, truncated) is None,
+  )
+
+  let b = @UiCanvas.DrawBatchBuilder::new()
+  b.fill_rect(2.0, 2.0, 28.0, 12.0, 0.85, 0.25, 0.15, a=1.0)
+  b.fill_band(
+    4.0,
+    4.0,
+    [10.0, 8.0, 12.0, 10.0, 14.0],
+    [28.0, 28.0, 28.0, 28.0, 28.0],
+    LinearGradient(4.0, 8.0, 20.0, 28.0, [
+      { offset: 0.0, r: 0.1, g: 0.7, b: 0.9, a: 0.8 },
+      { offset: 1.0, r: 0.9, g: 0.3, b: 0.2, a: 0.6 },
+    ]),
+  )
+  b.fill_path(
+    [MoveTo(36.0, 6.0), LineTo(58.0, 6.0), LineTo(47.0, 20.0), Close],
+    Solid(0.2, 0.8, 0.3, 0.9),
+  )
+  b.stroke_path(
+    [MoveTo(6.0, 30.0), QuadTo(30.0, 18.0, 58.0, 30.0)],
+    @UiCanvas.StrokeStyle::new(2.0, cap=Round, join=Round),
+    Solid(0.95, 0.7, 0.1, 1.0),
+  )
+  b.draw_text("42ms", 56.0, 24.0, 11.0, 0.9, 0.9, 0.9, a=1.0, align=Right)
+  let hdb1 = b.to_bytes()
+  assert_false(@UiCanvas.draw_batch_is_empty(hdb1))
+
+  guard @HostAppleCg.render_hdb1_to_rgba(64, 36, hdb1, scale=2.0)
+    is Some((ops_rgba, p_rgba)) else {
+    fail("rgba")
+  }
+  guard @HostAppleCg.render_hdb1_to_cg_image(64, 36, hdb1, scale=2.0)
+    is Some((ops_bgra, img)) else {
+    fail("cg_image")
+  }
+  assert_eq(ops_rgba, ops_bgra)
+  guard img.raw().to_rgba_bytes(premultiplied=true) is Some((_, _, p_bgra)) else {
+    fail("readback")
+  }
+  assert_eq(p_rgba.length(), p_bgra.length())
+  let mut worst = 0
+  for i in 0..<p_rgba.length() {
+    worst = worst.max((p_rgba[i].to_int() - p_bgra[i].to_int()).abs())
+  }
+  assert_true(worst <= 1, msg="streaming bgra vs rgba worst=\{worst}")
+  img.release()
+}
+
+///|
+test "Wave7A2 render_hdb1_to_iosurface matches render_hdb1_to_rgba" {
+  let b = @UiCanvas.DrawBatchBuilder::new()
+  b.fill_rect(0.0, 0.0, 64.0, 36.0, 0.08, 0.1, 0.14)
+  b.fill_band(2.0, 3.0, [8.0, 12.0, 10.0, 14.0], [28.0, 26.0, 30.0, 24.0], Solid(0.95, 0.45, 0.15, 0.85))
+  b.stroke_path(
+    [MoveTo(6.0, 30.0), QuadTo(30.0, 18.0, 58.0, 30.0)],
+    @UiCanvas.StrokeStyle::new(2.0, cap=Round, join=Round),
+    Solid(0.3, 0.9, 0.5, 1.0),
+  )
+  b.draw_text("42ms", 56.0, 24.0, 11.0, 0.9, 0.9, 0.9, a=1.0, align=Right)
+  let hdb1 = b.to_bytes()
+
+  guard @HostAppleCg.render_hdb1_to_rgba(64, 36, hdb1, scale=2.0)
+    is Some((ops_rgba, p_rgba)) else {
+    fail("rgba")
+  }
+  guard @CoreGraphics.cg_create_bgra8_srgb_iosurface(128, 72) is Some(surf) else {
+    fail("surf")
+  }
+  guard @HostAppleCg.render_hdb1_to_iosurface(64, 36, hdb1, surf, scale=2.0)
+    is Some(ops_surf) else {
+    fail("iosurface")
+  }
+  assert_eq(ops_rgba, ops_surf)
+  guard @CoreGraphics.CGImage::from_iosurface(surf.raw()) is Some(img) else {
+    fail("from_iosurface")
+  }
+  guard img.raw().to_rgba_bytes(premultiplied=true) is Some((_, _, p_surf)) else {
+    fail("readback")
+  }
+  assert_eq(p_rgba.length(), p_surf.length())
+  let mut worst = 0
+  for i in 0..<p_rgba.length() {
+    worst = worst.max((p_rgba[i].to_int() - p_surf[i].to_int()).abs())
+  }
+  assert_true(worst <= 1, msg="iosurface vs rgba worst=\{worst}")
+  img.release()
+  surf.release()
+}
