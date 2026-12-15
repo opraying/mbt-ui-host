@@ -144,10 +144,18 @@ fn GtkSurface::set_frame(
     Some(n) => n
     None => return
   }
+  if node.has_frame &&
+    node.frame_x == x &&
+    node.frame_y == y &&
+    node.frame_w == w &&
+    node.frame_h == h {
+    return
+  }
   node.frame_x = x
   node.frame_y = y
   node.frame_w = w
   node.frame_h = h
+  node.has_frame = true
   self.apply_node_frame(node)
 }
 

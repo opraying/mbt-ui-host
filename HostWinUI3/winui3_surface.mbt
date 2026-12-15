@@ -215,6 +215,7 @@ priv struct WinUI3Node {
   mut frame_y : Double
   mut frame_w : Double
   mut frame_h : Double
+  mut has_frame : Bool
   mut color_tok : @UiHostCore.ColorToken?
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
   mut suppress_echo : Bool
@@ -276,6 +277,7 @@ fn new_winui3_node(
     frame_y: 0.0,
     frame_w: 0.0,
     frame_h: 0.0,
+    has_frame: false,
     color_tok: None,
     listener: None,
     suppress_echo: false,
@@ -291,6 +293,84 @@ fn new_winui3_node(
   }
 }
 
+const WINUI3_NODE_TABLE_DENSE_CAP : Int32 = 16384
+
+///|
+/// Dense array + sparse overflow node table for `WinUI3Surface.nodes`.
+priv struct WinUI3NodeTable {
+  dense : Array[WinUI3Node?]
+  sparse : Map[Int32, WinUI3Node]
+}
+
+///|
+fn WinUI3NodeTable::new() -> WinUI3NodeTable {
+  { dense: [], sparse: Map([]), }
+}
+
+///|
+#inline
+fn WinUI3NodeTable::get(self : WinUI3NodeTable, id : Int32) -> WinUI3Node? {
+  if id >= 0 && id < self.dense.length() {
+    self.dense.unsafe_get(id)
+  } else {
+    self.sparse.get(id)
+  }
+}
+
+///|
+#inline
+fn WinUI3NodeTable::contains(self : WinUI3NodeTable, id : Int32) -> Bool {
+  self.get(id) is Some(_)
+}
+
+///|
+fn WinUI3NodeTable::set(
+  self : WinUI3NodeTable,
+  id : Int32,
+  node : WinUI3Node,
+) -> Unit {
+  if id >= 0 && id < WINUI3_NODE_TABLE_DENSE_CAP {
+    while self.dense.length() <= id {
+      self.dense.push(None)
+    }
+    self.dense[id] = Some(node)
+  } else {
+    self.sparse[id] = node
+  }
+}
+
+///|
+fn WinUI3NodeTable::remove(self : WinUI3NodeTable, id : Int32) -> Unit {
+  if id >= 0 && id < self.dense.length() {
+    if self.dense.unsafe_get(id) is Some(_) {
+      self.dense[id] = None
+      while self.dense.length() > 0 &&
+            self.dense.unsafe_get(self.dense.length() - 1) is None {
+        ignore(self.dense.pop())
+      }
+    }
+  } else {
+    self.sparse.remove(id)
+  }
+}
+
+///|
+#locals(f)
+fn WinUI3NodeTable::each(
+  self : WinUI3NodeTable,
+  f : (Int32, WinUI3Node) -> Unit,
+) -> Unit {
+  for i = 0; i < self.dense.length(); i = i + 1 {
+    match self.dense.unsafe_get(i) {
+      Some(node) => f(i, node)
+      None => ()
+    }
+  }
+  for id, node in self.sparse {
+    f(id, node)
+  }
+}
+
 ///|
 /// WinUI 3 Fluent 2 native host surface bound to a `@Microsoft_UI_Xaml.IWindow`.
 pub struct WinUI3Surface {
@@ -301,9 +381,10 @@ pub struct WinUI3Surface {
   priv dwrite_factory : @Dwrite.IDWriteFactory?
   priv dwrite_fonts : @Dwrite.IDWriteFontCollection?
   priv dwrite_formats : Map[String, @Dwrite.IDWriteTextFormat]
-  priv nodes : Map[Int32, WinUI3Node]
+  priv nodes : WinUI3NodeTable
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut next_id : Int32
+  priv free_node_ids : Array[Int32]
   priv mut viewport_w : Double
   priv mut viewport_h : Double
   priv mut dark : Bool
@@ -597,7 +678,10 @@ pub fn WinUI3Surface::new(
   root_node.surface_tok = Some(Window)
   root_node.frame_w = width
   root_node.frame_h = height
+  root_node.has_frame = true
   let hwnd = window.hwnd()
+  let nodes = WinUI3NodeTable::new()
+  nodes.set(0, root_node)
   let surf : WinUI3Surface = {
     window,
     canvas_statics,
@@ -606,9 +690,10 @@ pub fn WinUI3Surface::new(
     dwrite_factory,
     dwrite_fonts,
     dwrite_formats: Map([]),
-    nodes: Map([(0, root_node)]),
+    nodes,
     custom_views: Map([]),
     next_id: 1,
+    free_node_ids: [],
     viewport_w: width,
     viewport_h: height,
     dark,
@@ -936,10 +1021,10 @@ pub fn WinUI3Surface::set_dark_theme(self : WinUI3Surface, dark : Bool) -> Unit 
     }
     None => ()
   }
-  for _, n in self.nodes {
+  self.nodes.each(fn(_id, n) {
     self.apply_semantic_surface(n)
     self.apply_semantic_color(n)
-  }
+  })
   ignore(@Dwmapi.set_immersive_dark_mode(self.hwnd, dark))
   for cb in self.theme_listeners {
     cb()

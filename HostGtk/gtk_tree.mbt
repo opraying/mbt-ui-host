@@ -3,8 +3,7 @@ fn GtkSurface::create_node(
   self : GtkSurface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  let id = self.next_id
-  self.next_id += 1
+  let id = self.alloc_node_id()
   let kind = kind.native_fallback_kind()
   let widget : GtkWidgetKind = match kind {
     Root
@@ -213,7 +212,7 @@ fn GtkSurface::create_node(
     }
     _ => ()
   }
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   id
 }
 
@@ -278,8 +277,11 @@ fn GtkSurface::insert_before(
     None => return
   }
   let same_parent = child.parent_id == Some(parent_id)
-  if !same_parent && child.parent_id is Some(_) {
-    self.detach_node(child_id)
+  if !same_parent {
+    if child.parent_id is Some(_) {
+      self.detach_node(child_id)
+    }
+    child.has_frame = false
   }
   if same_parent {
     // Remove from old logical position in parent.children.
@@ -360,4 +362,5 @@ fn GtkSurface::destroy_node(self : GtkSurface, id : Int32) -> Unit {
     _ => ()
   }
   self.nodes.remove(id)
+  self.free_node_ids.push(id)
 }

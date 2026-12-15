@@ -31,8 +31,7 @@ fn AndroidSurface::create_node(
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
   with_jni_frame(fn() {
-    let id = self.next_id
-    self.next_id += 1
+    let id = self.alloc_node_id()
     let act = self.activity
     let kind = kind.native_fallback_kind()
     let node = match kind {
@@ -461,7 +460,7 @@ fn AndroidSurface::create_node(
         new_android_node(ARefresh(pb))
       }
     }
-    self.nodes[id] = node
+    self.nodes.set(id, node)
     id
   })
 }
@@ -502,6 +501,7 @@ fn AndroidSurface::insert_before(
               parent.children.insert(idx, child_id)
             }
             child.parent_id = Some(parent_id)
+            child.has_frame = false
             let w_px = self.px(child.frame_w).max(0)
             let h_px = self.px(child.frame_h).max(0)
             let lp = @AndroidWidget.FrameLayout_LayoutParams::new(w_px, h_px)
@@ -681,6 +681,9 @@ fn AndroidSurface::destroy_node(self : AndroidSurface, id : Int32) -> Unit {
           _ => ()
         }
         self.nodes.remove(id)
+        if id > 0 {
+          self.free_node_ids.push(id)
+        }
       }
       None => ()
     }

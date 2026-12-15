@@ -80,19 +80,27 @@ fn AndroidSurface::set_frame(
   if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
     return
   }
+  let node = match self.nodes.get(id) {
+    Some(n) => n
+    None => return
+  }
+  if node.has_frame &&
+    node.frame_x == x &&
+    node.frame_y == y &&
+    node.frame_w == w &&
+    node.frame_h == h {
+    return
+  }
+  let size_changed = !node.has_frame || node.frame_w != w || node.frame_h != h
+  node.frame_x = x
+  node.frame_y = y
+  node.frame_w = w
+  node.frame_h = h
+  node.has_frame = true
+  if id == 0 {
+    return
+  }
   with_jni_frame(fn() {
-    let node = match self.nodes.get(id) {
-      Some(n) => n
-      None => return
-    }
-    let size_changed = node.frame_w != w || node.frame_h != h
-    node.frame_x = x
-    node.frame_y = y
-    node.frame_w = w
-    node.frame_h = h
-    if id == 0 {
-      return
-    }
     let w_px = self.px(w).max(0)
     let h_px = self.px(h).max(0)
     let lp = @AndroidWidget.FrameLayout_LayoutParams::new(w_px, h_px)

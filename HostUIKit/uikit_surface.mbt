@@ -85,7 +85,13 @@ priv struct UIKitNode {
   mut slider_step : Double
   mut num_value : Double
   mut indeterminate : Bool
-  mut last_frame : @Taffy.Rect
+  mut last_x : Double
+  mut last_y : Double
+  mut last_w : Double
+  mut last_h : Double
+  mut has_frame : Bool
+  mut last_applied_eff_radius : Double
+  mut last_applied_continuous : Bool
   mut opacity : Double
   mut applied_alpha : Double
   mut bg_rgba : UInt32
@@ -117,7 +123,128 @@ priv struct UIKitNode {
   subs : Array[@Objc2Runtime.Subscription]
   mut visuals_applied : Bool
   mut visuals_active : Bool
-  label_measures : Array[(Double, Double, Double)]
+  mut label_text : String
+  mut wrap_mode : Int32
+  mut has_visual_font : Bool
+  mut visual_font_size : Double
+  mut visual_font_weight : Int32
+  mut visual_font_family : String?
+  mut visual_italic : Bool
+  mut unwrapped_w : Double
+  mut unwrapped_h : Double
+  mut last_wrap_avail : Double
+  mut last_wrap_w : Double
+  mut last_wrap_h : Double
+}
+
+///|
+const UIKIT_NODE_TABLE_DENSE_CAP : Int32 = 16384
+
+///|
+const UIKIT_TEXT_MEASURE_HALF_CAP : Int32 = 2048
+
+///|
+/// Dense array + sparse overflow node table for `UIKitSurface.nodes`.
+priv struct UIKitNodeTable {
+  dense : Array[UIKitNode?]
+  sparse : Map[Int32, UIKitNode]
+  mut count : Int32
+}
+
+///|
+fn UIKitNodeTable::new() -> UIKitNodeTable {
+  { dense: [], sparse: Map([]), count: 0, }
+}
+
+///|
+#inline
+fn UIKitNodeTable::get(self : UIKitNodeTable, id : Int32) -> UIKitNode? {
+  if id >= 0 && id < self.dense.length() {
+    self.dense.unsafe_get(id)
+  } else {
+    self.sparse.get(id)
+  }
+}
+
+///|
+fn UIKitNodeTable::set(
+  self : UIKitNodeTable,
+  id : Int32,
+  node : UIKitNode,
+) -> Unit {
+  if id >= 0 && id < UIKIT_NODE_TABLE_DENSE_CAP {
+    while self.dense.length() <= id {
+      self.dense.push(None)
+    }
+    if self.dense.unsafe_get(id) is None {
+      self.count += 1
+    }
+    self.dense[id] = Some(node)
+  } else {
+    if !self.sparse.contains(id) {
+      self.count += 1
+    }
+    self.sparse[id] = node
+  }
+}
+
+///|
+fn UIKitNodeTable::remove(self : UIKitNodeTable, id : Int32) -> Unit {
+  if id >= 0 && id < self.dense.length() {
+    if self.dense.unsafe_get(id) is Some(_) {
+      self.dense[id] = None
+      self.count -= 1
+      while self.dense.length() > 0 &&
+            self.dense.unsafe_get(self.dense.length() - 1) is None {
+        ignore(self.dense.pop())
+      }
+    }
+  } else if self.sparse.contains(id) {
+    self.sparse.remove(id)
+    self.count -= 1
+  }
+}
+
+///|
+#inline
+fn UIKitNodeTable::length(self : UIKitNodeTable) -> Int32 {
+  self.count
+}
+
+///|
+#locals(f)
+fn UIKitNodeTable::each(
+  self : UIKitNodeTable,
+  f : (Int32, UIKitNode) -> Unit,
+) -> Unit {
+  for i = 0; i < self.dense.length(); i = i + 1 {
+    match self.dense.unsafe_get(i) {
+      Some(node) => f(i, node)
+      None => ()
+    }
+  }
+  for id, node in self.sparse {
+    f(id, node)
+  }
+}
+
+///|
+#derive(Eq, Hash)
+priv struct UIKitTextMeasureKey {
+  text : String
+  is_paragraph : Bool
+  avail_q : Int64
+  pad_w_q : Int64
+  pad_h_q : Int64
+  scale_q : Int64
+  text_role_tag : Int32
+  font_size_bits : Int64
+  font_weight_tag : Int32
+  text_max_lines : Int32
+  wrap_mode : Int32
+  has_visual_font : Bool
+  visual_font_family : String?
+  visual_italic : Bool
 }
 
 ///|
@@ -135,9 +262,10 @@ priv struct UIKitFontKey {
 pub struct UIKitSurface {
   priv window : @UIKit.UIWindow
   priv root_view : @UIKit.UIView
-  priv nodes : Map[Int32, UIKitNode]
+  priv nodes : UIKitNodeTable
   priv by_testid : Map[String, Int32]
   priv next_node_id : Ref[Int32]
+  priv free_node_ids : Array[Int32]
   priv mut window_title : String
   priv mut last_clipboard : String
   priv mut last_shared : String
@@ -158,6 +286,10 @@ pub struct UIKitSurface {
   priv mut style_sub_attached : Bool
   priv window_subs : Array[@Objc2Runtime.Subscription]
   priv pending_scrolls : Array[(Int32, Double, Double)]
+  priv mut has_pending_popovers : Bool
+  priv mut display_scale_val : Double
+  priv mut text_measure_hot : Map[UIKitTextMeasureKey, (Double, Double)]
+  priv mut text_measure_warm : Map[UIKitTextMeasureKey, (Double, Double)]
   priv mut closed : Bool
 }
 
@@ -245,7 +377,13 @@ fn make_base_node(
     slider_step: 0.0,
     num_value: 0.0,
     indeterminate: false,
-    last_frame: @Taffy.Rect::new(x=0.0, y=0.0, w=0.0, h=0.0),
+    last_x: 0.0,
+    last_y: 0.0,
+    last_w: 0.0,
+    last_h: 0.0,
+    has_frame: false,
+    last_applied_eff_radius: -1.0,
+    last_applied_continuous: false,
     opacity: 1.0,
     applied_alpha: 1.0,
     bg_rgba: 0U,
@@ -277,7 +415,18 @@ fn make_base_node(
     subs: [],
     visuals_applied: false,
     visuals_active: false,
-    label_measures: [],
+    label_text: "",
+    wrap_mode: 0,
+    has_visual_font: false,
+    visual_font_size: 0.0,
+    visual_font_weight: 0,
+    visual_font_family: None,
+    visual_italic: false,
+    unwrapped_w: -1.0,
+    unwrapped_h: -1.0,
+    last_wrap_avail: -1.0,
+    last_wrap_w: -1.0,
+    last_wrap_h: -1.0,
   }
 }
 
@@ -324,22 +473,22 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
   let root_base = make_base_node(0, Root, root_view)
   let root_node : UIKitNode = {
     ..root_base,
-    last_frame: @Taffy.Rect::new(
-      x=bounds.origin.x,
-      y=bounds.origin.y,
-      w=bounds.size.width,
-      h=bounds.size.height,
-    ),
+    last_x: bounds.origin.x,
+    last_y: bounds.origin.y,
+    last_w: bounds.size.width,
+    last_h: bounds.size.height,
+    has_frame: true,
     testid: "root",
   }
-  let nodes : Map[Int32, UIKitNode] = Map([])
-  nodes[0] = root_node
+  let nodes = UIKitNodeTable::new()
+  nodes.set(0, root_node)
   let surface : UIKitSurface = {
     window,
     root_view,
     nodes,
     by_testid: Map([]),
     next_node_id: { val: 1, },
+    free_node_ids: [],
     window_title: "",
     last_clipboard: "",
     last_shared: "",
@@ -360,6 +509,10 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     style_sub_attached: false,
     window_subs: [],
     pending_scrolls: [],
+    has_pending_popovers: false,
+    display_scale_val: 0.0,
+    text_measure_hot: Map([]),
+    text_measure_warm: Map([]),
     closed: false,
   }
   surface.ensure_env_observers()
@@ -496,13 +649,23 @@ pub impl @UiHostCore.NativeViewHost for UIKitSurface with fn custom_view_names(
 ///|
 /// Register an externally constructed `UIView` with `self` and return its host
 /// node id (for use inside `CustomViewSpec::create` with `define_view`).
+fn UIKitSurface::alloc_node_id(self : UIKitSurface) -> Int32 {
+  if !self.free_node_ids.is_empty() {
+    self.free_node_ids.pop().unwrap()
+  } else {
+    let id = self.next_node_id.val
+    self.next_node_id.val = id + 1
+    id
+  }
+}
+
+///|
 pub fn UIKitSurface::register_view(
   self : UIKitSurface,
   view : @UIKit.UIView,
 ) -> Int32 {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
-  self.nodes[id] = make_base_node(id, Custom("external"), view)
+  let id = self.alloc_node_id()
+  self.nodes.set(id, make_base_node(id, Custom("external"), view))
   id
 }
 
@@ -512,12 +675,11 @@ pub fn UIKitSurface::create_custom_view(
   self : UIKitSurface,
   name~ : String = "external",
 ) -> (Int32, @UIKit.UIView) {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
+  let id = self.alloc_node_id()
   let view = @UIKit.UIView::new_with_frame(
     @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
   )
-  self.nodes[id] = make_base_node(id, Custom(name), view)
+  self.nodes.set(id, make_base_node(id, Custom(name), view))
   (id, view)
 }
 
@@ -588,6 +750,13 @@ fn UIKitSurface::ensure_env_observers(self : UIKitSurface) -> Unit {
   self.window_subs.push(
     self.root_view.on_trait_changes(fn(_v, _snap) {
       if !self.closed {
+        let prev_scale = self.display_scale_val
+        self.display_scale_val = 0.0
+        if prev_scale > 0.0 && self.display_scale() != prev_scale {
+          self.text_measure_hot.clear()
+          self.text_measure_warm.clear()
+          self.nodes.each(fn(_, node) { uikit_clear_label_measures(node) })
+        }
         self.refresh_all_chrome()
         self.sync_device_hub()
         self.notify_env_change()
@@ -620,6 +789,9 @@ fn UIKitSurface::ensure_env_observers(self : UIKitSurface) -> Unit {
     ) {
       if !self.closed {
         self.font_cache.clear()
+        self.text_measure_hot.clear()
+        self.text_measure_warm.clear()
+        uikit_clear_color_caches()
       }
     }),
   )
@@ -789,13 +961,13 @@ fn UIKitSurface::sync_root_frame(self : UIKitSurface) -> Unit {
   }
   self.root_view.set_frame(b)
   match self.nodes.get(0) {
-    Some(root) =>
-      root.last_frame = @Taffy.Rect::new(
-        x=b.origin.x,
-        y=b.origin.y,
-        w=b.size.width,
-        h=b.size.height,
-      )
+    Some(root) => {
+      root.last_x = b.origin.x
+      root.last_y = b.origin.y
+      root.last_w = b.size.width
+      root.last_h = b.size.height
+      root.has_frame = true
+    }
     None => ()
   }
 }
@@ -904,11 +1076,27 @@ fn UIKitSurface::commit(self : UIKitSurface) -> Unit {
   if self.closed {
     return
   }
-  self.flush_pending_scrolls()
-  for _, node in self.nodes {
-    if node.kind == Popover && node.want_open {
-      self.open_popover_overlay(node)
+  let do_commit = fn() {
+    self.flush_pending_scrolls()
+    if self.has_pending_popovers {
+      let mut still_pending = false
+      self.nodes.each(fn(_, node) {
+        if node.kind == Popover && node.want_open {
+          if !node.popover_shown {
+            self.open_popover_overlay(node)
+          }
+          if node.want_open && !node.popover_shown {
+            still_pending = true
+          }
+        }
+      })
+      self.has_pending_popovers = still_pending
     }
+  }
+  if is_uikit_available() {
+    @QuartzCore.CATransaction::without_actions(do_commit)
+  } else {
+    do_commit()
   }
 }
 
@@ -920,6 +1108,7 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   }
   self.closed = true
   self.pending_scrolls.clear()
+  self.has_pending_popovers = false
   self.flush_cb = None
   match self.flush_waker {
     Some(w) => {
@@ -930,17 +1119,20 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   }
   self.stop_display_frame()
   self.font_cache.clear()
+  self.text_measure_hot.clear()
+  self.text_measure_warm.clear()
+  uikit_clear_color_caches()
   self.env_listeners.clear()
   for sub in self.window_subs {
     sub.cancel()
   }
   self.window_subs.clear()
   let ids : Array[Int32] = []
-  for id, _ in self.nodes {
+  self.nodes.each(fn(id, _) {
     if id != 0 {
       ids.push(id)
     }
-  }
+  })
   for id in ids {
     self.destroy_node(id)
   }

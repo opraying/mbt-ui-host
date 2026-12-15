@@ -129,9 +129,8 @@ fn AndroidSurface::register_frame_view(
   self : AndroidSurface,
   fl : @AndroidWidget.FrameLayout,
 ) -> Int32 {
-  let id = self.next_id
-  self.next_id += 1
-  self.nodes[id] = new_android_node(AFrame(fl))
+  let id = self.alloc_node_id()
+  self.nodes.set(id, new_android_node(AFrame(fl)))
   id
 }
 

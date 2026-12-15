@@ -40,8 +40,13 @@ fn sync_uikit_shadows(node : UIKitNode) -> Unit {
         layer.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, s.dy))
         layer.set_shadow_radius((s.blur * 0.5).max(0.0))
         if is_uikit_available() {
+          let col_key = (c.r().reinterpret_as_uint() << 24) |
+            (c.g().reinterpret_as_uint() << 16) |
+            (c.b().reinterpret_as_uint() << 8) |
+            0xFFU
           match
-            @CoreGraphics.cg_color_srgb(
+            uikit_cached_cgcolor(
+              col_key,
               c.r().to_double() / 255.0,
               c.g().to_double() / 255.0,
               c.b().to_double() / 255.0,
@@ -137,7 +142,8 @@ fn sync_uikit_outline(node : UIKitNode) -> Unit {
     sl.set_line_width(o.width)
     let c = @TailwindTokens.RgbaColor::from_u32(o.color)
     match
-      @CoreGraphics.cg_color_srgb(
+      uikit_cached_cgcolor(
+        o.color,
         c.r().to_double() / 255.0,
         c.g().to_double() / 255.0,
         c.b().to_double() / 255.0,
@@ -397,6 +403,7 @@ fn UIKitSurface::apply_node_chrome(
   }
   let (fw, fh) = uikit_node_layout_size(node)
   let radius = clamp_uikit_corner_radius(raw_radius, fw, fh)
+  node.last_applied_eff_radius = -1.0
   layer.set_corner_radius(radius)
   layer.set_masked_corners(all_ca_corners())
   apply_uikit_corner_curve(layer, node.corner_curve)
@@ -422,11 +429,11 @@ fn UIKitSurface::apply_node_chrome(
 
 ///|
 fn UIKitSurface::refresh_all_chrome(self : UIKitSurface) -> Unit {
-  for _, node in self.nodes {
+  self.nodes.each(fn(_, node) {
     if !node.visuals_active {
       self.apply_node_chrome(node)
     }
-  }
+  })
   self.window.as_uiview().set_needs_display()
   self.root_view.set_needs_display()
 }
@@ -447,13 +454,111 @@ fn uikit_weight_from_css(weight : Int32) -> Double {
 }
 
 ///|
+const UIKIT_COLOR_CACHE_HALF_CAP : Int32 = 256
+
+///|
+let uicolor_rgba_hot : Ref[Map[UInt32, @UIKit.UIColor]] = { val: Map([]), }
+
+///|
+let uicolor_rgba_warm : Ref[Map[UInt32, @UIKit.UIColor]] = { val: Map([]), }
+
+///|
+let cgcolor_rgba_hot : Ref[
+  Map[UInt32, @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]],
+] = { val: Map([]), }
+
+///|
+let cgcolor_rgba_warm : Ref[
+  Map[UInt32, @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]],
+] = { val: Map([]), }
+
+///|
+fn uikit_clear_color_caches() -> Unit {
+  uicolor_rgba_hot.val.clear()
+  uicolor_rgba_warm.val.clear()
+  cgcolor_rgba_hot.val.clear()
+  cgcolor_rgba_warm.val.clear()
+}
+
+///|
+fn uikit_cached_cgcolor(
+  u : UInt32,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+) -> @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]? {
+  let hot = cgcolor_rgba_hot.val
+  match hot.get(u) {
+    Some(cached) => Some(cached)
+    None => {
+      let warm = cgcolor_rgba_warm.val
+      match warm.get(u) {
+        Some(cached) => {
+          warm.remove(u)
+          if hot.length() >= UIKIT_COLOR_CACHE_HALF_CAP {
+            warm.clear()
+            cgcolor_rgba_warm.val = hot
+            cgcolor_rgba_hot.val = warm
+          }
+          cgcolor_rgba_hot.val[u] = cached
+          Some(cached)
+        }
+        None => {
+          if hot.length() >= UIKIT_COLOR_CACHE_HALF_CAP {
+            warm.clear()
+            cgcolor_rgba_warm.val = hot
+            cgcolor_rgba_hot.val = warm
+          }
+          let built = @CoreGraphics.cg_color_srgb(r, g, b, a)
+          match built {
+            Some(cg) => cgcolor_rgba_hot.val[u] = cg
+            None => ()
+          }
+          built
+        }
+      }
+    }
+  }
+}
+
+///|
 fn rgba_to_uicolor(c : @TailwindTokens.RgbaColor) -> @UIKit.UIColor {
-  @UIKit.UIColor::color_with_red(
-    c.r().to_double() / 255.0,
-    green=c.g().to_double() / 255.0,
-    blue=c.b().to_double() / 255.0,
-    alpha=c.a().to_double() / 255.0,
-  )
+  let u = c.to_u32()
+  let hot = uicolor_rgba_hot.val
+  match hot.get(u) {
+    Some(cached) => cached
+    None => {
+      let warm = uicolor_rgba_warm.val
+      match warm.get(u) {
+        Some(cached) => {
+          warm.remove(u)
+          if hot.length() >= UIKIT_COLOR_CACHE_HALF_CAP {
+            warm.clear()
+            uicolor_rgba_warm.val = hot
+            uicolor_rgba_hot.val = warm
+          }
+          uicolor_rgba_hot.val[u] = cached
+          cached
+        }
+        None => {
+          if hot.length() >= UIKIT_COLOR_CACHE_HALF_CAP {
+            warm.clear()
+            uicolor_rgba_warm.val = hot
+            uicolor_rgba_hot.val = warm
+          }
+          let built = @UIKit.UIColor::color_with_red(
+            c.r().to_double() / 255.0,
+            green=c.g().to_double() / 255.0,
+            blue=c.b().to_double() / 255.0,
+            alpha=c.a().to_double() / 255.0,
+          )
+          uicolor_rgba_hot.val[u] = built
+          built
+        }
+      }
+    }
+  }
 }
 
 ///|
@@ -484,7 +589,7 @@ fn uikit_node_layout_size(node : UIKitNode) -> (Double, Double) {
   if node.kind == Popover {
     (node.popover_width, node.popover_height)
   } else {
-    (node.last_frame.w, node.last_frame.h)
+    (node.last_w, node.last_h)
   }
 }
 
@@ -527,8 +632,19 @@ fn sync_uikit_corner_radius(node : UIKitNode, w : Double, h : Double) -> Unit {
   if raw_radius <= 0.0 {
     return
   }
-  let layer = UIKitSurface::surface_target_view(node).layer()
   let eff = clamp_uikit_corner_radius(raw_radius, w, h)
+  let short_side = w.min(h)
+  let want_continuous = match node.corner_curve {
+    Continuous => short_side <= 0.0 || eff * 3.056 <= short_side
+    _ => false
+  }
+  if node.last_applied_eff_radius == eff &&
+    node.last_applied_continuous == want_continuous {
+    return
+  }
+  node.last_applied_eff_radius = eff
+  node.last_applied_continuous = want_continuous
+  let layer = UIKitSurface::surface_target_view(node).layer()
   layer.set_corner_radius(eff)
   apply_uikit_corner_curve(layer, node.corner_curve)
 }
@@ -654,7 +770,7 @@ fn sync_uikit_border_layers(node : UIKitNode) -> Unit {
   let (w, h) = if node.kind == Popover {
     (node.popover_width.max(0.0), node.popover_height.max(0.0))
   } else {
-    (node.last_frame.w.max(0.0), node.last_frame.h.max(0.0))
+    (node.last_w.max(0.0), node.last_h.max(0.0))
   }
   @QuartzCore.CATransaction::without_actions(fn() {
     sync_uikit_border_edge(
@@ -948,6 +1064,7 @@ fn UIKitSurface::apply_visuals(
           node.clips_to_bounds = visuals.view.clips
           let (fw, fh) = uikit_node_layout_size(node)
           let eff_rad = clamp_uikit_corner_radius(rad, fw, fh)
+          node.last_applied_eff_radius = -1.0
           layer.set_corner_radius(eff_rad)
           layer.set_masked_corners(mask)
           apply_uikit_corner_curve(layer, curve)
@@ -984,7 +1101,12 @@ fn UIKitSurface::apply_visuals(
         !(patch.font_family is Keep) ||
         !(patch.italic is Keep)
       if font_dirty && has_text_ctl {
-        node.label_measures.clear()
+        uikit_clear_label_measures(node)
+        node.has_visual_font = true
+        node.visual_font_size = visuals.text.font_size
+        node.visual_font_weight = visuals.text.font_weight
+        node.visual_font_family = visuals.text.font_family
+        node.visual_italic = visuals.text.italic
         match
           self.resolve_cached_font(
             visuals.text.font_size,
@@ -1089,7 +1211,7 @@ fn UIKitSurface::apply_visuals(
         let ml = visuals.text.max_lines
         if full || node.text_max_lines != ml {
           node.text_max_lines = ml
-          node.label_measures.clear()
+          uikit_clear_label_measures(node)
           match node.label {
             Some(lbl) => {
               let lines = if ml > 0 {
@@ -1122,6 +1244,7 @@ fn UIKitSurface::apply_visuals(
         target.set_background_color(Some(@UIKit.UIColor::clear_color()))
         node.bg_rgba = 0U
         node.corner_radius = 0.0
+        node.last_applied_eff_radius = -1.0
         node.corner_mask = all_ca_corners()
         node.has_border = false
         node.shadows_spec = []

@@ -248,15 +248,15 @@ fn UIKitSurface::position_popover_overlay(
   let pw = node.popover_width.max(120.0)
   let ph = node.popover_height.max(60.0)
   // Compute anchor origin relative to root_view by walking parent frames.
-  let mut ax = node.last_frame.x
-  let mut ay = node.last_frame.y
+  let mut ax = node.last_x
+  let mut ay = node.last_y
   let mut cur_parent = node.parent_id
   let mut guard_depth = 0
   while cur_parent > 0 && guard_depth < 64 {
     match self.nodes.get(cur_parent) {
       Some(p) => {
-        ax += p.last_frame.x
-        ay += p.last_frame.y
+        ax += p.last_x
+        ay += p.last_y
         cur_parent = p.parent_id
       }
       None => break
@@ -264,7 +264,7 @@ fn UIKitSurface::position_popover_overlay(
     guard_depth += 1
   }
   let desired_x = ax
-  let desired_y = ay + node.last_frame.h + 6.0
+  let desired_y = ay + node.last_h + 6.0
   let max_x = (root_b.size.width - pw - 12.0).max(12.0)
   let max_y = (root_b.size.height - ph - 12.0).max(12.0)
   let clamped_x = desired_x.max(12.0).min(max_x)

@@ -40,6 +40,7 @@ priv struct GtkNode {
   mut frame_y : Double
   mut frame_w : Double
   mut frame_h : Double
+  mut has_frame : Bool
   mut translate_x : Double
   mut translate_y : Double
   mut scale_x : Double
@@ -98,6 +99,80 @@ priv struct GtkNode {
   mut pres_css_provider : @Gtk.CssProvider?
 }
 
+const GTK_NODE_TABLE_DENSE_CAP : Int32 = 16384
+
+///|
+/// Dense array + sparse overflow node table for `GtkSurface.nodes`.
+priv struct GtkNodeTable {
+  dense : Array[GtkNode?]
+  sparse : Map[Int32, GtkNode]
+}
+
+///|
+fn GtkNodeTable::new() -> GtkNodeTable {
+  { dense: [], sparse: Map([]), }
+}
+
+///|
+#inline
+fn GtkNodeTable::get(self : GtkNodeTable, id : Int32) -> GtkNode? {
+  if id >= 0 && id < self.dense.length() {
+    self.dense.unsafe_get(id)
+  } else {
+    self.sparse.get(id)
+  }
+}
+
+///|
+fn GtkNodeTable::set(self : GtkNodeTable, id : Int32, node : GtkNode) -> Unit {
+  if id >= 0 && id < GTK_NODE_TABLE_DENSE_CAP {
+    while self.dense.length() <= id {
+      self.dense.push(None)
+    }
+    self.dense[id] = Some(node)
+  } else {
+    self.sparse[id] = node
+  }
+}
+
+///|
+fn GtkNodeTable::remove(self : GtkNodeTable, id : Int32) -> Unit {
+  if id >= 0 && id < self.dense.length() {
+    if self.dense.unsafe_get(id) is Some(_) {
+      self.dense[id] = None
+      while self.dense.length() > 0 &&
+            self.dense.unsafe_get(self.dense.length() - 1) is None {
+        ignore(self.dense.pop())
+      }
+    }
+  } else {
+    self.sparse.remove(id)
+  }
+}
+
+///|
+fn GtkNodeTable::clear(self : GtkNodeTable) -> Unit {
+  self.dense.clear()
+  self.sparse.clear()
+}
+
+///|
+#locals(f)
+fn GtkNodeTable::each(
+  self : GtkNodeTable,
+  f : (Int32, GtkNode) -> Unit,
+) -> Unit {
+  for i = 0; i < self.dense.length(); i = i + 1 {
+    match self.dense.unsafe_get(i) {
+      Some(node) => f(i, node)
+      None => ()
+    }
+  }
+  for id, node in self.sparse {
+    f(id, node)
+  }
+}
+
 ///|
 /// Native Linux GTK4 host surface for `opraying/ui-native`.
 ///
@@ -111,7 +186,8 @@ pub struct GtkSurface {
   priv root_fixed : @Gtk.Fixed
   priv window : @Gtk.Window?
   priv mut next_id : Int32
-  priv nodes : Map[Int32, GtkNode]
+  priv free_node_ids : Array[Int32]
+  priv nodes : GtkNodeTable
   priv testids : Map[String, Int32]
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut share_handler : ((String) -> Bool)?
@@ -246,6 +322,7 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     frame_y: 0.0,
     frame_w: 0.0,
     frame_h: 0.0,
+    has_frame: false,
     translate_x: 0.0,
     translate_y: 0.0,
     scale_x: 1.0,
@@ -656,13 +733,14 @@ pub fn GtkSurface::new(
   root_clip.set_child(Some(root_viewport))
   root_box.append(root_clip)
   let root_node = new_gtk_node(WFixed(root_fixed))
-  let nodes : Map[Int32, GtkNode] = Map([])
-  nodes[0] = root_node
+  let nodes = GtkNodeTable::new()
+  nodes.set(0, root_node)
   let surface : GtkSurface = {
     root_box,
     root_fixed,
     window,
     next_id: 1,
+    free_node_ids: [],
     nodes,
     testids: Map([]),
     custom_views: Map([]),
@@ -968,7 +1046,7 @@ pub fn GtkSurface::close(self : GtkSurface) -> Unit {
     sub.cancel()
   }
   self.device_subs.clear()
-  for _, node in self.nodes {
+  self.nodes.each(fn(_id, node) {
     node.disposed = true
     node.listener = None
     stop_progress_pulse(node)
@@ -985,7 +1063,19 @@ pub fn GtkSurface::close(self : GtkSurface) -> Unit {
       WPopover(_, pop, _) => pop.unparent()
       _ => ()
     }
-  }
+  })
   self.nodes.clear()
+  self.free_node_ids.clear()
   self.testids.clear()
+}
+
+///|
+fn GtkSurface::alloc_node_id(self : GtkSurface) -> Int32 {
+  if !self.free_node_ids.is_empty() {
+    self.free_node_ids.pop().unwrap()
+  } else {
+    let id = self.next_id
+    self.next_id += 1
+    id
+  }
 }

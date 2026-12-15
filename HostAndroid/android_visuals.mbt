@@ -408,21 +408,20 @@ fn AndroidSurface::apply_styled_paint(
 /// visuals that change with the scheme), the rest their surface token.
 /// Button variants keep the colours they were given.
 fn AndroidSurface::restyle_all(self : AndroidSurface) -> Unit {
-  for _, node in self.nodes {
-    if node.disposed.val {
-      continue
+  self.nodes.each(fn(_, node) {
+    if !node.disposed.val {
+      if node.visuals is Some(vis) {
+        self.apply_visuals_to_node(node, vis)
+      } else {
+        self.apply_background(node)
+        let argb = color_argb(node.color_token, dark=self.dark_mode)
+        match node.widget {
+          AText(tv, _) | AImage(_, _, tv) => tv.set_text_color(argb)
+          ACheckbox(cb) => cb.set_text_color(argb)
+          ASwitch(sw) => sw.set_text_color(argb)
+          _ => ()
+        }
+      }
     }
-    if node.visuals is Some(vis) {
-      self.apply_visuals_to_node(node, vis)
-      continue
-    }
-    self.apply_background(node)
-    let argb = color_argb(node.color_token, dark=self.dark_mode)
-    match node.widget {
-      AText(tv, _) | AImage(_, _, tv) => tv.set_text_color(argb)
-      ACheckbox(cb) => cb.set_text_color(argb)
-      ASwitch(sw) => sw.set_text_color(argb)
-      _ => ()
-    }
-  }
+  })
 }

@@ -70,6 +70,7 @@ priv struct AndroidNode {
   mut frame_y : Double
   mut frame_w : Double
   mut frame_h : Double
+  mut has_frame : Bool
   mut leaf_pad_w : Double
   mut leaf_pad_h : Double
   // Visual style state for GradientDrawable
@@ -118,13 +119,92 @@ priv struct AndroidNode {
   mut visuals : @FabricStyle.NodeVisuals?
 }
 
+const ANDROID_NODE_TABLE_DENSE_CAP : Int32 = 16384
+
+///|
+/// Dense array + sparse overflow node table for `AndroidSurface.nodes`.
+priv struct AndroidNodeTable {
+  dense : Array[AndroidNode?]
+  sparse : Map[Int32, AndroidNode]
+}
+
+///|
+fn AndroidNodeTable::new() -> AndroidNodeTable {
+  { dense: [], sparse: Map([]), }
+}
+
+///|
+#inline
+fn AndroidNodeTable::get(self : AndroidNodeTable, id : Int32) -> AndroidNode? {
+  if id >= 0 && id < self.dense.length() {
+    self.dense.unsafe_get(id)
+  } else {
+    self.sparse.get(id)
+  }
+}
+
+///|
+fn AndroidNodeTable::set(
+  self : AndroidNodeTable,
+  id : Int32,
+  node : AndroidNode,
+) -> Unit {
+  if id >= 0 && id < ANDROID_NODE_TABLE_DENSE_CAP {
+    while self.dense.length() <= id {
+      self.dense.push(None)
+    }
+    self.dense[id] = Some(node)
+  } else {
+    self.sparse[id] = node
+  }
+}
+
+///|
+fn AndroidNodeTable::remove(self : AndroidNodeTable, id : Int32) -> Unit {
+  if id >= 0 && id < self.dense.length() {
+    if self.dense.unsafe_get(id) is Some(_) {
+      self.dense[id] = None
+      while self.dense.length() > 0 &&
+            self.dense.unsafe_get(self.dense.length() - 1) is None {
+        ignore(self.dense.pop())
+      }
+    }
+  } else {
+    self.sparse.remove(id)
+  }
+}
+
+///|
+fn AndroidNodeTable::clear(self : AndroidNodeTable) -> Unit {
+  self.dense.clear()
+  self.sparse.clear()
+}
+
+///|
+#locals(f)
+fn AndroidNodeTable::each(
+  self : AndroidNodeTable,
+  f : (Int32, AndroidNode) -> Unit,
+) -> Unit {
+  for i = 0; i < self.dense.length(); i = i + 1 {
+    match self.dense.unsafe_get(i) {
+      Some(node) => f(i, node)
+      None => ()
+    }
+  }
+  for id, node in self.sparse {
+    f(id, node)
+  }
+}
+
 ///|
 /// Native Android host surface backing `@UiHostCore.HostOps[Int32]`.
 pub struct AndroidSurface {
   priv activity : @AndroidApp.Activity
   priv root_frame : @AndroidWidget.FrameLayout
   priv mut next_id : Int32
-  priv nodes : Map[Int32, AndroidNode]
+  priv free_node_ids : Array[Int32]
+  priv nodes : AndroidNodeTable
   priv testids : Map[String, Int32]
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut density : Double
@@ -209,6 +289,7 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     frame_y: 0.0,
     frame_w: 0.0,
     frame_h: 0.0,
+    has_frame: false,
     leaf_pad_w: 0.0,
     leaf_pad_h: 0.0,
     surface: @UiHostCore.SurfaceToken::None,
@@ -346,11 +427,13 @@ pub fn AndroidSurface::new(
 
     let root_node = new_android_node(AFrame(root_frame))
     root_node.surface = @UiHostCore.SurfaceToken::Window
-    let nodes : Map[Int32, AndroidNode] = Map([(0, root_node)])
+    let nodes = AndroidNodeTable::new()
+    nodes.set(0, root_node)
     let surface : AndroidSurface = {
       activity,
       root_frame,
       next_id: 1,
+      free_node_ids: [],
       nodes,
       testids: Map([]),
       custom_views: Map([]),
@@ -642,13 +725,23 @@ pub impl @UiHostCore.NativeViewHost for AndroidSurface with fn custom_view_names
 ///|
 /// Wrap an arbitrary `@AndroidView.View` into a managed `AndroidSurface` node
 /// ID for use inside `CustomViewSpec::create`.
+fn AndroidSurface::alloc_node_id(self : AndroidSurface) -> Int32 {
+  if !self.free_node_ids.is_empty() {
+    self.free_node_ids.pop().unwrap()
+  } else {
+    let id = self.next_id
+    self.next_id += 1
+    id
+  }
+}
+
+///|
 pub fn AndroidSurface::register_view(
   self : AndroidSurface,
   view : @AndroidView.View,
 ) -> Int32 {
-  let id = self.next_id
-  self.next_id += 1
-  self.nodes[id] = new_android_node(ACustomView(view))
+  let id = self.alloc_node_id()
+  self.nodes.set(id, new_android_node(ACustomView(view)))
   id
 }
 
@@ -814,7 +907,7 @@ pub fn AndroidSurface::close(self : AndroidSurface) -> Unit {
   self.relayout_cb = None
   self.env_listeners.clear()
   with_jni_frame(fn() {
-    for _id, node in self.nodes {
+    self.nodes.each(fn(_id, node) {
       node.disposed.val = true
       node.listener.val = None
       match node.widget {
@@ -830,9 +923,10 @@ pub fn AndroidSurface::close(self : AndroidSurface) -> Unit {
         }
         _ => ()
       }
-    }
+    })
     self.root_frame.remove_all_views()
     self.nodes.clear()
+    self.free_node_ids.clear()
     self.testids.clear()
     match self.back_callback {
       Some(cb) => {

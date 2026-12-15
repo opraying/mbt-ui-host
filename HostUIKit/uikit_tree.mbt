@@ -3,19 +3,21 @@ fn UIKitSurface::create_node(
   self : UIKitSurface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
+  let id = self.alloc_node_id()
 
   match kind {
     Custom(name) =>
       match self.custom_views.get(name) {
         Some(spec) => {
           let custom_id = (spec.create)()
+          if custom_id != id && id > 0 {
+            self.free_node_ids.push(id)
+          }
           if self.nodes.get(custom_id) is None {
             let v = @UIKit.UIView::new_with_frame(
               @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
             )
-            self.nodes[custom_id] = make_base_node(custom_id, kind, v)
+            self.nodes.set(custom_id, make_base_node(custom_id, kind, v))
           }
           return custom_id
         }
@@ -492,7 +494,7 @@ fn UIKitSurface::create_node(
     }
   }
 
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   id
 }
 
@@ -638,6 +640,7 @@ fn UIKitSurface::insert_before(
     self.detach_node(child_id)
   }
   child.parent_id = parent_id
+  child.has_frame = false
 
   if child.kind == RefreshControl {
     match (parent.scroll_view, child.refresh) {
@@ -648,6 +651,9 @@ fn UIKitSurface::insert_before(
       }
       _ => ()
     }
+  }
+  if is_uikit_available() && child_id > 0 && child.kind != RefreshControl {
+    child.view.set_translates_autoresizing_mask_into_constraints(false)
   }
 
   match before_id {
@@ -768,4 +774,7 @@ fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
     self.focused_node = None
   }
   self.nodes.remove(node_id)
+  if node_id > 0 {
+    self.free_node_ids.push(node_id)
+  }
 }

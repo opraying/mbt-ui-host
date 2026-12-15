@@ -179,13 +179,15 @@ fn UIKitSurface::register_view_with_content(
   view : @UIKit.UIView,
   content : @UIKit.UIView,
 ) -> Int32 {
-  let id = self.next_node_id.val
-  self.next_node_id.val = id + 1
-  self.nodes[id] = make_base_node(
+  let id = self.alloc_node_id()
+  self.nodes.set(
     id,
-    Custom("external"),
-    view,
-    content_view=content,
+    make_base_node(
+      id,
+      Custom("external"),
+      view,
+      content_view=content,
+    ),
   )
   id
 }

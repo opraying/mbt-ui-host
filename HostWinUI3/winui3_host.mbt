@@ -2,12 +2,22 @@
 /// `UiNativeReconciler.HostOps` implementation for `WinUI3Surface`.
 
 ///|
+fn WinUI3Surface::alloc_node_id(self : WinUI3Surface) -> Int32 {
+  if !self.free_node_ids.is_empty() {
+    self.free_node_ids.pop().unwrap()
+  } else {
+    let id = self.next_id
+    self.next_id = id + 1
+    id
+  }
+}
+
+///|
 fn WinUI3Surface::create_node(
   self : WinUI3Surface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  let id = self.next_id
-  self.next_id = id + 1
+  let id = self.alloc_node_id()
   let built : Result[
     (
       WinUI3Widget,
@@ -335,7 +345,7 @@ fn WinUI3Surface::insert_built_node(
   outer_fe : @Microsoft_UI_Xaml.IFrameworkElement,
 ) -> Unit {
   let node = new_winui3_node(kind, widget, outer, outer_fe)
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   self.apply_semantic_surface(node)
   self.apply_semantic_color(node)
 }
@@ -399,6 +409,7 @@ fn WinUI3Surface::insert_before(
   guard self.nodes.get(parent_id) is Some(parent) else { return }
   guard self.nodes.get(child_id) is Some(child) else { return }
   child.parent_id = Some(parent_id)
+  child.has_frame = false
   match self.parent_children_vec(parent_id) {
     Some(kids) => {
       let mut inserted = false
@@ -485,6 +496,9 @@ fn WinUI3Surface::destroy_node(self : WinUI3Surface, id : Int32) -> Unit {
   }
   self.detach_node(id)
   self.nodes.remove(id)
+  if id > 0 {
+    self.free_node_ids.push(id)
+  }
 }
 
 ///|
@@ -1535,10 +1549,20 @@ fn WinUI3Surface::set_frame(
   h : Double,
 ) -> Unit {
   guard self.nodes.get(id) is Some(node) else { return }
+  let cw = w.max(0.0)
+  let ch = h.max(0.0)
+  if node.has_frame &&
+    node.frame_x == x &&
+    node.frame_y == y &&
+    node.frame_w == cw &&
+    node.frame_h == ch {
+    return
+  }
   node.frame_x = x
   node.frame_y = y
-  node.frame_w = w.max(0.0)
-  node.frame_h = h.max(0.0)
+  node.frame_w = cw
+  node.frame_h = ch
+  node.has_frame = true
   if id != 0 {
     let y_off = match node.widget {
       WLabel(_, _) if !node.multiline => -1.0

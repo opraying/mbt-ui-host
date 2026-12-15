@@ -40,10 +40,10 @@ fn UIKitSurface::set_prop(
       )
     Padding(insets) => {
       node.insets = insets
-      node.label_measures.clear()
+      uikit_clear_label_measures(node)
       if (node.kind == Label || node.kind == Paragraph) &&
-        (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-        layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        (node.last_w > 0.0 || node.last_h > 0.0) {
+        layout_text_child(node, node.last_w, node.last_h)
       }
     }
     Align(a) =>
@@ -54,7 +54,11 @@ fn UIKitSurface::set_prop(
       }
     Wrap(w) =>
       if node.kind == Label {
-        node.label_measures.clear()
+        uikit_clear_label_measures(node)
+        node.wrap_mode = match w {
+          Wrap => 1
+          NoWrap => 2
+        }
         match node.label {
           Some(lbl) =>
             match w {
@@ -73,8 +77,8 @@ fn UIKitSurface::set_prop(
             }
           None => ()
         }
-        if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-          layout_text_child(node, node.last_frame.w, node.last_frame.h)
+        if node.last_w > 0.0 || node.last_h > 0.0 {
+          layout_text_child(node, node.last_w, node.last_h)
         }
       }
     Width(w) => if node.kind == Popover && w > 0.0 { node.popover_width = w }
@@ -190,11 +194,12 @@ fn UIKitSurface::set_prop(
     Text(txt) =>
       match node.label {
         Some(lbl) => {
-          node.label_measures.clear()
+          node.label_text = txt
+          uikit_clear_label_measures(node)
           lbl.set_text(Some(@Foundation.NSString::of(txt)))
           if (node.kind == Label || node.kind == Paragraph) &&
-            (node.last_frame.w > 0.0 || node.last_frame.h > 0.0) {
-            layout_text_child(node, node.last_frame.w, node.last_frame.h)
+            (node.last_w > 0.0 || node.last_h > 0.0) {
+            layout_text_child(node, node.last_w, node.last_h)
           }
         }
         None => ()
@@ -205,8 +210,8 @@ fn UIKitSurface::set_prop(
           Some(lbl) => {
             lbl.set_text(Some(@Foundation.NSString::of(t)))
             lbl.as_uiview().set_hidden_flag(t.is_empty())
-            if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-              layout_switch_children(node, node.last_frame.w, node.last_frame.h)
+            if node.last_w > 0.0 || node.last_h > 0.0 {
+              layout_switch_children(node, node.last_w, node.last_h)
             }
           }
           None => ()
@@ -412,7 +417,9 @@ fn UIKitSurface::set_prop(
     Open(is_open) =>
       if node.kind == Popover {
         node.want_open = is_open
-        if !is_open && node.popover_shown {
+        if is_open {
+          self.has_pending_popovers = true
+        } else if node.popover_shown {
           node.applying.val = true
           self.close_popover_overlay(node)
           node.applying.val = false

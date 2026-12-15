@@ -13,21 +13,27 @@ fn UIKitSurface::viewport_size(self : UIKitSurface) -> (Double, Double, Double) 
 /// `UIWindow.contentScaleFactor`, which stays 1 for a window that does not
 /// draw its own content, so guests, canvases and GPU surfaces ran at 1x.
 fn UIKitSurface::display_scale(self : UIKitSurface) -> Double {
+  if self.display_scale_val > 0.0 {
+    return self.display_scale_val
+  }
   guard @UIKit.is_uikit_available() else { return 2.0 }
   let traits = self.window
     .as_uiview()
     .as_uitraitenvironment()
     .trait_collection()
   let ds = traits.display_scale()
-  if ds > 0.0 {
-    return ds
-  }
-  let s = self.window.screen().scale()
-  if s > 0.0 {
-    s
+  let resolved = if ds > 0.0 {
+    ds
   } else {
-    2.0
+    let s = self.window.screen().scale()
+    if s > 0.0 {
+      s
+    } else {
+      2.0
+    }
   }
+  self.display_scale_val = resolved
+  resolved
 }
 
 ///|
@@ -38,21 +44,30 @@ fn UIKitSurface::titlebar_safe_insets(
 }
 
 ///|
+fn uikit_clear_label_measures(node : UIKitNode) -> Unit {
+  node.unwrapped_w = -1.0
+  node.unwrapped_h = -1.0
+  node.last_wrap_avail = -1.0
+  node.last_wrap_w = -1.0
+  node.last_wrap_h = -1.0
+}
+
+///|
 fn uikit_label_measures_lookup(
   node : UIKitNode,
   key : Double,
 ) -> (Double, Double)? {
-  for e in node.label_measures {
-    if e.0 == key {
-      return Some((e.1, e.2))
+  if key < 0.0 {
+    if node.unwrapped_w >= 0.0 {
+      return Some((node.unwrapped_w, node.unwrapped_h))
     }
+    return None
   }
-  if key > 0.0 {
-    for e in node.label_measures {
-      if e.0 < 0.0 && key >= e.1 {
-        return Some((e.1, e.2))
-      }
-    }
+  if node.last_wrap_avail == key && node.last_wrap_w >= 0.0 {
+    return Some((node.last_wrap_w, node.last_wrap_h))
+  }
+  if node.unwrapped_w >= 0.0 && key >= node.unwrapped_w {
+    return Some((node.unwrapped_w, node.unwrapped_h))
   }
   None
 }
@@ -64,10 +79,108 @@ fn uikit_label_measures_store(
   w : Double,
   h : Double,
 ) -> Unit {
-  if node.label_measures.length() >= 8 {
-    node.label_measures.clear()
+  if key < 0.0 {
+    node.unwrapped_w = w
+    node.unwrapped_h = h
+  } else {
+    node.last_wrap_avail = key
+    node.last_wrap_w = w
+    node.last_wrap_h = h
   }
-  node.label_measures.push((key, w, h))
+}
+
+///|
+fn uikit_make_text_measure_key(
+  node : UIKitNode,
+  avail_q : Int64,
+  pad_w : Double,
+  pad_h : Double,
+  scale : Double,
+) -> UIKitTextMeasureKey {
+  let pad_w_q = (pad_w * 64.0).round().to_int64()
+  let pad_h_q = (pad_h * 64.0).round().to_int64()
+  let scale_q = (scale * 64.0).round().to_int64()
+  let (text_role_tag, font_size_bits, font_weight_tag) = if node.has_visual_font {
+    (0, node.visual_font_size.reinterpret_as_int64(), node.visual_font_weight)
+  } else {
+    let sz = if node.font_size > 0.0 {
+      node.font_size
+    } else {
+      node.text_role.default_font_size()
+    }
+    let w = node.font_weight.unwrap_or(node.text_role.default_weight())
+    let w_tag : Int32 = match w {
+      Regular => 0
+      Medium => 1
+      Semibold => 2
+      Bold => 3
+    }
+    let role_tag : Int32 = if node.text_role == Mono { 1 } else { 0 }
+    (role_tag, sz.reinterpret_as_int64(), w_tag)
+  }
+  {
+    text: node.label_text,
+    is_paragraph: node.kind == Paragraph,
+    avail_q,
+    pad_w_q,
+    pad_h_q,
+    scale_q,
+    text_role_tag,
+    font_size_bits,
+    font_weight_tag,
+    text_max_lines: node.text_max_lines,
+    wrap_mode: node.wrap_mode,
+    has_visual_font: node.has_visual_font,
+    visual_font_family: node.visual_font_family,
+    visual_italic: node.visual_italic,
+  }
+}
+
+///|
+fn UIKitSurface::text_measure_cache_get(
+  self : UIKitSurface,
+  key : UIKitTextMeasureKey,
+) -> (Double, Double)? {
+  match self.text_measure_hot.get(key) {
+    Some(v) => Some(v)
+    None =>
+      match self.text_measure_warm.get(key) {
+        Some(v) => {
+          self.text_measure_warm.remove(key)
+          if self.text_measure_hot.length() >= UIKIT_TEXT_MEASURE_HALF_CAP {
+            self.text_measure_warm = self.text_measure_hot
+            self.text_measure_hot = Map([])
+          }
+          self.text_measure_hot[key] = v
+          Some(v)
+        }
+        None => None
+      }
+  }
+}
+
+///|
+fn UIKitSurface::text_measure_cache_peek(
+  self : UIKitSurface,
+  key : UIKitTextMeasureKey,
+) -> (Double, Double)? {
+  match self.text_measure_hot.get(key) {
+    Some(v) => Some(v)
+    None => self.text_measure_warm.get(key)
+  }
+}
+
+///|
+fn UIKitSurface::text_measure_cache_put(
+  self : UIKitSurface,
+  key : UIKitTextMeasureKey,
+  size : (Double, Double),
+) -> Unit {
+  if self.text_measure_hot.length() >= UIKIT_TEXT_MEASURE_HALF_CAP {
+    self.text_measure_warm = self.text_measure_hot
+    self.text_measure_hot = Map([])
+  }
+  self.text_measure_hot[key] = size
 }
 
 ///|
@@ -102,6 +215,32 @@ fn UIKitSurface::measure_leaf(
             Some(hit) => return hit
             None => ()
           }
+          let avail_q = if key < 0.0 {
+            -1L
+          } else {
+            (key * 64.0).round().to_int64()
+          }
+          let scale = self.display_scale()
+          let tm_key = uikit_make_text_measure_key(
+            node, avail_q, pad_w, pad_h, scale,
+          )
+          match self.text_measure_cache_get(tm_key) {
+            Some(hit) => {
+              uikit_label_measures_store(node, key, hit.0, hit.1)
+              return hit
+            }
+            None => ()
+          }
+          if key > 0.0 {
+            let un_key = UIKitTextMeasureKey::{ ..tm_key, avail_q: -1L }
+            match self.text_measure_cache_peek(un_key) {
+              Some(un_hit) if key >= un_hit.0 => {
+                uikit_label_measures_store(node, -1.0, un_hit.0, un_hit.1)
+                return un_hit
+              }
+              _ => ()
+            }
+          }
           let inner_avail_w = match avail_w {
             Some(v) if v - pad_w > 1.0 => v - pad_w
             _ => 10000.0
@@ -111,6 +250,7 @@ fn UIKitSurface::measure_leaf(
             .size_that_fits(@CoreFoundation.CGSize::new(inner_avail_w, 10000.0))
           let res = (sz.width.ceil() + pad_w, sz.height.ceil() + pad_h)
           uikit_label_measures_store(node, key, res.0, res.1)
+          self.text_measure_cache_put(tm_key, res)
           res
         }
         None => (pad_w, pad_h)
@@ -242,12 +382,23 @@ fn UIKitSurface::set_frame(
     return
   }
   guard self.nodes.get(node_id) is Some(node) else { return }
-  let prev = node.last_frame
-  let size_changed = prev.w != w ||
-    prev.h != h ||
-    prev.w <= 0.0 ||
-    prev.h <= 0.0
-  node.last_frame = @Taffy.Rect::new(x~, y~, w~, h~)
+  if node.has_frame &&
+    node.last_x == x &&
+    node.last_y == y &&
+    node.last_w == w &&
+    node.last_h == h {
+    return
+  }
+  let size_changed = !node.has_frame ||
+    node.last_w != w ||
+    node.last_h != h ||
+    node.last_w <= 0.0 ||
+    node.last_h <= 0.0
+  node.last_x = x
+  node.last_y = y
+  node.last_w = w
+  node.last_h = h
+  node.has_frame = true
   let update_geom = fn() {
     let cur_origin = node.view.bounds().origin
     node.view.set_bounds(
@@ -354,9 +505,9 @@ fn UIKitSurface::apply_layout(
   }
   if node.insets != next_insets {
     node.insets = next_insets
-    node.label_measures.clear()
-    if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-      layout_text_child(node, node.last_frame.w, node.last_frame.h)
+    uikit_clear_label_measures(node)
+    if node.last_w > 0.0 || node.last_h > 0.0 {
+      layout_text_child(node, node.last_w, node.last_h)
     }
   }
 }
@@ -400,9 +551,9 @@ fn UIKitSurface::set_scroll_content_size(
   node.applying.val = true
   sv.set_content_size(@CoreFoundation.CGSize::new(dw, dh))
   let user_active = uikit_scroll_user_active(sv)
-  let has_frame = node.last_frame.w > 0.0 || node.last_frame.h > 0.0
-  let max_x = if has_frame { (dw - node.last_frame.w).max(0.0) } else { dw }
-  let max_y = if has_frame { (dh - node.last_frame.h).max(0.0) } else { dh }
+  let has_frame = node.has_frame && (node.last_w > 0.0 || node.last_h > 0.0)
+  let max_x = if has_frame { (dw - node.last_w).max(0.0) } else { dw }
+  let max_y = if has_frame { (dh - node.last_h).max(0.0) } else { dh }
   let scale = self.display_scale().max(1.0)
   let mut emit_clamped : (Double, Double)? = None
   if !user_active {
@@ -456,14 +607,14 @@ fn UIKitSurface::apply_scroll_offset_on_node(
     return
   }
   let content_sz = node.content_view.frame().size
-  let has_frame = node.last_frame.w > 0.0 || node.last_frame.h > 0.0
+  let has_frame = node.has_frame && (node.last_w > 0.0 || node.last_h > 0.0)
   let tx = if content_sz.width > 0.0 && has_frame {
-    x.max(0.0).min((content_sz.width - node.last_frame.w).max(0.0))
+    x.max(0.0).min((content_sz.width - node.last_w).max(0.0))
   } else {
     x.max(0.0)
   }
   let ty = if content_sz.height > 0.0 && has_frame {
-    y.max(0.0).min((content_sz.height - node.last_frame.h).max(0.0))
+    y.max(0.0).min((content_sz.height - node.last_h).max(0.0))
   } else {
     y.max(0.0)
   }

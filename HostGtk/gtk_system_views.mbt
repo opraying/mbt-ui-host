@@ -139,9 +139,8 @@ fn gtk_date_label(epoch_ms : Double, mode : String) -> String {
 ///|
 /// Wrap a leaf widget owned by a system view spec as a node.
 fn GtkSurface::register_widget(self : GtkSurface, w : @Gtk.Widget) -> Int32 {
-  let id = self.next_id
-  self.next_id += 1
-  self.nodes[id] = new_gtk_node(WCustomWidget(w))
+  let id = self.alloc_node_id()
+  self.nodes.set(id, new_gtk_node(WCustomWidget(w)))
   id
 }
 
@@ -554,9 +553,8 @@ fn GtkSurface::make_gtk_glass_view_spec(
       f.add_css_class(gtk_glass_class("regular"))
       f.set_overflow(@Gtk.Overflow::Hidden)
       // A container node: session children are inserted into `f`.
-      let id = self.next_id
-      self.next_id += 1
-      self.nodes[id] = new_gtk_node(WFixed(f))
+      let id = self.alloc_node_id()
+      self.nodes.set(id, new_gtk_node(WFixed(f)))
       (id, new_gtk_system_view_state(glass=f))
     },
     fn(st, prop) {

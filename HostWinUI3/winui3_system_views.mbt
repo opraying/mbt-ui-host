@@ -67,8 +67,7 @@ fn WinUI3Surface::make_winui3_radio_spec(
   let checked : Map[Int32, Bool] = Map([])
   @UiHostCore.HostCustomViewSpec::make(
     create=fn() {
-      let id = self.next_id
-      self.next_id = id + 1
+      let id = self.alloc_node_id()
       try {
         let raw = @Roapi.ro_activate_instance(
           "Microsoft.UI.Xaml.Controls.RadioButton",
@@ -182,8 +181,7 @@ fn WinUI3Surface::register_native_view(
   name : String,
   raw : @Win32Runtime.ComPtr,
 ) -> Int32 raise @Win32Runtime.Win32Failure {
-  let id = self.next_id
-  self.next_id = id + 1
+  let id = self.alloc_node_id()
   self.insert_built_node(
     id,
     Custom(name),
@@ -295,11 +293,7 @@ fn WinUI3Surface::make_winui3_stepper_spec(
         })
         id
       } catch {
-        _ => {
-          let id = self.next_id
-          self.next_id = id + 1
-          id
-        }
+        _ => self.alloc_node_id()
       }
     },
     set_prop=fn(id, prop) {
@@ -473,11 +467,7 @@ fn WinUI3Surface::make_winui3_date_picker_spec(
         })
         id
       } catch {
-        _ => {
-          let id = self.next_id
-          self.next_id = id + 1
-          id
-        }
+        _ => self.alloc_node_id()
       }
     },
     set_prop=fn(id, prop) {
@@ -659,11 +649,7 @@ fn WinUI3Surface::make_winui3_color_well_spec(
         })
         id
       } catch {
-        _ => {
-          let id = self.next_id
-          self.next_id = id + 1
-          id
-        }
+        _ => self.alloc_node_id()
       }
     },
     set_prop=fn(id, prop) {
@@ -707,8 +693,7 @@ fn WinUI3Surface::make_winui3_switch_spec(
   let states : Map[Int32, WinUI3SwitchState] = Map([])
   @UiHostCore.HostCustomViewSpec::make(
     create=fn() {
-      let id = self.next_id
-      self.next_id = id + 1
+      let id = self.alloc_node_id()
       try {
         let raw = @Roapi.ro_activate_instance(
           "Microsoft.UI.Xaml.Controls.ToggleSwitch",

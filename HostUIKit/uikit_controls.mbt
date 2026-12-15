@@ -258,7 +258,8 @@ fn apply_node_transform(node : UIKitNode) -> Unit {
     view.set_transform(@CoreFoundation.CGAffineTransform::identity())
     return
   }
-  let f = node.last_frame
+  let fw = node.last_w
+  let fh = node.last_h
   let vis : @FabricStyle.ViewVisuals = {
     ..@FabricStyle.ViewVisuals::default(),
     transform: {
@@ -271,7 +272,7 @@ fn apply_node_transform(node : UIKitNode) -> Unit {
     transform_ops: node.transform_ops,
     transform_origin: node.transform_origin,
   }
-  let m = vis.resolve_transform_matrix(f.w, f.h, centered_anchor=true)
+  let m = vis.resolve_transform_matrix(fw, fh, centered_anchor=true)
   view.set_transform(
     @CoreGraphics.cg_affine_transform_make(m.a, m.b, m.c, m.d, m.tx, m.ty),
   )
@@ -279,7 +280,7 @@ fn apply_node_transform(node : UIKitNode) -> Unit {
 
 ///|
 fn refresh_text_style(node : UIKitNode) -> Unit {
-  node.label_measures.clear()
+  uikit_clear_label_measures(node)
   let font = resolve_uifont(node.text_role, node.font_size, node.font_weight)
   let color = resolve_uicolor(node.color)
   match node.label {

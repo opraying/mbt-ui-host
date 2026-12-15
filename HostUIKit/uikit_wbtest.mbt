@@ -285,3 +285,52 @@ test "HostUIKit apply_layout insets, backdrop blur px, and pending_scrolls flush
     assert_eq(surf.pending_scrolls.length(), 0)
   }
 }
+
+///|
+test "Wave6A [HostUIKit]: UIKitNodeTable dense/sparse storage, removal shrink, and each" {
+  let table = UIKitNodeTable::new()
+  assert_eq(table.length(), 0)
+  let dummy = @UIKit.UIView::from_object(
+    @Foundation.NSObject::new().as_object(),
+  )
+  let n0 = make_base_node(0, Root, dummy)
+  let n5 = make_base_node(5, Label, dummy)
+  let sparse_id = UIKIT_NODE_TABLE_DENSE_CAP + 42
+  let n_sparse = make_base_node(sparse_id, VStack, dummy)
+  table.set(0, n0)
+  table.set(5, n5)
+  table.set(sparse_id, n_sparse)
+  assert_eq(table.length(), 3)
+  assert_eq(table.dense.length(), 6)
+  assert_true(table.get(5) is Some(_))
+  assert_true(table.get(sparse_id) is Some(_))
+  let mut visited = 0
+  table.each(fn(_id, _node) { visited += 1 })
+  assert_eq(visited, 3)
+  table.remove(5)
+  assert_eq(table.length(), 2)
+  assert_eq(table.dense.length(), 1)
+  table.remove(sparse_id)
+  assert_eq(table.length(), 1)
+  assert_true(table.get(sparse_id) is None)
+}
+
+///|
+test "Wave6A [HostUIKit]: inline label measure lookup, store, and 2-gen corner/text caches" {
+  let dummy = @UIKit.UIView::from_object(
+    @Foundation.NSObject::new().as_object(),
+  )
+  let node = make_base_node(1, Label, dummy)
+  assert_true(uikit_label_measures_lookup(node, -1.0) is None)
+  uikit_label_measures_store(node, -1.0, 80.0, 20.0)
+  assert_eq(uikit_label_measures_lookup(node, -1.0), Some((80.0, 20.0)))
+  // Constrained width wider than unwrapped fits without extra measurement
+  assert_eq(uikit_label_measures_lookup(node, 120.0), Some((80.0, 20.0)))
+  // Narrower width misses, stores wrapped result, then hits
+  assert_true(uikit_label_measures_lookup(node, 50.0) is None)
+  uikit_label_measures_store(node, 50.0, 48.0, 40.0)
+  assert_eq(uikit_label_measures_lookup(node, 50.0), Some((48.0, 40.0)))
+  uikit_clear_label_measures(node)
+  assert_true(uikit_label_measures_lookup(node, 50.0) is None)
+  assert_true(uikit_label_measures_lookup(node, -1.0) is None)
+}
