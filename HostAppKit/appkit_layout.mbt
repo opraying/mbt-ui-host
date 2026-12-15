@@ -451,7 +451,9 @@ fn AppKitSurface::flush_dirty_overflow_hit(self : AppKitSurface) -> Unit {
   if self.dirty_overflow_nodes.is_empty() {
     return
   }
-  let pending = self.dirty_overflow_nodes.copy()
+  let pending = self.dirty_overflow_nodes
+  self.dirty_overflow_nodes = self.dirty_overflow_scratch
+  self.dirty_overflow_scratch = pending
   self.dirty_overflow_nodes.clear()
   for id in pending {
     match self.nodes.get(id) {
@@ -462,6 +464,7 @@ fn AppKitSurface::flush_dirty_overflow_hit(self : AppKitSurface) -> Unit {
       _ => ()
     }
   }
+  pending.clear()
 }
 
 ///|
@@ -670,14 +673,21 @@ fn AppKitSurface::apply_frame_now(
     } else {
       node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
     }
-    if size_changed && !node.logical_children.is_empty() {
+    if size_changed &&
+      (
+        node.has_overflow_hit_descendant ||
+        (!node_clips_hit_test(node) && !node.logical_children.is_empty())
+      ) {
       self.mark_overflow_hit_dirty(node_id)
     }
     if node.parent_id > 0 {
       match self.nodes.get(node.parent_id) {
         Some(parent) =>
           if parent.has_overflow_hit_descendant ||
-            child_overflows_parent_frame(parent, node) {
+            (
+              !node_clips_hit_test(parent) &&
+              child_overflows_parent_frame(parent, node)
+            ) {
             self.mark_overflow_hit_dirty(node.parent_id)
           }
         None => ()

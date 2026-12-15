@@ -243,6 +243,91 @@ const TEXT_MEASURE_CACHE_HALF_CAP : Int32 = 4096
 let appkit_window_slots : @UiHostCore.WindowSlotTable = @UiHostCore.WindowSlotTable::new()
 
 ///|
+const APPKIT_NODE_TABLE_DENSE_CAP : Int32 = 16384
+
+///|
+/// Dense array + sparse overflow node table for `AppKitSurface.nodes`.
+/// Fast O(1) array indexing for `0 <= id < 16384`, with `Map` spillover for higher IDs.
+priv struct AppKitNodeTable {
+  dense : Array[AppKitNode?]
+  sparse : Map[Int32, AppKitNode]
+  mut count : Int32
+}
+
+///|
+fn AppKitNodeTable::new() -> AppKitNodeTable {
+  { dense: [], sparse: Map([]), count: 0, }
+}
+
+///|
+#inline
+fn AppKitNodeTable::get(self : AppKitNodeTable, id : Int32) -> AppKitNode? {
+  if id >= 0 && id < self.dense.length() {
+    self.dense.unsafe_get(id)
+  } else {
+    self.sparse.get(id)
+  }
+}
+
+///|
+fn AppKitNodeTable::set(
+  self : AppKitNodeTable,
+  id : Int32,
+  node : AppKitNode,
+) -> Unit {
+  if id >= 0 && id < APPKIT_NODE_TABLE_DENSE_CAP {
+    while self.dense.length() <= id {
+      self.dense.push(None)
+    }
+    if self.dense.unsafe_get(id) is None {
+      self.count += 1
+    }
+    self.dense[id] = Some(node)
+  } else {
+    if !self.sparse.contains(id) {
+      self.count += 1
+    }
+    self.sparse[id] = node
+  }
+}
+
+///|
+fn AppKitNodeTable::remove(self : AppKitNodeTable, id : Int32) -> Unit {
+  if id >= 0 && id < self.dense.length() {
+    if self.dense.unsafe_get(id) is Some(_) {
+      self.dense[id] = None
+      self.count -= 1
+    }
+  } else if self.sparse.contains(id) {
+    self.sparse.remove(id)
+    self.count -= 1
+  }
+}
+
+///|
+#inline
+fn AppKitNodeTable::length(self : AppKitNodeTable) -> Int32 {
+  self.count
+}
+
+///|
+#locals(f)
+fn AppKitNodeTable::each(
+  self : AppKitNodeTable,
+  f : (Int32, AppKitNode) -> Unit,
+) -> Unit {
+  for i = 0; i < self.dense.length(); i = i + 1 {
+    match self.dense.unsafe_get(i) {
+      Some(node) => f(i, node)
+      None => ()
+    }
+  }
+  for id, node in self.sparse {
+    f(id, node)
+  }
+}
+
+///|
 /// Live macOS AppKit host surface driving an `NSWindow` for `opraying/ui-native`.
 pub struct AppKitSurface {
   priv window : @AppKit.NSWindow?
@@ -251,7 +336,7 @@ pub struct AppKitSurface {
   priv mut headless_height : Double
   priv mut backing_scale_val : Double
   priv root_view : @AppKit.NSView
-  priv nodes : Map[Int32, AppKitNode]
+  priv nodes : AppKitNodeTable
   priv by_testid : Map[String, Int32]
   priv next_node_id : Ref[Int32]
   priv mut window_title : String
@@ -286,7 +371,8 @@ pub struct AppKitSurface {
   priv pending_attaches : Array[(Int32, Int32)]
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
-  priv dirty_overflow_nodes : Array[Int32]
+  priv mut dirty_overflow_nodes : Array[Int32]
+  priv mut dirty_overflow_scratch : Array[Int32]
   priv deferred_frame_nodes : Array[Int32]
   priv mut cached_safe_insets : @UiHostCore.Insets?
   priv mut cached_safe_key : (UInt64, Bool, Double, (Double, Double)?)?
@@ -539,8 +625,8 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     last_h: b.size.height,
     testid: "root",
   }
-  let nodes : Map[Int32, AppKitNode] = Map([])
-  nodes[0] = root_node
+  let nodes = AppKitNodeTable::new()
+  nodes.set(0, root_node)
   let surface : AppKitSurface = {
     window: Some(window),
     window_key_val: appkit_window_slots.alloc(),
@@ -584,6 +670,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
+    dirty_overflow_scratch: [],
     deferred_frame_nodes: [],
     cached_safe_insets: None,
     cached_safe_key: None,
@@ -622,8 +709,8 @@ pub fn AppKitSurface::new_headless(
     last_h: h,
     testid: "root",
   }
-  let nodes : Map[Int32, AppKitNode] = Map([])
-  nodes[0] = root_node
+  let nodes = AppKitNodeTable::new()
+  nodes.set(0, root_node)
   let surface : AppKitSurface = {
     window: None,
     window_key_val: appkit_window_slots.alloc(),
@@ -667,6 +754,7 @@ pub fn AppKitSurface::new_headless(
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
+    dirty_overflow_scratch: [],
     deferred_frame_nodes: [],
     cached_safe_insets: None,
     cached_safe_key: None,
@@ -904,7 +992,7 @@ pub fn AppKitSurface::register_view(
     occlusion_guard=false,
   )
   node.subs.push(track_sub)
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   id
 }
 
@@ -947,7 +1035,7 @@ pub fn AppKitSurface::create_custom_view(
     backing_scale=self.backing_scale(),
   )
   node.subs.push(sub)
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   (id, view)
 }
 
@@ -1062,14 +1150,14 @@ fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
   }
   let scale = self.backing_scale()
   @QuartzCore.CATransaction::without_actions(fn() {
-    for _, node in self.nodes {
+    self.nodes.each(fn(_, node) {
       let changed = (node.backing_scale - scale).abs() > 0.001
       node.backing_scale = scale
       if changed {
         clear_label_measures(node)
       }
       sync_node_decoration_scales(node, scale, rebuild_tiles=changed)
-    }
+    })
   })
   self.sync_device_hub()
 }
@@ -1139,9 +1227,7 @@ pub fn AppKitSurface::trim_caches(self : AppKitSurface) -> Unit {
   self.font_cache.clear()
   self.text_measure_hot.clear()
   self.text_measure_warm.clear()
-  for _, node in self.nodes {
-    clear_label_measures(node)
-  }
+  self.nodes.each(fn(_, node) { clear_label_measures(node) })
 }
 
 ///|
@@ -1611,14 +1697,14 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     // Open any popovers requested open after layout_popover_subpass has sized them.
     if self.has_pending_popovers {
       let mut still_pending = false
-      for _, node in self.nodes {
+      self.nodes.each(fn(_, node) {
         if node.kind == Popover && node.want_open {
           self.try_open_popover(node)
           if node.want_open {
             still_pending = true
           }
         }
-      }
+      })
       self.has_pending_popovers = still_pending
     }
     self.layout_frame_pass_id += 1
@@ -1875,11 +1961,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.window_subs.clear()
   self.pending_attaches.clear()
   let ids : Array[Int32] = []
-  for id, _ in self.nodes {
-    if id != 0 {
-      ids.push(id)
-    }
-  }
+  self.nodes.each(fn(id, _) { if id != 0 { ids.push(id) } })
   for id in ids {
     self.destroy_node(id)
   }
@@ -1897,6 +1979,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.key_view_loop_members.clear()
   self.dirty_ax_buttons.clear()
   self.dirty_overflow_nodes.clear()
+  self.dirty_overflow_scratch.clear()
   self.deferred_frame_nodes.clear()
   self.batch_frame_len = 0
   self.cached_safe_insets = None

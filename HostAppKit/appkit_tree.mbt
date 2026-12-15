@@ -789,7 +789,7 @@ fn AppKitSurface::create_node(
       base
     }
   }
-  self.nodes[id] = node
+  self.nodes.set(id, node)
   id
 }
 

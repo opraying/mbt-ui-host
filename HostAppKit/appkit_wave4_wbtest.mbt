@@ -1013,3 +1013,121 @@ test "AXPress: RowButton accessibilityPerformPress and Space keyDown emit Press"
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave4D AppKitNodeTable dense + sparse spillover get/set/remove/each" {
+  let table = AppKitNodeTable::new()
+  let dummy = make_flipped_container_view()
+  let n0 = make_base_node(0, Root, dummy)
+  let n42 = make_base_node(42, VStack, dummy)
+  let n16383 = make_base_node(16383, Label, dummy)
+  let n16384 = make_base_node(16384, Label, dummy)
+  let n20000 = make_base_node(20000, VStack, dummy)
+  let nneg = make_base_node(-1, Spacer, dummy)
+
+  assert_eq(table.length(), 0)
+  assert_true(table.get(0) is None)
+  table.set(0, n0)
+  table.set(42, n42)
+  table.set(16383, n16383)
+  table.set(16384, n16384)
+  table.set(20000, n20000)
+  table.set(-1, nneg)
+  assert_eq(table.length(), 6)
+
+  // Overwrite existing dense + sparse keys preserves count.
+  table.set(42, make_base_node(42, HStack, dummy))
+  table.set(16384, make_base_node(16384, HStack, dummy))
+  assert_eq(table.length(), 6)
+
+  assert_eq(table.get(0).unwrap().kind, Root)
+  assert_eq(table.get(42).unwrap().kind, HStack)
+  assert_eq(table.get(16383).unwrap().kind, Label)
+  assert_eq(table.get(16384).unwrap().kind, HStack)
+  assert_eq(table.get(20000).unwrap().kind, VStack)
+  assert_eq(table.get(-1).unwrap().kind, Spacer)
+  assert_true(table.get(9999) is None)
+
+  let seen : Array[Int32] = []
+  table.each(fn(id, _) { seen.push(id) })
+  assert_eq(seen.length(), 6)
+  assert_true(seen.contains(0))
+  assert_true(seen.contains(42))
+  assert_true(seen.contains(16383))
+  assert_true(seen.contains(16384))
+  assert_true(seen.contains(20000))
+  assert_true(seen.contains(-1))
+
+  // Remove existing and missing keys.
+  table.remove(9999)
+  table.remove(99999)
+  assert_eq(table.length(), 6)
+  table.remove(42)
+  table.remove(16384)
+  table.remove(-1)
+  assert_eq(table.length(), 3)
+  assert_true(table.get(42) is None)
+  assert_true(table.get(16384) is None)
+  assert_true(table.get(-1) is None)
+  assert_true(table.get(16383) is Some(_))
+}
+
+///|
+test "Wave4D smart overflow_hit dirty filter handles child move and parent shrink transitions" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let box = surface.create_node(VStack)
+  let child = surface.create_node(VStack)
+  surface.insert_before(0, box, None)
+  surface.insert_before(box, child, None)
+
+  let clipped_box = surface.create_node(VStack)
+  let clipped_child = surface.create_node(VStack)
+  surface.nodes.get(clipped_box).unwrap().clips_to_bounds = true
+  surface.insert_before(0, clipped_box, None)
+  surface.insert_before(clipped_box, clipped_child, None)
+
+  // Initial inside-bounds layout: both stay false.
+  surface.set_frame(box, 0.0, 0.0, 100.0, 100.0)
+  surface.set_frame(child, 10.0, 10.0, 40.0, 40.0)
+  surface.set_frame(clipped_box, 120.0, 0.0, 100.0, 100.0)
+  surface.set_frame(clipped_child, 10.0, 10.0, 200.0, 200.0)
+  surface.commit()
+  let box_node = surface.nodes.get(box).unwrap()
+  let clipped_node = surface.nodes.get(clipped_box).unwrap()
+  assert_false(box_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(box_node.view))
+  assert_false(clipped_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(clipped_node.view))
+
+  // 1) Child moves outside parent -> false -> true.
+  surface.set_frame(child, 80.0, 10.0, 50.0, 40.0)
+  surface.commit()
+  assert_true(box_node.has_overflow_hit_descendant)
+  assert_true(view_has_overflow_hit(box_node.view))
+
+  // 2) Child moves back inside parent -> true -> false.
+  surface.set_frame(child, 10.0, 10.0, 40.0, 40.0)
+  surface.commit()
+  assert_false(box_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(box_node.view))
+
+  // 3) Parent shrinks smaller than child -> false -> true.
+  surface.set_frame(box, 0.0, 0.0, 30.0, 100.0)
+  surface.commit()
+  assert_true(box_node.has_overflow_hit_descendant)
+  assert_true(view_has_overflow_hit(box_node.view))
+
+  // 4) Parent grows back larger than child -> true -> false.
+  surface.set_frame(box, 0.0, 0.0, 100.0, 100.0)
+  surface.commit()
+  assert_false(box_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(box_node.view))
+
+  // Clipping parent stays false throughout.
+  surface.set_frame(clipped_box, 120.0, 0.0, 20.0, 20.0)
+  surface.commit()
+  assert_false(clipped_node.has_overflow_hit_descendant)
+  assert_false(view_has_overflow_hit(clipped_node.view))
+
+  surface.close()
+}
