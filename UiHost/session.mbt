@@ -26,6 +26,9 @@ pub struct HostNode[Node] {
   mut scroll_offset_x : Double
   mut scroll_offset_y : Double
   mut last_scroll_size : (Double, Double)?
+  priv mut last_scroll_inner_w : Double
+  priv mut last_scroll_inner_h : Double
+  priv mut last_scroll_safe_insets : @UiHostCore.Insets?
   mut last_popover_size : (Double, Double)?
   mut pan_recognizer : @UiHostCore.PanRecognizer?
   mut class_name : String
@@ -68,6 +71,14 @@ pub struct HostNode[Node] {
   priv mut last_passthrough_inherited : @FabricStyle.InheritedContext?
   priv mut portal_boundary : Bool
   priv leaf_measure_cache : Array[(Double, Double, Double, Double)]
+  priv mut lm0_ew : Double
+  priv mut lm0_eh : Double
+  priv mut lm0_w : Double
+  priv mut lm0_h : Double
+  priv mut lm1_ew : Double
+  priv mut lm1_eh : Double
+  priv mut lm1_w : Double
+  priv mut lm1_h : Double
   priv mut leaf_baseline_cache : Double??
 }
 
@@ -440,6 +451,9 @@ pub fn[Node] UiHostSession::new(
     scroll_offset_x: 0.0,
     scroll_offset_y: 0.0,
     last_scroll_size: None,
+    last_scroll_inner_w: -1.0,
+    last_scroll_inner_h: -1.0,
+    last_scroll_safe_insets: None,
     last_popover_size: None,
     pan_recognizer: None,
     class_name: "",
@@ -482,6 +496,14 @@ pub fn[Node] UiHostSession::new(
     last_passthrough_inherited: None,
     portal_boundary: false,
     leaf_measure_cache: [],
+    lm0_ew: 0.0 / 0.0,
+    lm0_eh: 0.0 / 0.0,
+    lm0_w: 0.0,
+    lm0_h: 0.0,
+    lm1_ew: 0.0 / 0.0,
+    lm1_eh: 0.0 / 0.0,
+    lm1_w: 0.0,
+    lm1_h: 0.0,
     leaf_baseline_cache: None,
   }
   let host_flip : HostFlipState? = if layout_driver is None &&
@@ -2114,6 +2136,9 @@ pub fn[Node] UiHostSession::create_host_node(
     scroll_offset_x: 0.0,
     scroll_offset_y: 0.0,
     last_scroll_size: None,
+    last_scroll_inner_w: -1.0,
+    last_scroll_inner_h: -1.0,
+    last_scroll_safe_insets: None,
     last_popover_size: None,
     pan_recognizer: None,
     class_name: "",
@@ -2156,6 +2181,14 @@ pub fn[Node] UiHostSession::create_host_node(
     last_passthrough_inherited: None,
     portal_boundary: false,
     leaf_measure_cache: [],
+    lm0_ew: 0.0 / 0.0,
+    lm0_eh: 0.0 / 0.0,
+    lm0_w: 0.0,
+    lm0_h: 0.0,
+    lm1_ew: 0.0 / 0.0,
+    lm1_eh: 0.0 / 0.0,
+    lm1_w: 0.0,
+    lm1_h: 0.0,
     leaf_baseline_cache: None,
   }
   self.nodes_by_id[id] = live
@@ -4200,6 +4233,9 @@ fn[Node] UiHostSession::teardown_os_views_hidden(
     live.last_self_origin = None
     live.last_reported_layout = None
     live.last_scroll_size = None
+    live.last_scroll_inner_w = -1.0
+    live.last_scroll_inner_h = -1.0
+    live.last_scroll_safe_insets = None
     live.last_popover_size = None
     live.committed_visuals = None
     live.active_keyframe_anim = None

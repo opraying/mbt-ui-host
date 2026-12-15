@@ -45,14 +45,30 @@ fn AppKitSurface::viewport_size(
 }
 
 ///|
+fn AppKitSurface::invalidate_safe_insets(self : AppKitSurface) -> Unit {
+  self.cached_safe_insets = None
+  self.cached_safe_custom_offset = false
+}
+
+///|
 fn AppKitSurface::titlebar_safe_insets(
   self : AppKitSurface,
 ) -> @UiHostCore.Insets {
   guard self.window is Some(win) else { return @UiHostCore.Insets::zero() }
+  let custom_offset = traffic_light_baselines.contains(
+    win.as_object().raw_ptr().addr(),
+  )
+  match self.cached_safe_insets {
+    Some(ins) if custom_offset == self.cached_safe_custom_offset => return ins
+    _ => ()
+  }
   let mask = win.style_mask()
   if !mask.contains(@AppKit.NSWindowStyleMask::full_size_content_view()) ||
     mask.contains(@AppKit.NSWindowStyleMask::full_screen()) {
-    return @UiHostCore.Insets::zero()
+    let z = @UiHostCore.Insets::zero()
+    self.cached_safe_insets = Some(z)
+    self.cached_safe_custom_offset = custom_offset
+    return z
   }
   let content = match win.content_view() {
     Some(cv) => cv
@@ -90,10 +106,7 @@ fn AppKitSurface::titlebar_safe_insets(
       None => ()
     }
   }
-  let custom_offset = traffic_light_baselines.contains(
-    win.as_object().raw_ptr().addr(),
-  )
-  if is_rtl {
+  let out = if is_rtl {
     let inset = if found && content_w > 0.0 {
       let raw = (content_w - min_left + 8.0).ceil()
       if custom_offset {
@@ -118,6 +131,11 @@ fn AppKitSurface::titlebar_safe_insets(
     }
     @UiHostCore.Insets::make(left=inset)
   }
+  if found {
+    self.cached_safe_insets = Some(out)
+    self.cached_safe_custom_offset = custom_offset
+  }
+  out
 }
 
 ///|
@@ -332,8 +350,7 @@ fn child_overflows_parent_frame(
   parent : AppKitNode,
   child : AppKitNode,
 ) -> Bool {
-  if child.view.is_hidden() ||
-    child.pointer_events == @AppKit.PointerEvents::None_ {
+  if child.is_hidden || child.pointer_events == @AppKit.PointerEvents::None_ {
     return false
   }
   if child.has_overflow_hit_descendant {
@@ -358,7 +375,7 @@ fn AppKitSurface::compute_node_has_overflow_hit(
   node : AppKitNode,
 ) -> Bool {
   if node_clips_hit_test(node) ||
-    node.view.is_hidden() ||
+    node.is_hidden ||
     node.pointer_events == @AppKit.PointerEvents::None_ ||
     node.pointer_events == @AppKit.PointerEvents::BoxOnly {
     return false
@@ -397,6 +414,167 @@ fn AppKitSurface::sync_overflow_hit_upward(
 }
 
 ///|
+fn AppKitSurface::mark_overflow_hit_dirty(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> Unit {
+  if node_id <= 0 {
+    return
+  }
+  match self.nodes.get(node_id) {
+    Some(node) if !node.overflow_dirty => {
+      node.overflow_dirty = true
+      self.dirty_overflow_nodes.push(node_id)
+    }
+    _ => ()
+  }
+}
+
+///|
+fn AppKitSurface::flush_dirty_overflow_hit(self : AppKitSurface) -> Unit {
+  if self.dirty_overflow_nodes.is_empty() {
+    return
+  }
+  let pending = self.dirty_overflow_nodes.copy()
+  self.dirty_overflow_nodes.clear()
+  for id in pending {
+    match self.nodes.get(id) {
+      Some(node) if node.overflow_dirty => {
+        node.overflow_dirty = false
+        self.sync_overflow_hit_upward(id)
+      }
+      _ => ()
+    }
+  }
+}
+
+///|
+fn AppKitSurface::invalidate_scroll_ancestor_subtree(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> Unit {
+  guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.scroll_ancestor_id == -1 {
+    return
+  }
+  node.scroll_ancestor_id = -1
+  for cid in node.logical_children {
+    self.invalidate_scroll_ancestor_subtree(cid)
+  }
+}
+
+///|
+fn AppKitSurface::find_enclosing_scroll_id(
+  self : AppKitSurface,
+  node : AppKitNode,
+) -> Int32 {
+  if node.scroll_ancestor_id != -1 {
+    return node.scroll_ancestor_id
+  }
+  let mut pid = node.parent_id
+  for _ in 0..<256 {
+    if pid <= 0 {
+      node.scroll_ancestor_id = -2
+      return -2
+    }
+    guard self.nodes.get(pid) is Some(p) else {
+      node.scroll_ancestor_id = -2
+      return -2
+    }
+    if p.kind == Scroll {
+      node.scroll_ancestor_id = pid
+      return pid
+    }
+    if p.scroll_ancestor_id != -1 {
+      node.scroll_ancestor_id = p.scroll_ancestor_id
+      return p.scroll_ancestor_id
+    }
+    if p.parent_id == pid {
+      node.scroll_ancestor_id = -2
+      return -2
+    }
+    pid = p.parent_id
+  }
+  node.scroll_ancestor_id = -2
+  -2
+}
+
+///|
+fn AppKitSurface::can_defer_offscreen_frame(
+  self : AppKitSurface,
+  node : AppKitNode,
+  new_y : Double,
+  new_h : Double,
+) -> Bool {
+  if !self.in_live_resize || node.kind == Scroll || node.kind == Popover {
+    return false
+  }
+  let prev = node.last_frame
+  if prev.w <= 0.0 || prev.h <= 0.0 {
+    return false
+  }
+  let scroll_id = self.find_enclosing_scroll_id(node)
+  if scroll_id < 0 {
+    return false
+  }
+  guard self.nodes.get(scroll_id) is Some(sc) else { return false }
+  if sc.last_frame.h <= 0.0 {
+    return false
+  }
+  let mut anc_y = 0.0
+  let mut cur_id = node.parent_id
+  for _ in 0..<64 {
+    if cur_id == scroll_id || cur_id <= 0 {
+      break
+    }
+    guard self.nodes.get(cur_id) is Some(anc) else { return false }
+    let r = match anc.pending_deferred_frame {
+      Some(pr) => pr
+      None => anc.last_frame
+    }
+    anc_y = anc_y + r.y
+    cur_id = anc.parent_id
+  }
+  let scroll_y = sc.last_scroll_y
+  let clip_h = match sc.clip_view {
+    Some(cv) => cv.as_nsview().bounds().size.height.max(sc.last_frame.h)
+    None => sc.last_frame.h
+  }
+  let margin = 320.0
+  let vis_top = scroll_y - margin
+  let vis_bot = scroll_y + clip_h + margin
+  let old_top = anc_y + prev.y
+  let old_bot = old_top + prev.h
+  let new_top = anc_y + new_y
+  let new_bot = new_top + new_h
+  (old_bot < vis_top || old_top > vis_bot) &&
+  (new_bot < vis_top || new_top > vis_bot)
+}
+
+///|
+fn AppKitSurface::flush_deferred_frames(self : AppKitSurface) -> Unit {
+  if self.deferred_frame_nodes.is_empty() {
+    return
+  }
+  let pending = self.deferred_frame_nodes.copy()
+  self.deferred_frame_nodes.clear()
+  for id in pending {
+    match self.nodes.get(id) {
+      Some(node) =>
+        match node.pending_deferred_frame {
+          Some(r) => {
+            node.pending_deferred_frame = None
+            node.has_deferred_frame = false
+            self.apply_frame_now(id, node, r.x, r.y, r.w, r.h)
+          }
+          None => node.has_deferred_frame = false
+        }
+      None => ()
+    }
+  }
+}
+
+///|
 fn AppKitSurface::set_frame(
   self : AppKitSurface,
   node_id : Int32,
@@ -409,6 +587,31 @@ fn AppKitSurface::set_frame(
     return
   }
   guard self.nodes.get(node_id) is Some(node) else { return }
+  if self.can_defer_offscreen_frame(node, y, h) {
+    node.pending_deferred_frame = Some(@Taffy.Rect::new(x~, y~, w~, h~))
+    if !node.has_deferred_frame {
+      node.has_deferred_frame = true
+      self.deferred_frame_nodes.push(node_id)
+    }
+    return
+  }
+  if node.has_deferred_frame {
+    node.pending_deferred_frame = None
+    node.has_deferred_frame = false
+  }
+  self.apply_frame_now(node_id, node, x, y, w, h)
+}
+
+///|
+fn AppKitSurface::apply_frame_now(
+  self : AppKitSurface,
+  node_id : Int32,
+  node : AppKitNode,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+) -> Unit {
   let prev = node.last_frame
   let size_changed = prev.w != w ||
     prev.h != h ||
@@ -420,14 +623,14 @@ fn AppKitSurface::set_frame(
   if pos_changed || size_changed {
     node.view.set_frame(@CoreFoundation.CGRect::new(x, y, w, h))
     if size_changed && !node.logical_children.is_empty() {
-      self.sync_overflow_hit_upward(node_id)
+      self.mark_overflow_hit_dirty(node_id)
     }
     if node.parent_id > 0 {
       match self.nodes.get(node.parent_id) {
         Some(parent) =>
           if parent.has_overflow_hit_descendant ||
             child_overflows_parent_frame(parent, node) {
-            self.sync_overflow_hit_upward(node.parent_id)
+            self.mark_overflow_hit_dirty(node.parent_id)
           }
         None => ()
       }

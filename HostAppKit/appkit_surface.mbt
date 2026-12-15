@@ -78,14 +78,25 @@ priv struct AppKitNode {
   mut transform_origin : String?
   mut clips_to_bounds : Bool
   mut has_overflow_hit_descendant : Bool
+  mut overflow_dirty : Bool
+  mut scroll_ancestor_id : Int32
+  mut has_deferred_frame : Bool
+  mut pending_deferred_frame : @Taffy.Rect?
   mut image_fit : @UiHostCore.ImageFit
   mut loaded_image : @AppKit.NSImage?
   mut cover_layer : @QuartzCore.CALayer?
   mut border_sides_spec : @TailwindTokens.BorderSides?
   mut border_layers : FixedArray[@QuartzCore.CALayer?]?
+  border_edge_colors : FixedArray[UInt32]
   mut shadows_spec : Array[@TailwindTokens.BoxShadowSpec]
   mut inset_shadow_layer : @QuartzCore.CALayer?
   mut outer_shadow_layer : @QuartzCore.CALayer?
+  mut outer_shadow_mask_layer : @QuartzCore.CAShapeLayer?
+  outer_shadow_sublayers : Array[@QuartzCore.CALayer]
+  outer_shadow_shape_layers : Array[@QuartzCore.CAShapeLayer?]
+  inset_shadow_sublayers : Array[@QuartzCore.CAShapeLayer]
+  mut shadow_layers_ver : Int32
+  mut shadow_layers_opaque : Bool
   mut shadow_bg_cover_layer : @QuartzCore.CALayer?
   mut bg_alpha : Int32
   mut bg_rgba : UInt32
@@ -93,6 +104,7 @@ priv struct AppKitNode {
   mut shadow_ver : Int32
   mut shadow_sig : (Double, Double, Double, Bool, Int32, Double)?
   mut outline_spec : @TailwindTokens.OutlineSpec?
+  mut outline_style_sig : (Double, UInt32)?
   mut outline_layer : @QuartzCore.CAShapeLayer?
   mut border_dash_layer : @QuartzCore.CAShapeLayer?
   mut gradient_spec : @TailwindTokens.GradientSpec?
@@ -266,6 +278,11 @@ pub struct AppKitSurface {
   priv pending_attaches : Array[(Int32, Int32)]
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
+  priv dirty_overflow_nodes : Array[Int32]
+  priv deferred_frame_nodes : Array[Int32]
+  priv mut cached_safe_insets : @UiHostCore.Insets?
+  priv mut cached_safe_custom_offset : Bool
+  priv mut in_live_resize : Bool
   priv mut has_pending_popovers : Bool
   priv mut closed : Bool
 }
@@ -344,14 +361,25 @@ fn make_base_node(
     transform_origin: None,
     clips_to_bounds: false,
     has_overflow_hit_descendant: false,
+    overflow_dirty: false,
+    scroll_ancestor_id: -1,
+    has_deferred_frame: false,
+    pending_deferred_frame: None,
     image_fit: Contain,
     loaded_image: None,
     cover_layer: None,
     border_sides_spec: None,
     border_layers: None,
+    border_edge_colors: FixedArray::make(4, 0U),
     shadows_spec: [],
     inset_shadow_layer: None,
     outer_shadow_layer: None,
+    outer_shadow_mask_layer: None,
+    outer_shadow_sublayers: [],
+    outer_shadow_shape_layers: [],
+    inset_shadow_sublayers: [],
+    shadow_layers_ver: -1,
+    shadow_layers_opaque: false,
     shadow_bg_cover_layer: None,
     bg_alpha: 0,
     bg_rgba: 0U,
@@ -359,6 +387,7 @@ fn make_base_node(
     shadow_ver: 0,
     shadow_sig: None,
     outline_spec: None,
+    outline_style_sig: None,
     outline_layer: None,
     border_dash_layer: None,
     gradient_spec: None,
@@ -528,6 +557,11 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pending_attaches: [],
     pending_scrolls: [],
     pending_reveals: [],
+    dirty_overflow_nodes: [],
+    deferred_frame_nodes: [],
+    cached_safe_insets: None,
+    cached_safe_custom_offset: false,
+    in_live_resize: false,
     has_pending_popovers: false,
     closed: false,
   }
@@ -598,6 +632,11 @@ pub fn AppKitSurface::new_headless(
     pending_attaches: [],
     pending_scrolls: [],
     pending_reveals: [],
+    dirty_overflow_nodes: [],
+    deferred_frame_nodes: [],
+    cached_safe_insets: None,
+    cached_safe_custom_offset: false,
+    in_live_resize: false,
     has_pending_popovers: false,
     closed: false,
   }
@@ -1455,10 +1494,17 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
   if self.closed {
     return
   }
+  if !self.in_live_resize && !self.deferred_frame_nodes.is_empty() {
+    match self.window {
+      Some(win) => if !win.in_live_resize() { self.flush_deferred_frames() }
+      None => self.flush_deferred_frames()
+    }
+  }
   @QuartzCore.CATransaction::without_actions(fn() {
     flush_pending_label_syncs()
     self.flush_pending_attaches()
     self.flush_pending_scrolls()
+    self.flush_dirty_overflow_hit()
     self.flush_dirty_ax_buttons()
     if self.key_view_loop_dirty {
       self.rebuild_key_view_loop()
@@ -1750,6 +1796,11 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.hovered_nodes.clear()
   self.key_view_loop_members.clear()
   self.dirty_ax_buttons.clear()
+  self.dirty_overflow_nodes.clear()
+  self.deferred_frame_nodes.clear()
+  self.cached_safe_insets = None
+  self.cached_safe_custom_offset = false
+  self.in_live_resize = false
   self.active_live_scrolls = 0
   self.key_view_loop_dirty = false
   self.by_testid.clear()

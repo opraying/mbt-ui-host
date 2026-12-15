@@ -611,8 +611,10 @@ pub fn bind_window_lifecycle(
       fn(_) {
         if !surface.closed {
           if window.in_live_resize() {
+            surface.in_live_resize = true
             surface.schedule_resize_frame(run_resize_relayout)
           } else {
+            surface.in_live_resize = false
             surface.cancel_resize_frame()
             run_resize_relayout()
           }
@@ -629,7 +631,9 @@ pub fn bind_window_lifecycle(
       object=window.as_nsobject(),
       fn(_) {
         if !surface.closed {
+          surface.in_live_resize = false
           surface.cancel_resize_frame()
+          surface.flush_deferred_frames()
           run_resize_relayout()
         }
       },
@@ -668,6 +672,7 @@ pub fn bind_window_lifecycle(
           object=window.as_nsobject(),
           fn(_) {
             if !surface.closed {
+              surface.invalidate_safe_insets()
               surface.cancel_resize_frame()
               @QuartzCore.CATransaction::without_actions(fn() {
                 surface.sync_root_frame()
@@ -688,6 +693,7 @@ pub fn bind_window_lifecycle(
           object=window.as_nsobject(),
           fn(_) {
             if !surface.closed {
+              surface.invalidate_safe_insets()
               surface.cancel_resize_frame()
               @QuartzCore.CATransaction::without_actions(fn() {
                 surface.sync_root_frame()

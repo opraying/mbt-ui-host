@@ -601,5 +601,18 @@ test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scrol
   assert_eq(scroll_size_calls.val, s0)
   assert_true(measure_calls.val <= m0 + 1)
 
+  // Non-dependent axis resize on fixed-width vertical Scroll (row with fixed w-60 Scroll):
+  // make Scroll flex-1 vertically so height changes when viewport height changes while width stays fixed.
+  session.set_class(fixed_scroll, "flex flex-col w-60 flex-1")
+  session.end_batch()
+  // Height-only viewport resize on same fixed width: descendant inside Scroll skips relayout.
+  vp.val = (840.0, 900.0, 2.0)
+  let s_before_h = scroll_size_calls.val
+  let m_before_h = measure_calls.val
+  session.begin_batch()
+  session.end_batch()
+  assert_eq(measure_calls.val, m_before_h)
+  assert_true(scroll_size_calls.val > s_before_h)
+
   session.dispose()
 }

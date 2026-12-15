@@ -222,6 +222,7 @@ fn AppKitSurface::create_node(
       base.subs.push(
         sv.on_did_scroll(fn(s) {
           if !applying.val {
+            self.flush_deferred_frames()
             self.clear_pending_scroll_for(id)
             cancel_all_interactive_presses()
             let b = s.content_view().as_nsview().bounds()
@@ -829,6 +830,7 @@ fn AppKitSurface::detach_node_inner(
       None => ()
     }
     node.parent_id = -1
+    self.invalidate_scroll_ancestor_subtree(node_id)
     self.mark_ancestor_row_button_ax_dirty(old_parent_id)
     if old_parent_id > 0 {
       self.sync_overflow_hit_upward(old_parent_id)
@@ -1017,6 +1019,7 @@ fn AppKitSurface::insert_before_nodes(
   }
 
   child.parent_id = parent_id
+  self.invalidate_scroll_ancestor_subtree(child_id)
   if is_native_key_view_kind(child.kind) ||
     child.tab_index_focusable ||
     !child.logical_children.is_empty() {
@@ -1086,6 +1089,9 @@ fn AppKitSurface::destroy_node_inner(
   )
   set_view_has_overflow_hit(node.view, false)
   node.has_overflow_hit_descendant = false
+  node.overflow_dirty = false
+  node.has_deferred_frame = false
+  node.pending_deferred_frame = None
   if node.user_scrolling && self.active_live_scrolls > 0 {
     self.active_live_scrolls -= 1
     node.user_scrolling = false
@@ -1294,6 +1300,9 @@ fn AppKitSurface::prepare_for_recycle(
   )
   set_view_has_overflow_hit(node.view, false)
   node.has_overflow_hit_descendant = false
+  node.overflow_dirty = false
+  node.has_deferred_frame = false
+  node.pending_deferred_frame = None
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }

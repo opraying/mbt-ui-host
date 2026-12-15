@@ -1390,3 +1390,110 @@ test "Phase 11 drag fix 2: PointerEvents::None_ on Custom canvas passes hitTest 
   session.dispose()
   surface.close()
 }
+
+///|
+test "Wave3D APPKIT-W3D-01: in-place resize reuses outer shadow, outline, and border layers" {
+  let win = make_vibrant_window(
+    title="Wave3D In-Place Decoration Resize",
+    width=400.0,
+    height=300.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+
+  session.begin_batch()
+  let box_id = session.create_node(VStack)
+  session.set_prop(box_id, TestId("w3d-dec-box"))
+  session.set_class(
+    box_id, "w-[160px] h-[80px] rounded-lg border-t-2 border-blue-500 shadow-lg outline-2 outline-red-500 bg-white",
+  )
+  session.insert_before(session.root_node().id, box_id)
+  session.end_batch()
+
+  let hid = surface.node_by_testid("w3d-dec-box").unwrap()
+  let node = surface.nodes.get(hid).unwrap()
+  let outer_host = node.outer_shadow_layer.unwrap()
+  let outer_sub0 = node.outer_shadow_sublayers[0]
+  let outline_l = node.outline_layer.unwrap()
+  let top_edge = node.border_layers.unwrap()[0].unwrap()
+  assert_eq(node.last_frame.w, 160.0)
+  assert_eq(node.last_frame.h, 80.0)
+
+  session.begin_batch()
+  session.set_class(
+    box_id, "w-[240px] h-[100px] rounded-lg border-t-2 border-blue-500 shadow-lg outline-2 outline-red-500 bg-white",
+  )
+  session.end_batch()
+
+  assert_eq(node.last_frame.w, 240.0)
+  assert_eq(node.last_frame.h, 100.0)
+  assert_true(physical_equal(node.outer_shadow_layer.unwrap(), outer_host))
+  assert_true(physical_equal(node.outer_shadow_sublayers[0], outer_sub0))
+  assert_true(physical_equal(node.outline_layer.unwrap(), outline_l))
+  assert_true(physical_equal(node.border_layers.unwrap()[0].unwrap(), top_edge))
+
+  session.dispose()
+  surface.close()
+}
+
+///|
+test "Wave3D APPKIT-W3D-02: in_live_resize defers off-screen scroll child frame until flush" {
+  let win = make_vibrant_window(
+    title="Wave3D Live Resize Defer",
+    width=400.0,
+    height=320.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+
+  session.begin_batch()
+  let scroll_id = session.create_node(Scroll)
+  session.set_prop(scroll_id, TestId("w3d-scroll"))
+  session.set_class(scroll_id, "w-[320px] h-[240px] flex flex-col")
+
+  let near_id = session.create_node(VStack)
+  session.set_prop(near_id, TestId("w3d-near"))
+  session.set_class(near_id, "w-[200px] h-[40px] shrink-0 bg-white")
+
+  let spacer_id = session.create_node(VStack)
+  session.set_class(spacer_id, "w-[200px] h-[900px] shrink-0")
+
+  let far_id = session.create_node(VStack)
+  session.set_prop(far_id, TestId("w3d-far"))
+  session.set_class(far_id, "w-[200px] h-[60px] shrink-0 bg-white")
+
+  session.insert_before(session.root_node().id, scroll_id)
+  session.insert_before(scroll_id, near_id)
+  session.insert_before(scroll_id, spacer_id)
+  session.insert_before(scroll_id, far_id)
+  session.end_batch()
+
+  let near_node = surface.nodes
+    .get(surface.node_by_testid("w3d-near").unwrap())
+    .unwrap()
+  let far_node = surface.nodes
+    .get(surface.node_by_testid("w3d-far").unwrap())
+    .unwrap()
+  assert_eq(near_node.last_frame.w, 200.0)
+  assert_eq(far_node.last_frame.w, 200.0)
+  assert_true(far_node.last_frame.y >= 900.0)
+
+  surface.in_live_resize = true
+  session.begin_batch()
+  session.set_class(near_id, "w-[260px] h-[40px] shrink-0 bg-white")
+  session.set_class(far_id, "w-[260px] h-[60px] shrink-0 bg-white")
+  session.end_batch()
+
+  assert_eq(near_node.last_frame.w, 260.0)
+  assert_false(near_node.has_deferred_frame)
+  assert_true(far_node.has_deferred_frame)
+  assert_eq(far_node.last_frame.w, 200.0)
+
+  surface.in_live_resize = false
+  surface.flush_deferred_frames()
+  assert_false(far_node.has_deferred_frame)
+  assert_eq(far_node.last_frame.w, 260.0)
+
+  session.dispose()
+  surface.close()
+}

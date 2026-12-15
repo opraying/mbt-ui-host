@@ -802,6 +802,7 @@ fn all_ca_corners() -> @Objc2Runtime.Bitflags[@QuartzCore.CACornerMask] {
 ///|
 fn clear_appkit_inset_shadow(node : AppKitNode) -> Unit {
   node.shadow_sig = None
+  clear_cached_shadow_layers(node)
   if node.inset_shadow_layer is None &&
     node.outer_shadow_layer is None &&
     node.shadow_bg_cover_layer is None {
@@ -828,6 +829,7 @@ fn clear_appkit_inset_shadow(node : AppKitNode) -> Unit {
 
 ///|
 fn clear_appkit_outline(node : AppKitNode) -> Unit {
+  node.outline_style_sig = None
   match node.outline_layer {
     Some(l) => {
       @QuartzCore.CATransaction::without_actions(fn() {
@@ -868,13 +870,13 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
     Some(parent_layer) if o.is_visible() && fw > 0.0 && fh > 0.0 => {
       let scale = node_effective_scale(node, target)
       @QuartzCore.CATransaction::without_actions(fn() {
-        let sl = match node.outline_layer {
+        let (sl, recreated) = match node.outline_layer {
           Some(existing) => {
             if existing.as_calayer().superlayer() != Some(parent_layer) {
               parent_layer.add_sublayer(existing.as_calayer())
             }
             existing.as_calayer().set_contents_scale(scale)
-            existing
+            (existing, false)
           }
           None => {
             let l = @QuartzCore.CAShapeLayer::layer()
@@ -882,16 +884,20 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
             l.as_calayer().set_z_position(2.0)
             parent_layer.add_sublayer(l.as_calayer())
             node.outline_layer = Some(l)
-            l
+            (l, true)
           }
         }
         sl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-        sl.set_fill_color(None)
-        sl.set_line_width(o.width)
-        match rgba_u32_to_cgcolor(o.color) {
-          Some(cg_col) =>
-            cg_col.with_raw(fn(raw) { sl.set_stroke_color(Some(raw)) })
-          None => ()
+        let next_sig : (Double, UInt32) = (o.width, o.color)
+        if recreated || node.outline_style_sig != Some(next_sig) {
+          sl.set_fill_color(None)
+          sl.set_line_width(o.width)
+          match rgba_u32_to_cgcolor(o.color) {
+            Some(cg_col) =>
+              cg_col.with_raw(fn(raw) { sl.set_stroke_color(Some(raw)) })
+            None => ()
+          }
+          node.outline_style_sig = Some(next_sig)
         }
         let eff_rad = clamp_appkit_corner_radius(node.corner_radius, fw, fh)
         let outset = o.offset + o.width * 0.5
@@ -1063,6 +1069,9 @@ fn clear_appkit_border_layers(node : AppKitNode) -> Unit {
     }
     None => ()
   }
+  for i in 0..<4 {
+    node.border_edge_colors[i] = 0U
+  }
   clear_appkit_dashed_border(node)
   node.border_sides_spec = None
 }
@@ -1201,6 +1210,7 @@ fn sync_appkit_dashed_border(
 fn sync_appkit_border_edge(
   parent_layer : @QuartzCore.CALayer,
   slots : FixedArray[@QuartzCore.CALayer?],
+  edge_colors : FixedArray[UInt32],
   idx : Int32,
   width : Double,
   color_u32 : UInt32,
@@ -1212,6 +1222,7 @@ fn sync_appkit_border_edge(
 ) -> Unit {
   let visible = width > 0.0 && (color_u32 & 0xFFU) > 0U
   if !visible {
+    edge_colors[idx] = 0U
     match slots[idx] {
       Some(old) => {
         old.remove_from_superlayer()
@@ -1221,13 +1232,13 @@ fn sync_appkit_border_edge(
     }
     return
   }
-  let edge = match slots[idx] {
+  let (edge, recreated) = match slots[idx] {
     Some(existing) => {
       if existing.superlayer() != Some(parent_layer) {
         parent_layer.add_sublayer(existing)
       }
       existing.set_contents_scale(scale)
-      existing
+      (existing, false)
     }
     None => {
       let l = @QuartzCore.CALayer::layer()
@@ -1235,11 +1246,14 @@ fn sync_appkit_border_edge(
       l.set_z_position(1.0)
       parent_layer.add_sublayer(l)
       slots[idx] = Some(l)
-      l
+      (l, true)
     }
   }
   edge.set_frame_rect(x, y, w.max(0.0), h.max(0.0))
-  set_layer_bg_u32(edge, color_u32)
+  if recreated || edge_colors[idx] != color_u32 {
+    set_layer_bg_u32(edge, color_u32)
+    edge_colors[idx] = color_u32
+  }
 }
 
 ///|
@@ -1285,6 +1299,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
     sync_appkit_border_edge(
       parent_layer,
       slots,
+      node.border_edge_colors,
       0,
       bs.top_width,
       bs.top_color,
@@ -1297,6 +1312,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
     sync_appkit_border_edge(
       parent_layer,
       slots,
+      node.border_edge_colors,
       1,
       bs.right_width,
       bs.right_color,
@@ -1310,6 +1326,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
     sync_appkit_border_edge(
       parent_layer,
       slots,
+      node.border_edge_colors,
       2,
       bs.bottom_width,
       bs.bottom_color,
@@ -1322,6 +1339,7 @@ fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
     sync_appkit_border_edge(
       parent_layer,
       slots,
+      node.border_edge_colors,
       3,
       bs.left_width,
       bs.left_color,
