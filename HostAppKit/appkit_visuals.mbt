@@ -8,6 +8,34 @@ fn surface_target_view(node : AppKitNode) -> @AppKit.NSView {
 }
 
 ///|
+fn node_ensure_layer(node : AppKitNode) -> @QuartzCore.CALayer? {
+  match node.cached_layer {
+    Some(l) => Some(l)
+    None => {
+      let l = surface_target_view(node).ensure_layer()
+      if l is Some(_) {
+        node.cached_layer = l
+      }
+      l
+    }
+  }
+}
+
+///|
+fn node_cached_layer(node : AppKitNode) -> @QuartzCore.CALayer? {
+  match node.cached_layer {
+    Some(l) => Some(l)
+    None => {
+      let l = surface_target_view(node).layer()
+      if l is Some(_) {
+        node.cached_layer = l
+      }
+      l
+    }
+  }
+}
+
+///|
 fn configure_decoration_layer(
   layer : @QuartzCore.CALayer,
   scale : Double,
@@ -17,19 +45,11 @@ fn configure_decoration_layer(
 }
 
 ///|
-fn node_effective_scale(node : AppKitNode, target : @AppKit.NSView) -> Double {
-  match target.window() {
-    Some(win) => {
-      let s = win.backing_scale_factor()
-      if s > 0.0 {
-        s
-      } else if node.backing_scale > 0.0 {
-        node.backing_scale
-      } else {
-        2.0
-      }
-    }
-    None => if node.backing_scale > 0.0 { node.backing_scale } else { 2.0 }
+fn node_effective_scale(node : AppKitNode, _target : @AppKit.NSView) -> Double {
+  if node.backing_scale > 0.0 {
+    node.backing_scale
+  } else {
+    2.0
   }
 }
 
@@ -304,23 +324,95 @@ fn node_should_clip_bounds(node : AppKitNode) -> Bool {
 }
 
 ///|
+
+///|
+let cached_ca_corner_continuous : Ref[@Foundation.NSString?] = { val: None, }
+
+///|
+let cached_ca_corner_circular : Ref[@Foundation.NSString?] = { val: None, }
+
+///|
+let cached_ca_fill_rule_even_odd : Ref[@Foundation.NSString?] = { val: None, }
+
+///|
+fn get_ca_corner_curve_ns(continuous : Bool) -> @Foundation.NSString? {
+  if continuous {
+    match cached_ca_corner_continuous.val {
+      Some(s) => Some(s)
+      None =>
+        match @QuartzCore.k_ca_corner_curve_continuous() {
+          Some(raw) => {
+            let ns = @Foundation.NSString::of(raw)
+            cached_ca_corner_continuous.val = Some(ns)
+            Some(ns)
+          }
+          None => None
+        }
+    }
+  } else {
+    match cached_ca_corner_circular.val {
+      Some(s) => Some(s)
+      None =>
+        match @QuartzCore.k_ca_corner_curve_circular() {
+          Some(raw) => {
+            let ns = @Foundation.NSString::of(raw)
+            cached_ca_corner_circular.val = Some(ns)
+            Some(ns)
+          }
+          None => None
+        }
+    }
+  }
+}
+
+///|
+fn get_ca_fill_rule_even_odd_ns() -> @Foundation.NSString {
+  match cached_ca_fill_rule_even_odd.val {
+    Some(s) => s
+    None => {
+      let ns = @Foundation.NSString::of(
+        @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
+      )
+      cached_ca_fill_rule_even_odd.val = Some(ns)
+      ns
+    }
+  }
+}
+
+///|
 fn apply_appkit_corner_curve(
   layer : @QuartzCore.CALayer,
   curve : @TailwindTokens.CornerCurve,
+  fw? : Double,
+  fh? : Double,
+  eff_rad? : Double,
 ) -> Unit {
   // A continuous (squircle) corner needs ~1.528x its radius of straight edge on each
   // side. Pills and near-pills (`rounded-full`, large radii on short boxes) cannot
   // provide that and CoreAnimation flattens them into a lozenge, so they stay
   // circular — exactly the capsule CSS draws.
-  let b = layer.bounds()
-  let short_side = b.size.width.min(b.size.height)
-  let fits_continuous = short_side <= 0.0 ||
-    layer.corner_radius() * 3.056 <= short_side
-  let curve_name = match curve {
-    Continuous if fits_continuous => @QuartzCore.k_ca_corner_curve_continuous()
-    _ => @QuartzCore.k_ca_corner_curve_circular()
+  let fits_continuous = match curve {
+    Continuous => {
+      let short_side = match (fw, fh) {
+        (Some(w), Some(h)) => w.min(h)
+        _ => {
+          let b = layer.bounds()
+          b.size.width.min(b.size.height)
+        }
+      }
+      if short_side <= 0.0 {
+        true
+      } else {
+        let r = match eff_rad {
+          Some(er) => er
+          None => layer.corner_radius()
+        }
+        r * 3.056 <= short_side
+      }
+    }
+    _ => false
   }
-  match curve_name {
+  match get_ca_corner_curve_ns(fits_continuous) {
     Some(name) => layer.set_corner_curve(name)
     None => ()
   }
@@ -347,7 +439,13 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
       match cc.layer() {
         Some(cc_layer) => {
           cc_layer.set_masked_corners(node.corner_mask)
-          apply_appkit_corner_curve(cc_layer, node.corner_curve)
+          apply_appkit_corner_curve(
+            cc_layer,
+            node.corner_curve,
+            fw=fw.max(0.0),
+            fh=fh.max(0.0),
+            eff_rad=eff,
+          )
         }
         None => ()
       }
@@ -362,7 +460,13 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
           match cv.layer() {
             Some(cl) => {
               cl.set_masked_corners(node.corner_mask)
-              apply_appkit_corner_curve(cl, node.corner_curve)
+              apply_appkit_corner_curve(
+                cl,
+                node.corner_curve,
+                fw~,
+                fh~,
+                eff_rad=eff,
+              )
             }
             None => ()
           }
@@ -380,7 +484,13 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
           match iv_v.layer() {
             Some(il) => {
               il.set_masked_corners(node.corner_mask)
-              apply_appkit_corner_curve(il, node.corner_curve)
+              apply_appkit_corner_curve(
+                il,
+                node.corner_curve,
+                fw~,
+                fh~,
+                eff_rad=eff,
+              )
             }
             None => ()
           }
@@ -418,7 +528,13 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
           match iv_v.layer() {
             Some(il) => {
               il.set_masked_corners(node.corner_mask)
-              apply_appkit_corner_curve(il, node.corner_curve)
+              apply_appkit_corner_curve(
+                il,
+                node.corner_curve,
+                fw~,
+                fh~,
+                eff_rad=eff,
+              )
             }
             None => ()
           }
@@ -426,15 +542,15 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
         None => ()
       }
     }
-    if eff > 0.0 || clips || target.layer() is Some(_) {
+    if eff > 0.0 || clips || node_cached_layer(node) is Some(_) {
       target.set_corner_radius(eff, masks_to_bounds=clips)
     }
     target.set_clips_to_bounds(clips)
   }
-  match target.layer() {
+  match node_cached_layer(node) {
     Some(layer) => {
       layer.set_masked_corners(node.corner_mask)
-      apply_appkit_corner_curve(layer, node.corner_curve)
+      apply_appkit_corner_curve(layer, node.corner_curve, fw~, fh~, eff_rad=eff)
     }
     None => ()
   }
@@ -444,7 +560,13 @@ fn sync_appkit_clipping_and_corners(node : AppKitNode) -> Unit {
       match bv.layer() {
         Some(layer) => {
           layer.set_masked_corners(node.corner_mask)
-          apply_appkit_corner_curve(layer, node.corner_curve)
+          apply_appkit_corner_curve(
+            layer,
+            node.corner_curve,
+            fw~,
+            fh~,
+            eff_rad=eff,
+          )
         }
         None => ()
       }
@@ -571,13 +693,77 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
 }
 
 ///|
+
+///|
+let nscolor_rgba_cache : Map[UInt32, @AppKit.NSColor] = Map([])
+
+///|
+let cgcolor_rgba_cache : Map[
+  UInt32,
+  @Objc2Runtime.CFRetained[@CoreGraphics.CGColor],
+] = Map([])
+
+///|
 fn rgba_to_nscolor(c : @TailwindTokens.RgbaColor) -> @AppKit.NSColor {
-  @AppKit.NSColor::color_with_srgb_red(
-    c.r().to_double() / 255.0,
-    green=c.g().to_double() / 255.0,
-    blue=c.b().to_double() / 255.0,
-    alpha=c.a().to_double() / 255.0,
-  )
+  let u = c.to_u32()
+  match nscolor_rgba_cache.get(u) {
+    Some(cached) => cached
+    None => {
+      if nscolor_rgba_cache.length() >= 512 {
+        nscolor_rgba_cache.clear()
+      }
+      let built = @AppKit.NSColor::color_with_srgb_red(
+        c.r().to_double() / 255.0,
+        green=c.g().to_double() / 255.0,
+        blue=c.b().to_double() / 255.0,
+        alpha=c.a().to_double() / 255.0,
+      )
+      nscolor_rgba_cache[u] = built
+      built
+    }
+  }
+}
+
+///|
+fn rgba_u32_to_cgcolor(
+  u : UInt32,
+) -> @Objc2Runtime.CFRetained[@CoreGraphics.CGColor]? {
+  match cgcolor_rgba_cache.get(u) {
+    Some(cached) => Some(cached)
+    None => {
+      if cgcolor_rgba_cache.length() >= 512 {
+        cgcolor_rgba_cache.clear()
+      }
+      let c = @TailwindTokens.RgbaColor::from_u32(u)
+      let built = @CoreGraphics.cg_color_srgb(
+        c.r().to_double() / 255.0,
+        c.g().to_double() / 255.0,
+        c.b().to_double() / 255.0,
+        c.a().to_double() / 255.0,
+      )
+      match built {
+        Some(col) => cgcolor_rgba_cache[u] = col
+        None => ()
+      }
+      built
+    }
+  }
+}
+
+///|
+fn set_layer_bg_u32(layer : @QuartzCore.CALayer, u : UInt32) -> Unit {
+  match rgba_u32_to_cgcolor(u) {
+    Some(c) => c.with_raw(fn(raw) { layer.set_background_color(Some(raw)) })
+    None => ()
+  }
+}
+
+///|
+fn set_node_bg_u32(node : AppKitNode, u : UInt32) -> Unit {
+  match node_ensure_layer(node) {
+    Some(layer) => set_layer_bg_u32(layer, u)
+    None => ()
+  }
 }
 
 ///|
@@ -678,7 +864,7 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
   }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
-  match target.ensure_layer() {
+  match node_ensure_layer(node) {
     Some(parent_layer) if o.is_visible() && fw > 0.0 && fh > 0.0 => {
       let scale = node_effective_scale(node, target)
       @QuartzCore.CATransaction::without_actions(fn() {
@@ -702,14 +888,7 @@ fn sync_appkit_outline(node : AppKitNode) -> Unit {
         sl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
         sl.set_fill_color(None)
         sl.set_line_width(o.width)
-        let c = @TailwindTokens.RgbaColor::from_u32(o.color)
-        match
-          @CoreGraphics.cg_color_srgb(
-            c.r().to_double() / 255.0,
-            c.g().to_double() / 255.0,
-            c.b().to_double() / 255.0,
-            c.a().to_double() / 255.0,
-          ) {
+        match rgba_u32_to_cgcolor(o.color) {
           Some(cg_col) =>
             cg_col.with_raw(fn(raw) { sl.set_stroke_color(Some(raw)) })
           None => ()
@@ -746,7 +925,7 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
   }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
-  match target.ensure_layer() {
+  match node_ensure_layer(node) {
     Some(parent_layer) if fw > 0.0 && fh > 0.0 =>
       match g.to_linear() {
         Some(lin) if lin.stops.length() >= 2 => {
@@ -774,7 +953,13 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
             gl_layer.set_frame_rect(0.0, 0.0, fw, fh)
             gl_layer.set_corner_radius(eff_rad)
             gl_layer.set_masks_to_bounds(eff_rad > 0.0)
-            apply_appkit_corner_curve(gl_layer, node.corner_curve)
+            apply_appkit_corner_curve(
+              gl_layer,
+              node.corner_curve,
+              fw~,
+              fh~,
+              eff_rad~,
+            )
             let colors : Array[(Double, Double, Double, Double)] = []
             let locs : Array[Double] = []
             for st in lin.stops {
@@ -946,14 +1131,7 @@ fn sync_appkit_dashed_border(
     sl.as_calayer().set_frame_rect(0.0, 0.0, w, h)
     sl.set_fill_color(None)
     sl.set_line_width(lw)
-    let c = @TailwindTokens.RgbaColor::from_u32(color)
-    match
-      @CoreGraphics.cg_color_srgb(
-        c.r().to_double() / 255.0,
-        c.g().to_double() / 255.0,
-        c.b().to_double() / 255.0,
-        c.a().to_double() / 255.0,
-      ) {
+    match rgba_u32_to_cgcolor(color) {
       Some(cg_col) =>
         cg_col.with_raw(fn(raw) { sl.set_stroke_color(Some(raw)) })
       None => ()
@@ -1060,21 +1238,15 @@ fn sync_appkit_border_edge(
       l
     }
   }
-  let c = @TailwindTokens.RgbaColor::from_u32(color_u32)
   edge.set_frame_rect(x, y, w.max(0.0), h.max(0.0))
-  edge.set_background_rgba(
-    c.r().to_double() / 255.0,
-    c.g().to_double() / 255.0,
-    c.b().to_double() / 255.0,
-    c.a().to_double() / 255.0,
-  )
+  set_layer_bg_u32(edge, color_u32)
 }
 
 ///|
 fn sync_appkit_border_layers(node : AppKitNode) -> Unit {
   guard node.border_sides_spec is Some(bs) else { return }
   let target = surface_target_view(node)
-  guard target.ensure_layer() is Some(parent_layer) else { return }
+  guard node_ensure_layer(node) is Some(parent_layer) else { return }
   let scale = node_effective_scale(node, target)
   if bs.style is (Dashed | Dotted) {
     let (w, h) = if node.kind == Popover {
@@ -1404,6 +1576,11 @@ fn AppKitSurface::apply_visuals_on_node(
           })
         None => ()
       }
+      if visuals.view.hidden {
+        self.release_subtree_layer_contents(node)
+      } else {
+        self.mark_subtree_needs_display(node)
+      }
     }
   }
   if full || !(patch.opacity is Keep) {
@@ -1548,16 +1725,9 @@ fn AppKitSurface::apply_visuals_on_node(
           node.scroll_view is None {
           ()
         } else {
-          let br = bg.r().to_double() / 255.0
-          let bg_g = bg.g().to_double() / 255.0
-          let bb = bg.b().to_double() / 255.0
-          let ba = bg.a().to_double() / 255.0
           node.bg_alpha = bg.a()
           node.bg_rgba = bg_u32
-          node.bg_r = br
-          node.bg_g = bg_g
-          node.bg_b = bb
-          target.set_background_rgba(br, bg_g, bb, ba)
+          set_node_bg_u32(node, bg_u32)
           // NSScrollView owns its layer's fill: a plain layer background is
           // dropped, so `bg-*` on a scroll container goes through the scroll
           // view's own background (painted behind the clip view, padding included).
@@ -1649,7 +1819,14 @@ fn AppKitSurface::apply_visuals_on_node(
             }
             bv.set_corner_radius(eff_rad)
             match bv.layer() {
-              Some(layer) => apply_appkit_corner_curve(layer, node.corner_curve)
+              Some(layer) =>
+                apply_appkit_corner_curve(
+                  layer,
+                  node.corner_curve,
+                  fw=node_layout_size(node).0,
+                  fh=node_layout_size(node).1,
+                  eff_rad~,
+                )
               None => ()
             }
             insert_backdrop_behind(target, bv)
@@ -1727,13 +1904,16 @@ fn AppKitSurface::apply_visuals_on_node(
       if (full || !(patch.text_color is Keep)) && has_text_ctl {
         let has_text_col = visuals.text.color_explicit ||
           visuals.text.color.a() > 0
-        let text_col = if has_text_col {
-          rgba_to_nscolor(visuals.text.color)
+        let (text_col, text_col_key) = if has_text_col {
+          (
+            rgba_to_nscolor(visuals.text.color),
+            visuals.text.color.to_u32().to_int64(),
+          )
         } else {
-          resolve_color(node.color)
+          (resolve_color(node.color), color_token_key(node.color))
         }
         if appkit_node_is_label(node) {
-          appkit_label_set_color(node, text_col)
+          appkit_label_set_color(node, text_col, color_key=text_col_key)
         } else {
           match node.field {
             Some(tf) => tf.set_text_color(Some(text_col))
@@ -1781,25 +1961,26 @@ fn AppKitSurface::apply_visuals_on_node(
         layout_text_child(node, node.last_frame.w, node.last_frame.h)
       }
       if node.kind == Label || node.kind == Paragraph {
-        let text_dirty = font_dirty ||
-          !(patch.text_color is Keep) ||
+        let metrics_dirty = font_dirty ||
           !(patch.text_align is Keep) ||
           !(patch.line_height is Keep) ||
           !(patch.letter_spacing is Keep) ||
           !(patch.max_lines is Keep) ||
           !(patch.text_decoration is Keep) ||
-          !(patch.text_transform is Keep) ||
+          !(patch.text_transform is Keep)
+        let paint_dirty = !(patch.text_color is Keep) ||
           !(patch.text_shadows is Keep)
-        if text_dirty {
+        if metrics_dirty || paint_dirty {
           node.text_transform = visuals.text.text_transform
           node.text_shadows = visuals.text.text_shadows
           node.text_line_height = visuals.text.line_height
           node.text_letter_spacing = visuals.text.letter_spacing
           node.text_max_lines = visuals.text.max_lines
           node.text_decoration = visuals.text.text_decoration
-          sync_label_text(node)
-          if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-            layout_text_child(node, node.last_frame.w, node.last_frame.h)
+          if metrics_dirty {
+            sync_label_text(node)
+          } else {
+            sync_label_text_paint_only(node)
           }
         }
       } else if node.kind == TextField || node.kind == SearchField {
@@ -1864,7 +2045,7 @@ fn AppKitSurface::apply_visuals_on_node(
         node.corner_mask = all_ca_corners()
         sync_appkit_clipping_and_corners(node)
         @QuartzCore.CATransaction::without_actions(fn() {
-          match target.layer() {
+          match node_cached_layer(node) {
             Some(layer) => {
               layer.set_shadow_opacity(0.0)
               layer.set_shadow_path(None)
@@ -1975,13 +2156,11 @@ fn AppKitSurface::apply_visuals_on_node(
               if sys.font_size > 0.0 {
                 appkit_label_set_font(node, sys_font, sys_font_key)
               }
-              appkit_label_set_color(
-                node,
-                match sys.text_color {
-                  Some(tc) => rgba_to_nscolor(tc)
-                  None => @AppKit.NSColor::label_color()
-                },
-              )
+              let (tc, tc_key) = match sys.text_color {
+                Some(tc) => (rgba_to_nscolor(tc), tc.to_u32().to_int64())
+                None => (@AppKit.NSColor::label_color(), -2L)
+              }
+              appkit_label_set_color(node, tc, color_key=tc_key)
               sync_label_text(node)
             }
             match node.field {

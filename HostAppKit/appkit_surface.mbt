@@ -20,6 +20,7 @@ priv struct AppKitNode {
   id : Int32
   kind : @UiHostCore.NativeKind
   view : @AppKit.NSView
+  mut cached_layer : @QuartzCore.CALayer?
   content_view : @AppKit.NSView
   mut scroll_view : @AppKit.NSScrollView?
   mut clip_view : @AppKit.NSClipView?
@@ -88,9 +89,6 @@ priv struct AppKitNode {
   mut shadow_bg_cover_layer : @QuartzCore.CALayer?
   mut bg_alpha : Int32
   mut bg_rgba : UInt32
-  mut bg_r : Double
-  mut bg_g : Double
-  mut bg_b : Double
   mut bg_opaque : Bool
   mut shadow_ver : Int32
   mut shadow_sig : (Double, Double, Double, Bool, Int32, Double)?
@@ -169,6 +167,7 @@ priv struct AppKitNode {
   mut label_font : @AppKit.NSFont?
   mut font_key : AppKitFontKey
   mut label_color : @AppKit.NSColor?
+  mut label_color_key : Int64
   mut label_align : @AppKit.NSTextAlignment
   mut label_attr : @Foundation.NSAttributedString?
   mut label_dirty : Bool
@@ -283,6 +282,7 @@ fn make_base_node(
     id,
     kind,
     view,
+    cached_layer: None,
     content_view: content_view.unwrap_or(view),
     scroll_view: None,
     clip_view: None,
@@ -355,9 +355,6 @@ fn make_base_node(
     shadow_bg_cover_layer: None,
     bg_alpha: 0,
     bg_rgba: 0U,
-    bg_r: 0.0,
-    bg_g: 0.0,
-    bg_b: 0.0,
     bg_opaque: false,
     shadow_ver: 0,
     shadow_sig: None,
@@ -427,6 +424,7 @@ fn make_base_node(
     label_font: None,
     font_key: default_appkit_font_key(),
     label_color: None,
+    label_color_key: -1L,
     label_align: @AppKit.NSTextAlignment::left(),
     label_attr: None,
     label_dirty: false,
@@ -453,6 +451,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   }
   content.set_wants_layer(true)
   let root_view = make_flipped_container_view()
+  root_view.set_translates_autoresizing_mask_into_constraints(true)
   content.add_subview(root_view)
   root_view.set_wants_layer(true)
   root_view.fill_superview()
@@ -960,24 +959,10 @@ pub fn AppKitSurface::is_occluded(self : AppKitSurface) -> Bool {
 /// Return the surface's current backing scale factor (`window.backing_scale_factor()`,
 /// defaulting to `2.0` when headless or offscreen/unknown).
 fn AppKitSurface::backing_scale(self : AppKitSurface) -> Double {
-  match self.window {
-    Some(win) => {
-      let s = win.backing_scale_factor()
-      if s > 0.0 {
-        self.backing_scale_val = s
-        s
-      } else if self.backing_scale_val > 0.0 {
-        self.backing_scale_val
-      } else {
-        2.0
-      }
-    }
-    None =>
-      if self.backing_scale_val > 0.0 {
-        self.backing_scale_val
-      } else {
-        2.0
-      }
+  if self.backing_scale_val > 0.0 {
+    self.backing_scale_val
+  } else {
+    2.0
   }
 }
 
@@ -987,6 +972,15 @@ fn AppKitSurface::backing_scale(self : AppKitSurface) -> Double {
 fn AppKitSurface::sync_backing_scale(self : AppKitSurface) -> Unit {
   if self.closed {
     return
+  }
+  match self.window {
+    Some(win) => {
+      let raw = win.backing_scale_factor()
+      if raw > 0.0 {
+        self.backing_scale_val = raw
+      }
+    }
+    None => ()
   }
   let scale = self.backing_scale()
   @QuartzCore.CATransaction::without_actions(fn() {
@@ -1461,26 +1455,28 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
   if self.closed {
     return
   }
-  flush_pending_label_syncs()
-  self.flush_pending_attaches()
-  self.flush_pending_scrolls()
-  self.flush_dirty_ax_buttons()
-  if self.key_view_loop_dirty {
-    self.rebuild_key_view_loop()
-  }
-  // Open any popovers requested open after layout_popover_subpass has sized them.
-  if self.has_pending_popovers {
-    let mut still_pending = false
-    for _, node in self.nodes {
-      if node.kind == Popover && node.want_open {
-        self.try_open_popover(node)
-        if node.want_open {
-          still_pending = true
+  @QuartzCore.CATransaction::without_actions(fn() {
+    flush_pending_label_syncs()
+    self.flush_pending_attaches()
+    self.flush_pending_scrolls()
+    self.flush_dirty_ax_buttons()
+    if self.key_view_loop_dirty {
+      self.rebuild_key_view_loop()
+    }
+    // Open any popovers requested open after layout_popover_subpass has sized them.
+    if self.has_pending_popovers {
+      let mut still_pending = false
+      for _, node in self.nodes {
+        if node.kind == Popover && node.want_open {
+          self.try_open_popover(node)
+          if node.want_open {
+            still_pending = true
+          }
         }
       }
+      self.has_pending_popovers = still_pending
     }
-    self.has_pending_popovers = still_pending
-  }
+  })
 }
 
 ///|

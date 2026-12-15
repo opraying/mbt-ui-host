@@ -28,7 +28,11 @@ fn refresh_text_style(node : AppKitNode) -> Unit {
       resolve_font(node.text_role, node.font_size, node.font_weight),
       key,
     )
-    appkit_label_set_color(node, resolve_color(node.color))
+    appkit_label_set_color(
+      node,
+      resolve_color(node.color),
+      color_key=color_token_key(node.color),
+    )
     sync_label_text(node)
     if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
       layout_text_child(node, node.last_frame.w, node.last_frame.h)
@@ -557,9 +561,6 @@ fn AppKitSurface::set_prop_on_node(
         if node.label_text != txt {
           node.label_text = txt
           sync_label_text(node)
-          if node.last_frame.w > 0.0 || node.last_frame.h > 0.0 {
-            layout_text_child(node, node.last_frame.w, node.last_frame.h)
-          }
           if node.parent_id > 0 {
             self.mark_ancestor_row_button_ax_dirty(node_id)
           }

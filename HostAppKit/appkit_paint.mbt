@@ -92,7 +92,7 @@ fn apply_paint_layer_chrome(
   layer.set_frame_rect(0.0, top, fw, fh)
   layer.set_corner_radius(eff_rad)
   layer.set_masks_to_bounds(eff_rad > 0.0)
-  apply_appkit_corner_curve(layer, node.corner_curve)
+  apply_appkit_corner_curve(layer, node.corner_curve, fw~, fh~, eff_rad~)
   match paint_blend_filter(blend) {
     Some(name) =>
       layer.set_compositing_filter(

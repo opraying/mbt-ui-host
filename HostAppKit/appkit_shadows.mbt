@@ -185,7 +185,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
   }
   let target = surface_target_view(node)
   let (fw, fh) = node_layout_size(node)
-  guard target.ensure_layer() is Some(layer) else {
+  guard node_ensure_layer(node) is Some(layer) else {
     clear_appkit_inset_shadow(node)
     return
   }
@@ -206,9 +206,15 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
       match node.shadow_bg_cover_layer {
         Some(cov) =>
           @QuartzCore.CATransaction::without_actions(fn() {
-            cov.set_background_rgba(node.bg_r, node.bg_g, node.bg_b, 1.0)
+            set_layer_bg_u32(cov, node.bg_rgba | 0xFFU)
             cov.set_masked_corners(node.corner_mask)
-            apply_appkit_corner_curve(cov, node.corner_curve)
+            apply_appkit_corner_curve(
+              cov,
+              node.corner_curve,
+              fw~,
+              fh~,
+              eff_rad~,
+            )
             cov.set_hidden(target.is_hidden())
           })
         None => ()
@@ -260,8 +266,8 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         cov.set_frame_rect(0.0, 0.0, fw, fh)
         cov.set_corner_radius(eff_rad)
         cov.set_masked_corners(node.corner_mask)
-        apply_appkit_corner_curve(cov, node.corner_curve)
-        cov.set_background_rgba(node.bg_r, node.bg_g, node.bg_b, 1.0)
+        apply_appkit_corner_curve(cov, node.corner_curve, fw~, fh~, eff_rad~)
+        set_layer_bg_u32(cov, node.bg_rgba | 0xFFU)
       } else {
         clear_appkit_shadow_bg_cover(node)
         let mut margin = 8.0
@@ -273,9 +279,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         let mask = @QuartzCore.CAShapeLayer::layer()
         configure_decoration_layer(mask.as_calayer(), scale)
         mask.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-        mask.set_fill_rule(
-          @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
-        )
+        mask.set_fill_rule(get_ca_fill_rule_even_odd_ns())
         match
           knockout_cg_path(
             @CoreFoundation.CGRect::new(
@@ -327,13 +331,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
           configure_decoration_layer(fl.as_calayer(), scale)
           fl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
           solid.with_raw(fn(raw) { fl.set_path(Some(raw)) })
-          match
-            @CoreGraphics.cg_color_srgb(
-              c.r().to_double() / 255.0,
-              c.g().to_double() / 255.0,
-              c.b().to_double() / 255.0,
-              c.a().to_double() / 255.0,
-            ) {
+          match rgba_u32_to_cgcolor(s.color) {
             Some(col) => col.with_raw(fn(raw) { fl.set_fill_color(Some(raw)) })
             None => ()
           }
@@ -372,7 +370,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
       host.set_frame_rect(0.0, 0.0, fw, fh)
       host.set_corner_radius(eff_rad)
       host.set_masks_to_bounds(true)
-      apply_appkit_corner_curve(host, node.corner_curve)
+      apply_appkit_corner_curve(host, node.corner_curve, fw~, fh~, eff_rad~)
       let n = node.shadows_spec.length()
       for i in 0..<n {
         let s = node.shadows_spec[n - 1 - i]
@@ -406,9 +404,7 @@ fn sync_appkit_shadows(node : AppKitNode) -> Unit {
         let sl = @QuartzCore.CAShapeLayer::layer()
         configure_decoration_layer(sl.as_calayer(), scale)
         sl.as_calayer().set_frame_rect(0.0, 0.0, fw, fh)
-        sl.set_fill_rule(
-          @QuartzCore.k_ca_fill_rule_even_odd().unwrap_or("even-odd"),
-        )
+        sl.set_fill_rule(get_ca_fill_rule_even_odd_ns())
         path.with_raw(fn(raw) { sl.set_path(Some(raw)) })
         sl
         .as_calayer()

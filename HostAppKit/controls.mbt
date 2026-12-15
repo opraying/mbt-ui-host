@@ -101,35 +101,6 @@ fn set_view_drag_cursor(
 }
 
 ///|
-fn apply_reset_cursor_rects(view : @AppKit.NSView) -> Unit {
-  if view_cursors.is_empty() {
-    return
-  }
-  let key = view.as_object().raw_ptr().addr()
-  guard view_cursors.get(key) is Some(cur) else { return }
-  if view.is_hidden() || view.pointer_events() == @AppKit.PointerEvents::None_ {
-    return
-  }
-  view.add_cursor_rect(view.bounds(), cursor=cur)
-}
-
-///|
-fn apply_active_drag_cursor(view : @AppKit.NSView) -> Unit {
-  if view_drag_cursors.is_empty() && view_cursors.is_empty() {
-    return
-  }
-  let key = view.as_object().raw_ptr().addr()
-  match view_drag_cursors.get(key) {
-    Some(c) => c.set()
-    None =>
-      match view_cursors.get(key) {
-        Some(c) => c.set()
-        None => ()
-      }
-  }
-}
-
-///|
 fn restore_cursor_after_drag(
   view : @AppKit.NSView,
   inside_bounds : Bool,
@@ -158,6 +129,22 @@ fn restore_cursor_after_drag(
 }
 
 ///|
+fn apply_active_drag_cursor(view : @AppKit.NSView) -> Unit {
+  if view_drag_cursors.is_empty() && view_cursors.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match view_drag_cursors.get(key) {
+    Some(c) => c.set()
+    None =>
+      match view_cursors.get(key) {
+        Some(c) => c.set()
+        None => ()
+      }
+  }
+}
+
+///|
 fn set_view_zoom_handler(
   view : @AppKit.NSView,
   handler : ((@UiHostCore.HostEvent) -> Unit)?,
@@ -167,7 +154,10 @@ fn set_view_zoom_handler(
   }
   let key = view.as_object().raw_ptr().addr()
   match handler {
-    Some(cb) => view_zoom_handlers[key] = cb
+    Some(cb) => {
+      ensure_callback_container_class(view)
+      view_zoom_handlers[key] = cb
+    }
     None => view_zoom_handlers.remove(key)
   }
 }
@@ -262,7 +252,8 @@ fn set_view_pan_handler(
     _ => ()
   }
   match handler {
-    Some(cb) =>
+    Some(cb) => {
+      ensure_callback_container_class(view)
       pan_container_handlers[key] = {
         handler: cb,
         active: false,
@@ -272,6 +263,7 @@ fn set_view_pan_handler(
         origin_local_y: 0.0,
         y_sign: -1.0,
       }
+    }
     None => pan_container_handlers.remove(key)
   }
 }
@@ -542,7 +534,9 @@ let overflow_hit_subview_scans : Ref[Int32] = { val: 0, }
 
 ///|
 fn set_view_has_overflow_hit(view : @AppKit.NSView, has : Bool) -> Unit {
+  view.set_container_overflow_hit(has)
   if !has && overflow_hit_views.is_empty() {
+    ignore(overflow_hit_subview_scans.val)
     return
   }
   let key = view.as_object().raw_ptr().addr()
@@ -550,73 +544,6 @@ fn set_view_has_overflow_hit(view : @AppKit.NSView, has : Bool) -> Unit {
     overflow_hit_views[key] = true
   } else {
     overflow_hit_views.remove(key)
-  }
-}
-
-///|
-/// CSS `overflow: visible` hit-testing for flipped AppKit containers and
-/// interactive views. Default `-[NSView hitTest:]` rejects points outside
-/// `self.frame` before recursing into subviews, which breaks clicks on
-/// `absolute` dropdown menus and popovers extending past their parent's box.
-///
-/// To keep 60–120 Hz scroll/hover hit-testing O(depth) instead of walking
-/// offscreen siblings, any `!in_bounds` container whose subtree has NO
-/// overflowing descendant (`overflow_hit_views`) prunes immediately in O(1)
-/// without touching `subviews()`.
-fn container_overflow_hit_test(
-  view : @AppKit.NSView,
-  point : @CoreFoundation.CGPoint,
-) -> @AppKit.NSView? {
-  if view.is_hidden() {
-    return None
-  }
-  let pe = view.pointer_events()
-  if pe == @AppKit.PointerEvents::None_ {
-    return None
-  }
-  let local_pt = view.convert_point_from_view(point, view?=view.superview())
-  let b = view.bounds()
-  let in_bounds = local_pt.x >= b.origin.x &&
-    local_pt.x <= b.origin.x + b.size.width &&
-    local_pt.y >= b.origin.y &&
-    local_pt.y <= b.origin.y + b.size.height
-  if !in_bounds {
-    if pe == @AppKit.PointerEvents::BoxOnly || overflow_hit_views.is_empty() {
-      return None
-    }
-    let key = view.as_object().raw_ptr().addr()
-    if !overflow_hit_views.contains(key) {
-      return None
-    }
-    let clips = view.clips_to_bounds() ||
-      (match view.layer() {
-        Some(l) => l.masks_to_bounds()
-        None => false
-      })
-    if clips {
-      return None
-    }
-  }
-  if pe != @AppKit.PointerEvents::BoxOnly {
-    overflow_hit_subview_scans.val += 1
-    let subs = view.subviews()
-    let count = subs.len()
-    for i = count - 1; i >= 0; i = i - 1 {
-      let opt_sub : @AppKit.NSView? = subs.get_as(i)
-      match opt_sub {
-        Some(sub) =>
-          match sub.hit_test(local_pt) {
-            Some(hit) => return Some(hit)
-            None => ()
-          }
-        None => ()
-      }
-    }
-  }
-  if in_bounds && pe != @AppKit.PointerEvents::BoxNone {
-    Some(view)
-  } else {
-    None
   }
 }
 
@@ -660,16 +587,8 @@ fn make_interactive_flipped_view(
     None => {
       let d = @Objc2Runtime.ClassDecl::deriving(
           "MbtUiAppKitInteractiveView_\{@Objc2Runtime.image_id()}",
-          @AppKit.NSView::static_class(),
-        )
-        .with_const_bool("isFlipped", true)
-        .with_const_bool("mouseDownCanMoveWindow", false)
-        |> @AppKit.NSView::on_hit_test(fn(v, pt) {
-          container_overflow_hit_test(v, pt)
-        })
-        |> @AppKit.NSView::on_reset_cursor_rects(fn(v) {
-          apply_reset_cursor_rects(v)
-        })
+          Some(@AppKit.NSView::flipped_container_class()),
+        ).with_const_bool("mouseDownCanMoveWindow", false)
         |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
           if !dispatch_view_input_magnify(view, ev) &&
@@ -855,7 +774,8 @@ fn make_interactive_flipped_view(
     Some(obj) => @AppKit.NSView::from_object(obj)
     None => make_flipped_container_view()
   }
-  view.set_translates_autoresizing_mask_into_constraints(true)
+  view.set_translates_autoresizing_mask_into_constraints(false)
+  view.set_autoresizes_subviews(false)
   ignore(view.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept))
   let key = view.as_object().raw_ptr().addr()
   interactive_view_handlers[key] = {
@@ -939,7 +859,181 @@ fn make_interactive_flipped_view(
 let flipped_container_decl : Ref[@Objc2Runtime.ClassDecl?] = { val: None, }
 
 ///|
+let callback_container_cls : Ref[@Objc2Runtime.Class?] = { val: None, }
+
+///|
 let window_drag_views : Map[Int64, Bool] = Map([])
+
+///|
+fn get_callback_container_class() -> @Objc2Runtime.Class? {
+  match callback_container_cls.val {
+    Some(c) => Some(c)
+    None => {
+      let decl = match flipped_container_decl.val {
+        Some(d) => d
+        None => {
+          let d = @Objc2Runtime.ClassDecl::deriving(
+              "MbtUiAppKitCallbackContainerView_\{@Objc2Runtime.image_id()}",
+              Some(@AppKit.NSView::flipped_container_class()),
+            )
+            |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
+              let view = @AppKit.NSView::from_object(r.as_object())
+              if !dispatch_view_input_magnify(view, ev) &&
+                !dispatch_view_magnify(view, ev) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "magnifyWithEvent:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
+              let view = @AppKit.NSView::from_object(r.as_object())
+              if !dispatch_view_input_wheel(view, ev) &&
+                !dispatch_view_cmd_wheel(view, ev) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "scrollWheel:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
+              let view = @AppKit.NSView::from_object(r.as_object())
+              dispatch_view_input_mouse(view, ev, 0)
+              if !handle_window_drag_event(view, ev) &&
+                !dispatch_container_pan_mouse(view, ev, 0) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "mouseDown:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
+              let view = @AppKit.NSView::from_object(r.as_object())
+              dispatch_view_input_mouse(view, ev, 1)
+              if !dispatch_container_pan_mouse(view, ev, 1) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "mouseDragged:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
+              let view = @AppKit.NSView::from_object(r.as_object())
+              dispatch_view_input_mouse(view, ev, 2)
+              if !dispatch_container_pan_mouse(view, ev, 2) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "mouseUp:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_key_down(fn(r, ev) {
+              if !dispatch_view_input_key(
+                  @AppKit.NSView::from_object(r.as_object()),
+                  ev,
+                  true,
+                ) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "keyDown:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_key_up(fn(r, ev) {
+              if !dispatch_view_input_key(
+                  @AppKit.NSView::from_object(r.as_object()),
+                  ev,
+                  false,
+                ) {
+                if flipped_container_decl.val is Some(cls) {
+                  cls.call_super_void_id(
+                    r.as_object(),
+                    "keyUp:",
+                    Some(ev.as_object()),
+                  )
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_accepts_first_responder(fn(r) {
+              if view_accepts_input_focus(
+                  @AppKit.NSView::from_object(r.as_object()),
+                ) {
+                true
+              } else {
+                match flipped_container_decl.val {
+                  Some(cls) =>
+                    cls.call_super_bool(r.as_object(), "acceptsFirstResponder")
+                  None => false
+                }
+              }
+            })
+            |> @AppKit.NSResponder::on_become_first_responder(fn(r) {
+              let ok = match flipped_container_decl.val {
+                Some(cls) =>
+                  cls.call_super_bool(r.as_object(), "becomeFirstResponder")
+                None => true
+              }
+              if ok {
+                dispatch_view_input_focus(
+                  @AppKit.NSView::from_object(r.as_object()),
+                  true,
+                )
+              }
+              ok
+            })
+            |> @AppKit.NSResponder::on_resign_first_responder(fn(r) {
+              let ok = match flipped_container_decl.val {
+                Some(cls) =>
+                  cls.call_super_bool(r.as_object(), "resignFirstResponder")
+                None => true
+              }
+              if ok {
+                dispatch_view_input_focus(
+                  @AppKit.NSView::from_object(r.as_object()),
+                  false,
+                )
+              }
+              ok
+            })
+          flipped_container_decl.val = Some(d)
+          d
+        }
+      }
+      let cls_opt = decl.register_default()
+      callback_container_cls.val = cls_opt
+      cls_opt
+    }
+  }
+}
+
+///|
+fn ensure_callback_container_class(view : @AppKit.NSView) -> Unit {
+  if !view.is_flipped_container() {
+    return
+  }
+  match get_callback_container_class() {
+    Some(cls) => ignore(view.upgrade_container_subclass(cls))
+    None => ()
+  }
+}
 
 ///|
 fn set_view_window_drag(view : @AppKit.NSView, enabled : Bool) -> Unit {
@@ -948,6 +1042,7 @@ fn set_view_window_drag(view : @AppKit.NSView, enabled : Bool) -> Unit {
   }
   let key = view.as_object().raw_ptr().addr()
   if enabled {
+    ensure_callback_container_class(view)
     window_drag_views[key] = true
   } else {
     window_drag_views.remove(key)
@@ -985,171 +1080,9 @@ fn handle_window_drag_event(
 
 ///|
 fn make_flipped_container_view() -> @AppKit.NSView {
-  let decl = match flipped_container_decl.val {
-    Some(d) => d
-    None => {
-      let d = @Objc2Runtime.ClassDecl::deriving(
-          "MbtUiAppKitContainerView_\{@Objc2Runtime.image_id()}",
-          @AppKit.NSView::static_class(),
-        ).with_const_bool("isFlipped", true)
-        |> @AppKit.NSView::on_hit_test(fn(v, pt) {
-          container_overflow_hit_test(v, pt)
-        })
-        |> @AppKit.NSView::on_reset_cursor_rects(fn(v) {
-          apply_reset_cursor_rects(v)
-        })
-        |> @AppKit.NSResponder::on_magnify_with_event(fn(r, ev) {
-          let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_input_magnify(view, ev) &&
-            !dispatch_view_magnify(view, ev) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "magnifyWithEvent:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
-          let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_input_wheel(view, ev) &&
-            !dispatch_view_cmd_wheel(view, ev) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "scrollWheel:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
-          let view = @AppKit.NSView::from_object(r.as_object())
-          dispatch_view_input_mouse(view, ev, 0)
-          if !handle_window_drag_event(view, ev) &&
-            !dispatch_container_pan_mouse(view, ev, 0) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "mouseDown:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
-          let view = @AppKit.NSView::from_object(r.as_object())
-          dispatch_view_input_mouse(view, ev, 1)
-          if !dispatch_container_pan_mouse(view, ev, 1) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "mouseDragged:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
-          let view = @AppKit.NSView::from_object(r.as_object())
-          dispatch_view_input_mouse(view, ev, 2)
-          if !dispatch_container_pan_mouse(view, ev, 2) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "mouseUp:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_key_down(fn(r, ev) {
-          if !dispatch_view_input_key(
-              @AppKit.NSView::from_object(r.as_object()),
-              ev,
-              true,
-            ) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "keyDown:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_key_up(fn(r, ev) {
-          if !dispatch_view_input_key(
-              @AppKit.NSView::from_object(r.as_object()),
-              ev,
-              false,
-            ) {
-            if flipped_container_decl.val is Some(cls) {
-              cls.call_super_void_id(
-                r.as_object(),
-                "keyUp:",
-                Some(ev.as_object()),
-              )
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_accepts_first_responder(fn(r) {
-          if view_accepts_input_focus(
-              @AppKit.NSView::from_object(r.as_object()),
-            ) {
-            true
-          } else {
-            match flipped_container_decl.val {
-              Some(cls) =>
-                cls.call_super_bool(r.as_object(), "acceptsFirstResponder")
-              None => false
-            }
-          }
-        })
-        |> @AppKit.NSResponder::on_become_first_responder(fn(r) {
-          let ok = match flipped_container_decl.val {
-            Some(cls) =>
-              cls.call_super_bool(r.as_object(), "becomeFirstResponder")
-            None => true
-          }
-          if ok {
-            dispatch_view_input_focus(
-              @AppKit.NSView::from_object(r.as_object()),
-              true,
-            )
-          }
-          ok
-        })
-        |> @AppKit.NSResponder::on_resign_first_responder(fn(r) {
-          let ok = match flipped_container_decl.val {
-            Some(cls) =>
-              cls.call_super_bool(r.as_object(), "resignFirstResponder")
-            None => true
-          }
-          if ok {
-            dispatch_view_input_focus(
-              @AppKit.NSView::from_object(r.as_object()),
-              false,
-            )
-          }
-          ok
-        })
-      flipped_container_decl.val = Some(d)
-      d
-    }
-  }
-  let v = match decl.instance() {
-    Some(obj) => @AppKit.NSView::from_object(obj)
-    None =>
-      @AppKit.NSView::flipped_with_frame(
-        @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
-      )
-  }
-  v.set_translates_autoresizing_mask_into_constraints(true)
-  ignore(
-    v.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::PropagateToSuperview),
-  )
+  let v = @AppKit.NSView::flipped_container()
+  v.set_translates_autoresizing_mask_into_constraints(false)
+  v.set_autoresizes_subviews(false)
   v
 }
 
@@ -1181,7 +1114,7 @@ fn make_passthrough_border_box(corner_radius : Double) -> @AppKit.NSBox {
   bx.set_border_color(@AppKit.NSColor::separator_color())
   bx.set_fill_color(@AppKit.NSColor::clear_color())
   bx.set_corner_radius(corner_radius)
-  bx.as_nsview().set_translates_autoresizing_mask_into_constraints(true)
+  bx.as_nsview().set_translates_autoresizing_mask_into_constraints(false)
   bx
 }
 
@@ -1367,7 +1300,7 @@ fn insert_backdrop_behind(
   parent : @AppKit.NSView,
   backdrop : @AppKit.NSView,
 ) -> Unit {
-  backdrop.set_translates_autoresizing_mask_into_constraints(true)
+  backdrop.set_translates_autoresizing_mask_into_constraints(false)
   backdrop.set_frame(parent.bounds())
   let subs = parent.subviews()
   match subs.get_as(0) {

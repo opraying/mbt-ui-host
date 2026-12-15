@@ -174,9 +174,10 @@ fn AppKitSurface::create_node(
   let id = self.next_node_id.val
   self.next_node_id.val = id + 1
   let backing_scale = self.backing_scale()
+  let kind = kind.native_fallback_kind()
 
   let node : AppKitNode = match kind {
-    Root | VStack | HStack | ZStack | Grid => {
+    Root | VStack | HStack | ZStack | Grid | Form | Landmark(_) => {
       let v = make_flipped_container_view()
       make_base_node(id, kind, v, backing_scale~)
     }
@@ -365,16 +366,16 @@ fn AppKitSurface::create_node(
       base.button_variant = "plain"
       base
     }
-    Label => {
+    Label | Heading(_) => {
       // Display-only text view: the node's own view draws the string. A
       // selectable label swaps in an NSTextField (`upgrade_label_to_field`).
       let v = @AppKit.NSView::static_text()
-      v.set_translates_autoresizing_mask_into_constraints(true)
+      v.set_translates_autoresizing_mask_into_constraints(false)
       make_base_node(id, kind, v, backing_scale~)
     }
     Paragraph => {
       let v = @AppKit.NSView::static_text()
-      v.set_translates_autoresizing_mask_into_constraints(true)
+      v.set_translates_autoresizing_mask_into_constraints(false)
       let base = make_base_node(id, kind, v, backing_scale~)
       base.wrap_mode = Wrap
       base
@@ -402,7 +403,7 @@ fn AppKitSurface::create_node(
       base.button = Some(btn)
       base
     }
-    RowButton => {
+    RowButton | Link => {
       // One pointer-interactive view, no NSButton: mouse-down / mouse-up drive
       // PressIn / PressOut / Press + Pointer* (for PanRecognizer), so `active:`,
       // `PressedSurface`, `PressedOpacity`, and pan gestures all follow the mouse.
@@ -836,6 +837,7 @@ fn AppKitSurface::detach_node_inner(
   focusable_view(node).set_next_key_view(None)
   self.key_view_loop_dirty = true
   node.view.remove_from_superview()
+  self.release_subtree_layer_contents(node)
 }
 
 ///|
@@ -901,6 +903,7 @@ fn AppKitSurface::attach_child_view_to_parent(
   if check_wants_layer && !host.wants_layer() {
     host.set_wants_layer(true)
   }
+  self.mark_subtree_needs_display(child)
 }
 
 ///|
@@ -1185,7 +1188,7 @@ fn AppKitSurface::should_recycle(
   if !node.children.is_empty() {
     return false
   }
-  match kind {
+  match kind.native_fallback_kind() {
     VStack | HStack | ZStack | Grid | RowButton | Button | Spacer | Divider =>
       true
     // Static-text labels recycle cleanly; labels upgraded to selectable
@@ -1195,6 +1198,77 @@ fn AppKitSurface::should_recycle(
     // Custom, Image, Slider, Switch, Checkbox, Segmented, MenuButton, etc.).
     _ => false
   }
+}
+
+///|
+fn is_releasable_backing_kind(kind : @UiHostCore.NativeKind) -> Bool {
+  match kind {
+    Label | Paragraph | VStack | HStack | ZStack | Grid | RowButton | Spacer =>
+      true
+    _ => false
+  }
+}
+
+///|
+fn release_node_layer_contents(node : AppKitNode) -> Unit {
+  if !is_releasable_backing_kind(node.kind) {
+    return
+  }
+  if (node.kind == Label || node.kind == Paragraph) && node.field is Some(_) {
+    return
+  }
+  let layer_opt = match node.cached_layer {
+    Some(l) => Some(l)
+    None => surface_target_view(node).layer()
+  }
+  match layer_opt {
+    Some(l) => l.set_contents(None)
+    None => ()
+  }
+  match node.clip_container {
+    Some(cc) =>
+      match cc.layer() {
+        Some(cl) => cl.set_contents(None)
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
+fn AppKitSurface::release_subtree_layer_contents(
+  self : AppKitSurface,
+  root : AppKitNode,
+) -> Unit {
+  fn walk(node : AppKitNode) -> Unit {
+    release_node_layer_contents(node)
+    for cid in node.children {
+      match self.nodes.get(cid) {
+        Some(ch) => walk(ch)
+        None => ()
+      }
+    }
+  }
+  @QuartzCore.CATransaction::without_actions(fn() { walk(root) })
+}
+
+///|
+fn AppKitSurface::mark_subtree_needs_display(
+  self : AppKitSurface,
+  root : AppKitNode,
+) -> Unit {
+  fn walk(node : AppKitNode) -> Unit {
+    if (node.kind == Label || node.kind == Paragraph) && node.field is None {
+      node.view.set_needs_display(true)
+    }
+    for cid in node.children {
+      match self.nodes.get(cid) {
+        Some(ch) => walk(ch)
+        None => ()
+      }
+    }
+  }
+  walk(root)
 }
 
 ///|
@@ -1293,7 +1367,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.aria_selected = ""
   node.derived_ax_label = ""
   node.ax_dirty = false
-  match kind {
+  match kind.native_fallback_kind() {
     RowButton | Button =>
       ignore(
         node.view.set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
@@ -1313,13 +1387,16 @@ fn AppKitSurface::prepare_for_recycle(
   node.view.set_hidden(false)
   node.view.set_alpha_value(1.0)
   node.view.set_clips_to_bounds(false)
-  match node.view.layer() {
+  match node_cached_layer(node) {
     Some(layer) =>
       @QuartzCore.CATransaction::without_actions(fn() {
+        if is_releasable_backing_kind(node.kind) && node.field is None {
+          layer.set_contents(None)
+        }
         layer.set_background_color(None)
         layer.set_corner_radius(0.0)
         layer.set_masked_corners(all_ca_corners())
-        apply_appkit_corner_curve(layer, Circular)
+        apply_appkit_corner_curve(layer, Circular, fw=0.0, fh=0.0, eff_rad=0.0)
         layer.set_masks_to_bounds(false)
         layer.set_border_width(0.0)
         layer.set_border_color(None)
@@ -1332,6 +1409,7 @@ fn AppKitSurface::prepare_for_recycle(
       })
     None => ()
   }
+  node.cached_layer = None
   node.view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0))
   node.surface_token = None
   node.pressed_surface = None
@@ -1365,9 +1443,6 @@ fn AppKitSurface::prepare_for_recycle(
   node.shadows_spec = []
   node.bg_alpha = 0
   node.bg_rgba = 0U
-  node.bg_r = 0.0
-  node.bg_g = 0.0
-  node.bg_b = 0.0
   node.bg_opaque = false
   node.shadow_ver = 0
   node.shadow_sig = None
@@ -1404,6 +1479,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.label_font = None
   node.font_key = default_appkit_font_key()
   node.label_color = None
+  node.label_color_key = -1L
   node.label_align = @AppKit.NSTextAlignment::left()
   node.label_attr = None
   node.label_dirty = false

@@ -132,8 +132,40 @@ let paragraph_style_cache : Map[
 ] = Map([])
 
 ///|
+let cached_ns_number_one : Ref[@Foundation.NSObject?] = { val: None, }
+
+///|
+fn get_ns_number_one() -> @Foundation.NSObject {
+  match cached_ns_number_one.val {
+    Some(v) => v
+    None => {
+      let v = @Foundation.NSNumber::number_with_integer(1L).as_nsobject()
+      cached_ns_number_one.val = Some(v)
+      v
+    }
+  }
+}
+
+///|
+fn color_token_key(color : @UiHostCore.ColorToken) -> Int64 {
+  match color {
+    Primary => -2L
+    Secondary => -3L
+    Tertiary => -4L
+    Accent => -5L
+    Blue => -6L
+    Green => -7L
+    Orange => -8L
+    Teal => -9L
+    Purple => -10L
+    Pink => -11L
+    Danger => -12L
+  }
+}
+
+///|
 let plain_label_attrs_cache : Map[
-  (AppKitFontKey, Int32, Bool, Int64, Int64, Int32),
+  (AppKitFontKey, Int32, Bool, Int64, Int64, Int32, Int64),
   @Foundation.NSDictionary,
 ] = Map([])
 
@@ -212,8 +244,13 @@ fn appkit_label_set_font(
 }
 
 ///|
-fn appkit_label_set_color(node : AppKitNode, color : @AppKit.NSColor) -> Unit {
+fn appkit_label_set_color(
+  node : AppKitNode,
+  color : @AppKit.NSColor,
+  color_key~ : Int64 = -999L,
+) -> Unit {
   node.label_color = Some(color)
+  node.label_color_key = color_key
   match node.field {
     Some(tf) => tf.set_text_color(Some(color))
     None => ()
@@ -247,6 +284,19 @@ fn sync_label_text(node : AppKitNode) -> Unit {
   }
   node.label_measures.clear()
   node.text_raw_baseline = None
+  if !node.label_dirty {
+    node.label_dirty = true
+    pending_label_syncs.push(node)
+  }
+}
+
+///|
+/// Mark the label's attributed string stale after a paint-only change (colour
+/// or text-shadow) without invalidating memoized text measurements or baseline.
+fn sync_label_text_paint_only(node : AppKitNode) -> Unit {
+  if !appkit_node_is_label(node) {
+    return
+  }
   if !node.label_dirty {
     node.label_dirty = true
     pending_label_syncs.push(node)
@@ -288,7 +338,6 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
   let single = appkit_label_single_line(node)
   let lh = appkit_effective_line_height(node, font)
   node.text_eff_line_height = lh
-  node.label_measures.clear()
   let align_code = text_align_code(node.label_align)
   let ps = get_cached_paragraph_style(node.label_align, align_code, single, lh)
   let ak = get_attr_keys()
@@ -335,11 +384,11 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
       }
       if r.decoration == 1 || r.decoration == 4 {
         rkeys.push(ak.underline)
-        rvals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+        rvals.push(get_ns_number_one())
       }
       if r.decoration == 2 || r.decoration == 4 {
         rkeys.push(ak.strikethrough)
-        rvals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
+        rvals.push(get_ns_number_one())
       }
       match r.bg_color {
         Some(bg) => {
@@ -368,118 +417,111 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
     node.label_shown = shown_buf.to_string()
     out.as_nsattributedstring()
   } else {
-    let attrs = match (node.label_color, node.text_shadows.length()) {
-      (None, 0) => {
-        let dict_key = (
-          node.font_key,
-          align_code,
-          single,
-          lh.reinterpret_as_int64(),
-          node.text_letter_spacing.reinterpret_as_int64(),
-          node.text_decoration,
-        )
-        match plain_label_attrs_cache.get(dict_key) {
-          Some(cached) => cached
-          None => {
-            if plain_label_attrs_cache.length() >= 256 {
-              plain_label_attrs_cache.clear()
-            }
-            let keys : Array[@Foundation.NSObject] = [
-              ak.font,
-              ak.paragraph_style,
-              ak.foreground_color,
-            ]
-            let vals : Array[@Foundation.NSObject] = [
-              font.as_nsobject(),
-              ps.as_nsobject(),
-              @AppKit.NSColor::label_color().as_nsobject(),
-            ]
-            if lh > 0.0 {
-              let off = (lh - appkit_font_natural_line_height(font)) / 2.0
-              if off != 0.0 {
-                keys.push(ak.baseline_offset)
-                vals.push(
-                  @Foundation.NSNumber::number_with_double(off).as_nsobject(),
-                )
-              }
-            }
-            if node.text_letter_spacing != 0.0 {
-              keys.push(ak.kern)
-              vals.push(
-                @Foundation.NSNumber::number_with_double(
-                  node.text_letter_spacing,
-                ).as_nsobject(),
-              )
-            }
-            if node.text_decoration == 1 || node.text_decoration == 4 {
-              keys.push(ak.underline)
-              vals.push(
-                @Foundation.NSNumber::number_with_integer(1L).as_nsobject(),
-              )
-            }
-            if node.text_decoration == 2 || node.text_decoration == 4 {
-              keys.push(ak.strikethrough)
-              vals.push(
-                @Foundation.NSNumber::number_with_integer(1L).as_nsobject(),
-              )
-            }
-            let built = @Foundation.NSDictionary::from_objects(keys, vals)
-            plain_label_attrs_cache[dict_key] = built
-            built
+    let attrs = if node.text_shadows.is_empty() && node.label_color_key != -999L {
+      let dict_key = (
+        node.font_key,
+        align_code,
+        single,
+        lh.reinterpret_as_int64(),
+        node.text_letter_spacing.reinterpret_as_int64(),
+        node.text_decoration,
+        node.label_color_key,
+      )
+      match plain_label_attrs_cache.get(dict_key) {
+        Some(cached) => cached
+        None => {
+          if plain_label_attrs_cache.length() >= 512 {
+            plain_label_attrs_cache.clear()
           }
-        }
-      }
-      _ => {
-        let keys : Array[@Foundation.NSObject] = [
-          ak.font,
-          ak.paragraph_style,
-          ak.foreground_color,
-        ]
-        let vals : Array[@Foundation.NSObject] = [
-          font.as_nsobject(),
-          ps.as_nsobject(),
-          (match node.label_color {
-            Some(c) => c
-            None => @AppKit.NSColor::label_color()
-          }).as_nsobject(),
-        ]
-        if lh > 0.0 {
-          // TextKit bottom-aligns glyphs inside a taller line fragment; CSS centres the
-          // content area (half-leading above and below). Shift the baseline to match.
-          let off = (lh - appkit_font_natural_line_height(font)) / 2.0
-          if off != 0.0 {
-            keys.push(ak.baseline_offset)
+          let keys : Array[@Foundation.NSObject] = [
+            ak.font,
+            ak.paragraph_style,
+            ak.foreground_color,
+          ]
+          let vals : Array[@Foundation.NSObject] = [
+            font.as_nsobject(),
+            ps.as_nsobject(),
+            (match node.label_color {
+              Some(c) => c
+              None => @AppKit.NSColor::label_color()
+            }).as_nsobject(),
+          ]
+          if lh > 0.0 {
+            let off = (lh - appkit_font_natural_line_height(font)) / 2.0
+            if off != 0.0 {
+              keys.push(ak.baseline_offset)
+              vals.push(
+                @Foundation.NSNumber::number_with_double(off).as_nsobject(),
+              )
+            }
+          }
+          if node.text_letter_spacing != 0.0 {
+            keys.push(ak.kern)
             vals.push(
-              @Foundation.NSNumber::number_with_double(off).as_nsobject(),
+              @Foundation.NSNumber::number_with_double(node.text_letter_spacing).as_nsobject(),
             )
           }
+          if node.text_decoration == 1 || node.text_decoration == 4 {
+            keys.push(ak.underline)
+            vals.push(get_ns_number_one())
+          }
+          if node.text_decoration == 2 || node.text_decoration == 4 {
+            keys.push(ak.strikethrough)
+            vals.push(get_ns_number_one())
+          }
+          let built = @Foundation.NSDictionary::from_objects(keys, vals)
+          plain_label_attrs_cache[dict_key] = built
+          built
         }
-        if node.text_letter_spacing != 0.0 {
-          keys.push(ak.kern)
-          vals.push(
-            @Foundation.NSNumber::number_with_double(node.text_letter_spacing).as_nsobject(),
-          )
-        }
-        if node.text_decoration == 1 || node.text_decoration == 4 {
-          keys.push(ak.underline)
-          vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
-        }
-        if node.text_decoration == 2 || node.text_decoration == 4 {
-          keys.push(ak.strikethrough)
-          vals.push(@Foundation.NSNumber::number_with_integer(1L).as_nsobject())
-        }
-        if node.text_shadows.length() > 0 {
-          let s = node.text_shadows[0]
-          let sh = @AppKit.NSShadow::new()
-          // NSShadow offsets are in the base (y-up) space even inside flipped views.
-          sh.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, -s.dy))
-          sh.set_shadow_blur_radius(s.blur)
-          sh.set_shadow_color(Some(rgba_to_nscolor(s.color)))
-          keys.push(ak.shadow)
-          vals.push(sh.as_nsobject())
-        }
-        @Foundation.NSDictionary::from_objects(keys, vals)
       }
+    } else {
+      let keys : Array[@Foundation.NSObject] = [
+        ak.font,
+        ak.paragraph_style,
+        ak.foreground_color,
+      ]
+      let vals : Array[@Foundation.NSObject] = [
+        font.as_nsobject(),
+        ps.as_nsobject(),
+        (match node.label_color {
+          Some(c) => c
+          None => @AppKit.NSColor::label_color()
+        }).as_nsobject(),
+      ]
+      if lh > 0.0 {
+        // TextKit bottom-aligns glyphs inside a taller line fragment; CSS centres the
+        // content area (half-leading above and below). Shift the baseline to match.
+        let off = (lh - appkit_font_natural_line_height(font)) / 2.0
+        if off != 0.0 {
+          keys.push(ak.baseline_offset)
+          vals.push(@Foundation.NSNumber::number_with_double(off).as_nsobject())
+        }
+      }
+      if node.text_letter_spacing != 0.0 {
+        keys.push(ak.kern)
+        vals.push(
+          @Foundation.NSNumber::number_with_double(node.text_letter_spacing).as_nsobject(),
+        )
+      }
+      if node.text_decoration == 1 || node.text_decoration == 4 {
+        keys.push(ak.underline)
+        vals.push(get_ns_number_one())
+      }
+      if node.text_decoration == 2 || node.text_decoration == 4 {
+        keys.push(ak.strikethrough)
+        vals.push(get_ns_number_one())
+      }
+      if node.text_shadows.length() > 0 {
+        let s = node.text_shadows[0]
+        let sh = @AppKit.NSShadow::new()
+        // NSShadow offsets are in the base (y-up) space even inside flipped views.
+        sh.set_shadow_offset(@CoreFoundation.CGSize::new(s.dx, -s.dy))
+        sh.set_shadow_blur_radius(s.blur)
+        sh.set_shadow_color(Some(rgba_to_nscolor(s.color)))
+        keys.push(ak.shadow)
+        vals.push(sh.as_nsobject())
+      }
+      @Foundation.NSDictionary::from_objects(keys, vals)
     }
     // `text-transform` rewrites only the displayed copy; `label_text` keeps the source.
     let shown = appkit_apply_text_transform(

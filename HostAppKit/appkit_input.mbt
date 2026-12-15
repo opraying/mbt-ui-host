@@ -76,6 +76,7 @@ fn set_view_input_handler(
     None => ()
   }
   guard emit is Some(cb) else { return }
+  ensure_callback_container_class(view)
   let st : ViewInputState = {
     stream: @UiHostCore.InputStream::new(cb),
     tracking: @Objc2Runtime.Subscription::empty(),

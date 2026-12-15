@@ -824,6 +824,14 @@ fn AppKitSurface::run_host_effect(
   arg : String,
 ) -> String {
   match kind {
+    "__begin_commit_tx" => {
+      @QuartzCore.CATransaction::begin_without_actions()
+      "ok"
+    }
+    "__end_commit_tx" => {
+      @QuartzCore.CATransaction::end_without_actions()
+      "ok"
+    }
     "window_title" => {
       self.set_window_title(arg)
       "ok"
