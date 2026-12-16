@@ -8,8 +8,8 @@ import {
   "opraying/motion/MotionLower",
   "opraying/objc2/QuartzCore",
   "opraying/ui-core/UiHostCore",
-  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/HostUIKit",
+  "opraying/ui-runtime/HostDriverCore",
 }
 
 // Values

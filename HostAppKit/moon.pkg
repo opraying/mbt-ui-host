@@ -5,8 +5,8 @@ import {
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-core/UiHostCore",
-  "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiHost",
+  "opraying/ui-runtime/HostDriverCore",
+  "opraying/ui-runtime/UiHost",
   "opraying/objc2/Objc2Runtime",
   "opraying/objc2/CoreFoundation",
   "opraying/objc2/CoreGraphics",
@@ -27,7 +27,7 @@ import {
 }
 
 import {
-  "opraying/ui-host/HostTesting",
+  "opraying/ui-runtime/HostTesting",
   "opraying/ui-host/HostMotionCommon",
   "opraying/ui-host/HostWebGPU",
 } for "test"

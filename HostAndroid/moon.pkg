@@ -22,11 +22,11 @@ import {
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-core/UiHostCore",
-  "opraying/ui-host/HostDriverCore",
+  "opraying/ui-runtime/HostDriverCore",
   "opraying/ui-core/UiCanvas",
   "opraying/ui-core/UiGpu",
   "opraying/ui-core/UiGpuView",
-  "opraying/ui-host/UiHost",
+  "opraying/ui-runtime/UiHost",
 }
 
 supported_targets = "native"

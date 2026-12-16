@@ -7,8 +7,8 @@ import {
   "opraying/ui-core/UiCanvas",
   "opraying/ui-core/UiGpu",
   "opraying/ui-core/UiHostCore",
-  "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiHost",
+  "opraying/ui-runtime/HostDriverCore",
+  "opraying/ui-runtime/UiHost",
   "opraying/win32/Microsoft_UI_Xaml",
   "opraying/win32/Win32Runtime",
 }
