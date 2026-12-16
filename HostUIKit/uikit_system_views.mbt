@@ -182,12 +182,7 @@ fn UIKitSurface::register_view_with_content(
   let id = self.alloc_node_id()
   self.nodes.set(
     id,
-    make_base_node(
-      id,
-      Custom("external"),
-      view,
-      content_view=content,
-    ),
+    make_base_node(id, Custom("external"), view, content_view=content),
   )
   id
 }

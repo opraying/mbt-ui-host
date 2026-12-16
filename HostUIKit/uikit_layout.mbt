@@ -230,7 +230,7 @@ fn UIKitSurface::measure_leaf(
             None => ()
           }
           if key > 0.0 {
-            let un_key = UIKitTextMeasureKey::{ ..tm_key, avail_q: -1L }
+            let un_key = UIKitTextMeasureKey::{ ..tm_key, avail_q: -1L, }
             match self.text_measure_cache_peek(un_key) {
               Some(un_hit) if key >= un_hit.0 => {
                 uikit_label_measures_store(node, -1.0, un_hit.0, un_hit.1)

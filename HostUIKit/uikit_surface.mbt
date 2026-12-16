@@ -1156,11 +1156,7 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   }
   self.window_subs.clear()
   let ids : Array[Int32] = []
-  self.nodes.each(fn(id, _) {
-    if id != 0 {
-      ids.push(id)
-    }
-  })
+  self.nodes.each(fn(id, _) { if id != 0 { ids.push(id) } })
   for id in ids {
     self.destroy_node(id)
   }

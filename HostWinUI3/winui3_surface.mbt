@@ -293,6 +293,7 @@ fn new_winui3_node(
   }
 }
 
+///|
 const WINUI3_NODE_TABLE_DENSE_CAP : Int32 = 16384
 
 ///|

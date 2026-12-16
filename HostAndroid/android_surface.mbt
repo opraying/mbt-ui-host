@@ -120,6 +120,7 @@ priv struct AndroidNode {
   mut visuals : @FabricStyle.NodeVisuals?
 }
 
+///|
 const ANDROID_NODE_TABLE_DENSE_CAP : Int32 = 16384
 
 ///|

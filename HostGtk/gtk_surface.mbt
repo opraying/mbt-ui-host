@@ -99,6 +99,7 @@ priv struct GtkNode {
   mut pres_css_provider : @Gtk.CssProvider?
 }
 
+///|
 const GTK_NODE_TABLE_DENSE_CAP : Int32 = 16384
 
 ///|

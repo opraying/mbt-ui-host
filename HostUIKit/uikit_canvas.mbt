@@ -374,9 +374,7 @@ pub fn register_canvas_view(
           CustomProp("batch", Bytes(bs)) =>
             match (st.rgba, st.batch) {
               (None, Some(prev)) if physical_equal(prev, bs) => ()
-              (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(
-                  prev,
-                ) &&
+              (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(prev) &&
                 @UiCanvas.draw_batch_is_visually_empty(bs) =>
                 st.batch = Some(bs)
               _ => {
