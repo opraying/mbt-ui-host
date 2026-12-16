@@ -33,15 +33,192 @@ pub impl Show for Easing with fn output(self, logger) {
 }
 
 ///|
-fn make_motion_spring(
+fn normalize_spring_params(
   stiffness : Double,
   damping : Double,
   mass : Double,
-) -> @MotionCore.Spring {
-  let m = if mass > 0.0 { mass } else { 1.0 }
+) -> (Double, Double, Double) {
   let k = if stiffness > 0.0 { stiffness } else { 180.0 }
   let c = if damping > 0.0 { damping } else { 0.0 }
-  @MotionCore.Spring::new(stiffness=k, damping=c, mass=m)
+  let m = if mass > 0.0 { mass } else { 1.0 }
+  (k, c, m)
+}
+
+///|
+fn spring_motion(
+  stiffness : Double,
+  damping : Double,
+  mass : Double,
+  x0 : Double,
+  v0 : Double,
+  t : Double,
+) -> (Double, Double) {
+  let w0 = (stiffness / mass).sqrt()
+  let zeta = damping / (2.0 * (stiffness * mass).sqrt())
+  if (zeta - 1.0).abs() < 1.0e-9 {
+    let b = v0 + w0 * x0
+    let e = @math.exp(-w0 * t)
+    ((x0 + b * t) * e, (b - w0 * (x0 + b * t)) * e)
+  } else if zeta < 1.0 {
+    let wd = w0 * (1.0 - zeta * zeta).sqrt()
+    let b = (v0 + zeta * w0 * x0) / wd
+    let e = @math.exp(-zeta * w0 * t)
+    let (c, s) = (@math.cos(wd * t), @math.sin(wd * t))
+    let x = e * (x0 * c + b * s)
+    (x, -zeta * w0 * x + e * (-x0 * wd * s + b * wd * c))
+  } else {
+    let root = w0 * (zeta * zeta - 1.0).sqrt()
+    let r1 = -zeta * w0 + root
+    let r2 = -zeta * w0 - root
+    let c2 = (v0 - r1 * x0) / (r2 - r1)
+    let c1 = x0 - c2
+    let (e1, e2) = (@math.exp(r1 * t), @math.exp(r2 * t))
+    (c1 * e1 + c2 * e2, r1 * c1 * e1 + r2 * c2 * e2)
+  }
+}
+
+///|
+fn spring_displacement(
+  stiffness : Double,
+  damping : Double,
+  mass : Double,
+  x0 : Double,
+  v0 : Double,
+  t : Double,
+) -> Double {
+  let w0 = (stiffness / mass).sqrt()
+  let zeta = damping / (2.0 * (stiffness * mass).sqrt())
+  if (zeta - 1.0).abs() < 1.0e-9 {
+    (x0 + (v0 + w0 * x0) * t) * @math.exp(-w0 * t)
+  } else if zeta < 1.0 {
+    let wd = w0 * (1.0 - zeta * zeta).sqrt()
+    let b = (v0 + zeta * w0 * x0) / wd
+    @math.exp(-zeta * w0 * t) * (x0 * @math.cos(wd * t) + b * @math.sin(wd * t))
+  } else {
+    let root = w0 * (zeta * zeta - 1.0).sqrt()
+    let r1 = -zeta * w0 + root
+    let r2 = -zeta * w0 - root
+    let c2 = (v0 - r1 * x0) / (r2 - r1)
+    let c1 = x0 - c2
+    c1 * @math.exp(r1 * t) + c2 * @math.exp(r2 * t)
+  }
+}
+
+///|
+fn spring_progress(
+  stiffness : Double,
+  damping : Double,
+  mass : Double,
+  t : Double,
+) -> Double {
+  1.0 + spring_displacement(stiffness, damping, mass, -1.0, 0.0, t)
+}
+
+///|
+fn spring_settle_sec(
+  stiffness : Double,
+  damping : Double,
+  mass : Double,
+  epsilon~ : Double = 1.0e-3,
+) -> Double {
+  let m = if mass > 0.0 { mass } else { 1.0 }
+  let w0 = (stiffness / m).sqrt()
+  let zeta = damping / (2.0 * (stiffness * m).sqrt())
+  if !(zeta > 0.0) || !(w0 > 0.0) {
+    return 4.0
+  }
+  let (amp, decay) = if zeta < 1.0 {
+    ((1.0 / (1.0 - zeta * zeta).sqrt()).min(10.0), zeta * w0)
+  } else {
+    let s = (zeta * zeta - 1.0).sqrt()
+    let a = if s < 0.05 { 10.0 } else { (zeta + s) / (2.0 * s) }
+    (a.min(10.0), w0 * (zeta - s))
+  }
+  (@math.ln(amp / epsilon) / decay).max(0.05).min(4.0)
+}
+
+///|
+#inline
+fn cubic_bezier(a : Double, b : Double, t : Double) -> Double {
+  let s = 1.0 - t
+  3.0 * a * s * s * t + 3.0 * b * s * t * t + t * t * t
+}
+
+///|
+#inline
+fn cubic_bezier_deriv(a : Double, b : Double, t : Double) -> Double {
+  let s = 1.0 - t
+  3.0 * a * s * s + 6.0 * (b - a) * s * t + 3.0 * (1.0 - b) * t * t
+}
+
+///|
+fn cubic_solve_x(x1 : Double, x2 : Double, p : Double) -> Double {
+  if p <= 0.0 {
+    return 0.0
+  }
+  if p >= 1.0 {
+    return 1.0
+  }
+  let mut low = 0.0
+  let mut high = 1.0
+  let mut t = p
+  for _ in 0..<6 {
+    let x = cubic_bezier(x1, x2, t)
+    let err = x - p
+    if err.abs() <= 1.0e-12 {
+      return t
+    }
+    if err < 0.0 {
+      low = t
+    } else {
+      high = t
+    }
+    let d = cubic_bezier_deriv(x1, x2, t)
+    if d.abs() < 1.0e-6 {
+      t = (low + high) * 0.5
+    } else {
+      let next = t - err / d
+      if next > low && next < high {
+        t = next
+      } else {
+        t = (low + high) * 0.5
+      }
+    }
+  }
+  for _ in 0..<34 {
+    if high - low <= 1.0e-12 {
+      break
+    }
+    let x = cubic_bezier(x1, x2, t)
+    let err = x - p
+    if err.abs() <= 1.0e-12 {
+      return t
+    }
+    if err < 0.0 {
+      low = t
+    } else {
+      high = t
+    }
+    t = (low + high) * 0.5
+  }
+  t
+}
+
+///|
+fn eval_cubic_bezier(
+  x1 : Double,
+  y1 : Double,
+  x2 : Double,
+  y2 : Double,
+  p : Double,
+) -> Double {
+  if p <= 0.0 {
+    0.0
+  } else if p >= 1.0 {
+    1.0
+  } else {
+    cubic_bezier(y1, y2, cubic_solve_x(x1, x2, p))
+  }
 }
 
 ///|
@@ -62,16 +239,15 @@ pub fn Easing::eval(self : Easing, t : Double) -> Double {
         let inv = 2.0 - 2.0 * clamped
         1.0 - inv * inv * inv * 0.5
       }
-    CubicBezier(x1, y1, x2, y2) =>
-      @MotionCore.Ease::Bezier(x1, y1, x2, y2).at(clamped)
+    CubicBezier(x1, y1, x2, y2) => eval_cubic_bezier(x1, y1, x2, y2, clamped)
     Spring(stiffness~, damping~, mass~) =>
       if clamped >= 1.0 {
         1.0
       } else if clamped <= 0.0 {
         0.0
       } else {
-        let sp = make_motion_spring(stiffness, damping, mass)
-        sp.progress(clamped * @MotionCurve.settle(sp))
+        let (k, c, m) = normalize_spring_params(stiffness, damping, mass)
+        spring_progress(k, c, m, clamped * spring_settle_sec(k, c, m))
       }
   }
 }
@@ -84,7 +260,8 @@ pub fn spring_settle_ms(
   damping~ : Double,
   mass~ : Double = 1.0,
 ) -> Double {
-  @MotionCurve.settle(make_motion_spring(stiffness, damping, mass)) * 1000.0
+  let (k, c, m) = normalize_spring_params(stiffness, damping, mass)
+  spring_settle_sec(k, c, m) * 1000.0
 }
 
 ///|
@@ -881,10 +1058,11 @@ pub fn AnimValue::step(self : AnimValue, dt_ms : Double) -> Bool {
       true
     }
     SpringRun(to~, stiffness~, damping~, mass~) => {
-      // Exact closed-form harmonic oscillator step via `@MotionCore.Spring::motion`
-      // (identical across all damping regimes and time steps).
-      let sp = @MotionCore.Spring::new(stiffness~, damping~, mass~)
-      let (next_dx, next_v) = sp.motion(
+      // Exact closed-form harmonic oscillator step (identical to MotionCore::Spring).
+      let (next_dx, next_v) = spring_motion(
+        stiffness,
+        damping,
+        mass,
         self.current - to,
         self.vel,
         dt_ms / 1000.0,
