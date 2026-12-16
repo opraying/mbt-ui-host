@@ -51,17 +51,22 @@ test "one HostCustomViewSpec + register_op_namespace works identically in native
 
   // 2) Engine GuestUi mode over the exact same UiHostSession plugin
   let ui = @UiGuest.HostGuestUi::new(session)
-  let guest_id = @UiGuest.GuestUi::create(ui, "ui:custom:probe").unwrap()
-  @UiGuest.GuestUi::listen(ui, guest_id, true).unwrap()
-  @UiGuest.GuestUi::set_prop(ui, guest_id, "batch", Bytes(payload)).unwrap()
-  @UiGuest.GuestUi::unset_prop(ui, guest_id, "batch").unwrap()
+  let guest_id = @ui_core_guest.GuestUi::create(ui, "ui:custom:probe").unwrap()
+  @ui_core_guest.GuestUi::listen(ui, guest_id, true).unwrap()
+  @ui_core_guest.GuestUi::set_prop(ui, guest_id, "batch", Bytes(payload)).unwrap()
+  @ui_core_guest.GuestUi::unset_prop(ui, guest_id, "batch").unwrap()
 
   assert_eq(
-    @UiGuest.GuestUi::run_op(ui, "echo_bytes", Some(guest_id), Bytes(payload)),
+    @ui_core_guest.GuestUi::run_op(
+      ui,
+      "echo_bytes",
+      Some(guest_id),
+      Bytes(payload),
+    ),
     Ok(@HostValue.HostRet::Bytes(payload)),
   )
   assert_eq(
-    @UiGuest.GuestUi::run_op(ui, "probe:guest", None, Str("hi")),
+    @ui_core_guest.GuestUi::run_op(ui, "probe:guest", None, Str("hi")),
     Ok(@HostValue.HostRet::Str("ns:probe:guest:Str(hi)")),
   )
 
@@ -69,7 +74,7 @@ test "one HostCustomViewSpec + register_op_namespace works identically in native
     Some(emit) => emit(Custom("ready", [Str("ok"), Num(42.0)]))
     None => fail("missing attach emitter")
   }
-  let evs = @UiGuest.GuestUi::drain_events(ui)
+  let evs = @ui_core_guest.GuestUi::drain_events(ui)
   assert_true(
     evs.any(fn(e) {
       e.node == guest_id &&

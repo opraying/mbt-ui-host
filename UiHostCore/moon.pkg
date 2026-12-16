@@ -1,6 +1,0 @@
-// Compatibility forwarding shim from `opraying/ui-core/UiHostCore` (`native+js`).
-import {
-  "opraying/ui-core/UiHostCore" @core,
-}
-
-supported_targets = "native+js"

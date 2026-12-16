@@ -13,7 +13,7 @@ fn mount() -> (@HostTesting.MockNativeHost, @UiGuest.HostGuestUi[Int32]) {
 ///|
 test "guest builds a native tree, receives events, issues commands" {
   let (mock, ui) = mount()
-  let g : &@UiGuest.GuestUi = ui
+  let g : &@ui_core_guest.GuestUi = ui
   let col = g.create("ui:vstack").unwrap()
   let btn = g.create("ui:button").unwrap()
   g.set_prop(btn, "title", Str("OK")).unwrap()
@@ -43,7 +43,7 @@ test "guest builds a native tree, receives events, issues commands" {
 ///|
 test "guest errors are structured" {
   let (_, ui) = mount()
-  let g : &@UiGuest.GuestUi = ui
+  let g : &@ui_core_guest.GuestUi = ui
   match g.create("ui:blink") {
     Err(e) => assert_eq(e.code, BadArgs)
     Ok(_) => fail("unknown kind must fail")
@@ -57,6 +57,6 @@ test "guest errors are structured" {
     Err(e) => assert_eq(e.code, BadArgs)
     Ok(_) => fail("null prop must fail")
   }
-  assert_true(@UiGuest.parse_kind("ui:custom:map") is Some(Custom("map")))
-  assert_true(@UiGuest.parse_kind("ui:custom:") is None)
+  assert_true(@ui_core_guest.parse_kind("ui:custom:map") is Some(Custom("map")))
+  assert_true(@ui_core_guest.parse_kind("ui:custom:") is None)
 }

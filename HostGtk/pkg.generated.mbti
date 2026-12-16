@@ -4,11 +4,11 @@ package "opraying/ui-host/HostGtk"
 import {
   "opraying/linux/Gtk",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-core/UiCanvas",
+  "opraying/ui-core/UiGpu",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiCanvas",
-  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values
@@ -87,8 +87,8 @@ pub fn GtkSurface::set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
 pub fn GtkSurface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn GtkSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn GtkSurface::widget_of(Self, Int32) -> @Gtk.Widget?
-pub impl @HostDriverCore.PresentationHost for GtkSurface
 pub impl @UiHostCore.NativeViewHost for GtkSurface
+pub impl @HostDriverCore.PresentationHost for GtkSurface
 
 pub struct PangoCanvasText {
   // private fields

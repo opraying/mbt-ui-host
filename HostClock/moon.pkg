@@ -1,6 +1,0 @@
-// Compatibility forwarding shim from `opraying/ui-core/HostClock` (`native+js`).
-import {
-  "opraying/ui-core/HostClock" @core_clock,
-}
-
-supported_targets = "native+js"

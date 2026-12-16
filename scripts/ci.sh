@@ -9,17 +9,10 @@ cd "${REPO_ROOT}"
 ./scripts/check-canvas-coverage.sh
 
 native_check_pkgs=(
-  UiHostCore
   UiHost
+  HostDriverCore
   UiGuest
-  UiCanvas
-  UiCanvas2D
   UiCanvasWebGPU
-  UiGpu
-  UiGpuView
-  UiVideo
-  UiWebView
-  HostClock
   HostTesting
   HostMotionCommon
   HostMotionSampler
@@ -56,22 +49,14 @@ fi
 
 echo "==> [check] js (MBT_TARGET=js)"
 MBT_TARGET=js moon check --deny-warn --target js \
-  UiHostCore UiHost UiGuest UiCanvas UiCanvas2D UiCanvasWebGPU UiGpu UiGpuView UiVideo UiWebView \
-  HostClock HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
+  UiHost HostDriverCore UiGuest UiCanvasWebGPU \
+  HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
 
-# Every package whose tests run on this machine's native target. The
-# Windows / Android hosts and their motion drivers test their pure logic
-# against stub FFI on any host; GTK needs the GTK libraries (Linux).
 native_pkgs=(
-  UiHostCore
   UiHost
+  HostDriverCore
   UiGuest
-  UiCanvas
   UiCanvasWebGPU
-  UiGpu
-  UiVideo
-  UiWebView
-  HostClock
   HostTesting
   HostMotionCommon
   HostMotionSampler
@@ -95,6 +80,6 @@ echo "==> [test] native debug"
 MBT_TARGET=macos moon test --target native "${native_pkgs[@]}"
 
 echo "==> [test] js debug"
-MBT_TARGET=js moon test --target js UiHostCore UiHost UiGuest UiCanvas UiCanvasWebGPU UiGpu HostClock HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
+MBT_TARGET=js moon test --target js UiHost HostDriverCore UiGuest UiCanvasWebGPU HostTesting HostDom HostSsr HostWebGPUDom HostMotionCommon HostMotionDom HostMotionSampler HostSegoeIcons
 
 echo "ui-host ci: PASS"

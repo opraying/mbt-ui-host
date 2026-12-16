@@ -3,14 +3,10 @@ package "opraying/ui-host/UiGuest"
 
 import {
   "opraying/host-value/HostValue",
-  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/UiHost",
 }
 
 // Values
-pub fn lower_event(Int32, @UiHostCore.HostEvent) -> @opraying/ui-core/UiGuest.GuestEvent
-
-pub fn parse_kind(String) -> @UiHostCore.NativeKind?
 
 // Errors
 
@@ -26,10 +22,5 @@ pub fn[Node] HostGuestUi::set_component_host(Self[Node], &@opraying/ui-core/UiGu
 pub impl[Node] @opraying/ui-core/UiGuest.GuestUi for HostGuestUi[Node]
 
 // Type aliases
-pub using @opraying/ui-core/UiGuest {type GuestEvent}
-
-pub using @opraying/ui-core/UiGuest {trait ComponentHost}
-
-pub using @opraying/ui-core/UiGuest {trait GuestUi}
 
 // Traits

@@ -21,11 +21,11 @@ import {
   "opraying/jni/JniRuntime",
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
-  "opraying/ui-host/UiHostCore",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiCanvas",
-  "opraying/ui-host/UiGpu",
-  "opraying/ui-host/UiGpuView",
+  "opraying/ui-core/UiCanvas",
+  "opraying/ui-core/UiGpu",
+  "opraying/ui-core/UiGpuView",
   "opraying/ui-host/UiHost",
 }
 

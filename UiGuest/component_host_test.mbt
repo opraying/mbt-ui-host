@@ -5,24 +5,29 @@ struct FakeKit {
   ui : @UiGuest.HostGuestUi[Int32]
   ids : Map[Int32, String]
   log : Array[String]
-  events : Array[@UiGuest.GuestEvent]
+  events : Array[@ui_core_guest.GuestEvent]
   args : Array[@HostValue.HostArg]
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn create(self, tag) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn create(self, tag) {
   let id = self.ui.session().create_node(VStack)
   self.ids.set(id, tag)
   Ok(id)
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn is_component(self, id) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn is_component(self, id) {
   self.ids.contains(id)
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn set_prop(self, id, key, _v) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn set_prop(
+  self,
+  id,
+  key,
+  _v,
+) {
   self.log.push("prop \{self.ids[id]} \{key}")
   if key == "open" {
     self.events.push({ node: id, name: "open_change", args: [Bool(true)], })
@@ -31,13 +36,13 @@ impl @UiGuest.ComponentHost for FakeKit with fn set_prop(self, id, key, _v) {
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn unset_prop(self, id, key) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn unset_prop(self, id, key) {
   self.log.push("unset \{self.ids[id]} \{key}")
   Ok(())
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn insert(
+impl @ui_core_guest.ComponentHost for FakeKit with fn insert(
   self,
   comp,
   child,
@@ -50,13 +55,18 @@ impl @UiGuest.ComponentHost for FakeKit with fn insert(
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn remove(self, _comp, child) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn remove(self, _comp, child) {
   self.ui.session().detach_node(child)
   Ok(())
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn command(self, id, name, arg) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn command(
+  self,
+  id,
+  name,
+  arg,
+) {
   self.log.push("cmd \{self.ids[id]} \{name}")
   self.args.push(arg)
   match (name, arg) {
@@ -67,14 +77,14 @@ impl @UiGuest.ComponentHost for FakeKit with fn command(self, id, name, arg) {
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn destroy(self, id) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn destroy(self, id) {
   self.log.push("destroy \{self.ids[id]}")
   self.ui.session().destroy_node(id)
   self.ids.remove(id)
 }
 
 ///|
-impl @UiGuest.ComponentHost for FakeKit with fn drain_events(self) {
+impl @ui_core_guest.ComponentHost for FakeKit with fn drain_events(self) {
   let out = self.events.copy()
   self.events.clear()
   out
@@ -88,7 +98,7 @@ test "component-name tags route through the ComponentHost hook" {
   )
   let kit = { ui, ids: {}, log: [], events: [], args: [], }
   ui.set_component_host(kit)
-  let g : &@UiGuest.GuestUi = ui
+  let g : &@ui_core_guest.GuestUi = ui
   let dlg = g.create("Dialog").unwrap()
   g.insert_before(g.root(), dlg, None).unwrap()
   let title = g.create("ui:label").unwrap()
@@ -109,7 +119,7 @@ test "component-name tags route through the ComponentHost hook" {
   let bare = @UiGuest.HostGuestUi::new(
     @UiHost.UiHostSession::new(mock.host_ops()),
   )
-  let b : &@UiGuest.GuestUi = bare
+  let b : &@ui_core_guest.GuestUi = bare
   match b.create("Select") {
     Err(e) => assert_eq(e.code, UnsupportedOp)
     Ok(_) => fail("component tag without host must fail")
@@ -133,7 +143,7 @@ test "ComponentHost::command receives typed args unchanged (Bytes intact)" {
   )
   let kit = { ui, ids: {}, log: [], events: [], args: [], }
   ui.set_component_host(kit)
-  let g : &@UiGuest.GuestUi = ui
+  let g : &@ui_core_guest.GuestUi = ui
   let list = g.create("List").unwrap()
   let payload = Bytes::from_array([b'\x00', b'\xFF', b'\x10', b'\x80'])
   // run_op forwards the HostArg as-is and returns the component's HostRet.
@@ -167,19 +177,22 @@ priv struct SlotTrackHost {
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn create(self, _tag) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn create(self, _tag) {
   let id = self.ui.session().create_node(VStack)
   self.comps.add(id)
   Ok(id)
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn is_component(self, id) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn is_component(
+  self,
+  id,
+) {
   self.comps.contains(id)
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn set_prop(
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn set_prop(
   _self,
   _id,
   _k,
@@ -189,12 +202,16 @@ impl @UiGuest.ComponentHost for SlotTrackHost with fn set_prop(
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn unset_prop(_self, _id, _k) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn unset_prop(
+  _self,
+  _id,
+  _k,
+) {
   Ok(())
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn insert(
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn insert(
   self,
   comp,
   child,
@@ -206,13 +223,17 @@ impl @UiGuest.ComponentHost for SlotTrackHost with fn insert(
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn remove(self, comp, child) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn remove(
+  self,
+  comp,
+  child,
+) {
   self.ops.push("remove:\{comp}:\{child}")
   Ok(())
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn command(
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn command(
   _self,
   _id,
   _name,
@@ -222,12 +243,12 @@ impl @UiGuest.ComponentHost for SlotTrackHost with fn command(
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn destroy(_self, _id) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn destroy(_self, _id) {
   ()
 }
 
 ///|
-impl @UiGuest.ComponentHost for SlotTrackHost with fn drain_events(_self) {
+impl @ui_core_guest.ComponentHost for SlotTrackHost with fn drain_events(_self) {
   []
 }
 
@@ -238,7 +259,7 @@ test "HostGuestUi syncs dynamic slot re-projection and child detach/destroy with
   let ui = @UiGuest.HostGuestUi::new(session)
   let track : SlotTrackHost = { ui, comps: Set([]), ops: [], }
   ui.set_component_host(track)
-  let g : &@UiGuest.GuestUi = ui
+  let g : &@ui_core_guest.GuestUi = ui
 
   let scanner = g.create("acme:CameraScanner").unwrap()
   let hud = g.create("ui:label").unwrap()

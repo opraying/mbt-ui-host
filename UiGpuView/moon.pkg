@@ -1,6 +1,0 @@
-// Compatibility forwarding shim from `opraying/ui-core/UiGpuView` (`native+js`).
-import {
-  "opraying/ui-core/UiGpuView" @core_gpu_view,
-}
-
-supported_targets = "native+js"

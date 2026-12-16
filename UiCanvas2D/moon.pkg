@@ -1,6 +1,0 @@
-// Compatibility forwarding shim from `opraying/ui-core/UiCanvas2D` (`native+js`).
-import {
-  "opraying/ui-core/UiCanvas2D" @core_canvas2d,
-}
-
-supported_targets = "native+js"

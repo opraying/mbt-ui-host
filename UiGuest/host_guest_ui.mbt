@@ -3,9 +3,9 @@
 /// DevTools / layout audit see the same tree a native app would produce.
 pub struct HostGuestUi[Node] {
   session : @UiHost.UiHostSession[Node]
-  priv outbox : Array[GuestEvent]
+  priv outbox : Array[@ui_core_guest.GuestEvent]
   priv listening : Set[Int32]
-  priv mut components : &ComponentHost?
+  priv mut components : &@ui_core_guest.ComponentHost?
   priv slots : Map[Int32, String]
   priv child_to_component_parent : Map[Int32, Int32]
   priv mut unsubscribe : (() -> Unit)?
@@ -30,7 +30,7 @@ pub fn[Node] HostGuestUi::new(
   self.unsubscribe = Some(
     session.add_global_event_sink(fn(id, ev) {
       if self.listening.contains(id) {
-        self.outbox.push(lower_event(id, ev))
+        self.outbox.push(@ui_core_guest.lower_event(id, ev))
       }
     }),
   )
@@ -53,7 +53,7 @@ pub fn[Node] HostGuestUi::detach_events(self : HostGuestUi[Node]) -> Unit {
 /// Route component-name tags (every non-`ui:` tag) and component instances to `host`.
 pub fn[Node] HostGuestUi::set_component_host(
   self : HostGuestUi[Node],
-  host : &ComponentHost,
+  host : &@ui_core_guest.ComponentHost,
 ) -> Unit {
   self.components = Some(host)
 }
@@ -62,7 +62,7 @@ pub fn[Node] HostGuestUi::set_component_host(
 fn[Node] HostGuestUi::component_of(
   self : HostGuestUi[Node],
   id : Int32,
-) -> &ComponentHost? {
+) -> &@ui_core_guest.ComponentHost? {
   match self.components {
     Some(c) if c.is_component(id) => Some(c)
     _ => None
@@ -89,11 +89,7 @@ fn[Node] HostGuestUi::missing(
 }
 
 ///|
-/// Re-export pure lowering helpers from `opraying/ui-core/UiGuest`.
-pub using @ui_core_guest {parse_kind, lower_event}
-
-///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn root(self) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn root(self) {
   self.session.root_node().id
 }
 
@@ -101,13 +97,16 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn root(self) {
 /// Element tags are the `ui:` vocabulary (`ui:vstack`, `ui:custom:<name>`);
 /// every other tag is a component name — bare built-in (`Dialog`) or
 /// namespaced third-party (`acme:Counter`) — and routes to the
-/// `ComponentHost`, which owns component naming and validation.
+/// `@ui_core_guest.ComponentHost`, which owns component naming and validation.
 fn is_component_tag(tag : String) -> Bool {
   !tag.has_prefix("ui:")
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn create(self, tag) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn create(
+  self,
+  tag,
+) {
   if is_component_tag(tag) {
     return match self.components {
       Some(c) => c.create(tag)
@@ -119,14 +118,14 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn create(self, tag) {
         )
     }
   }
-  match parse_kind(tag) {
+  match @ui_core_guest.parse_kind(tag) {
     Some(kind) => Ok(self.session.create_node(kind))
     None => Err(@HostValue.HostError::bad_args("create: unknown kind \{tag}"))
   }
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn set_prop(
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn set_prop(
   self,
   id,
   key,
@@ -181,7 +180,11 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn set_prop(
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn unset_prop(self, id, key) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn unset_prop(
+  self,
+  id,
+  key,
+) {
   if self.missing(id, "unset_prop") is Some(e) {
     return Err(e)
   }
@@ -208,7 +211,7 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn unset_prop(self, id, key) {
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn insert_before(
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn insert_before(
   self,
   parent,
   child,
@@ -243,7 +246,10 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn insert_before(
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn detach(self, id) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn detach(
+  self,
+  id,
+) {
   if self.missing(id, "detach") is Some(e) {
     return Err(e)
   }
@@ -262,7 +268,10 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn detach(self, id) {
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn destroy(self, id) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn destroy(
+  self,
+  id,
+) {
   if self.component_of(id) is Some(c) && self.session.get_node(id) is None {
     self.listening.remove(id)
     self.slots.remove(id)
@@ -312,7 +321,11 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn destroy(self, id) {
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn listen(self, id, on) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn listen(
+  self,
+  id,
+  on,
+) {
   if self.missing(id, "listen") is Some(e) {
     return Err(e)
   }
@@ -326,7 +339,7 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn listen(self, id, on) {
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn command(
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn command(
   self,
   name,
   target,
@@ -351,7 +364,7 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn command(
 ///|
 /// Session ops (`"ns:op"`, registered with `UiHostSession::register_op_namespace`)
 /// and node commands (`target`) with a typed argument; `Bytes` round-trips.
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn run_op(
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn run_op(
   self,
   name,
   target,
@@ -382,7 +395,9 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn run_op(
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn drain_events(self) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn drain_events(
+  self,
+) {
   match self.components {
     Some(c) => self.outbox.push_iter(c.drain_events().iter())
     None => ()
@@ -393,6 +408,6 @@ pub impl[Node] GuestUi for HostGuestUi[Node] with fn drain_events(self) {
 }
 
 ///|
-pub impl[Node] GuestUi for HostGuestUi[Node] with fn flush(self) {
+pub impl[Node] @ui_core_guest.GuestUi for HostGuestUi[Node] with fn flush(self) {
   self.session.flush()
 }

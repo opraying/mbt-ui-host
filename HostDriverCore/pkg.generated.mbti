@@ -5,7 +5,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
-  "opraying/ui-host/UiHostCore",
+  "opraying/ui-core/UiHostCore",
 }
 
 // Values
