@@ -27,6 +27,8 @@ test "web_base_css emits unified 5-layer cascade, reset, theme bridge, and Docum
 
   let app_css = @UiHostCore.web_base_css(viewport_mode=AppShell)
   assert_true(app_css.contains("height: 100dvh;"))
+  assert_true(app_css.contains("#app, .uin-root {"))
+  assert_true(app_css.contains("canvas[data-gpu-surface=\"true\"]"))
   assert_true(app_css.contains("overscroll-behavior: none;"))
   assert_true(app_css.contains("user-select: none;"))
   assert_true(app_css.contains("[data-selectable=\"true\"]"))

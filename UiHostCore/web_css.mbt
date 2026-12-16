@@ -245,11 +245,16 @@ const WEB_BASE_APPSHELL_CSS : String =
   #|  --uin-root-font-size: 13px;
   #|  --uin-root-line-height: 1.4;
   #|}
-  #|html, body, #app {
+  #|html, body {
   #|  height: 100dvh;
   #|  width: 100vw;
   #|  overflow: hidden;
   #|  overscroll-behavior: none;
+  #|}
+  #|#app, .uin-root {
+  #|  height: 100%;
+  #|  width: 100%;
+  #|  overflow: hidden;
   #|}
   #|body {
   #|  user-select: none;
@@ -379,6 +384,7 @@ const WEB_UIN_COMPONENTS_CSS : String =
   #|.uin-h6 { font-size: 0.875rem; }
   #|.uin-form { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0; }
   #|.uin-progress { accent-color: var(--uin-accent); height: 8px; border-radius: 4px; }
+  #|canvas[data-gpu-surface="true"] { display: block; width: 100%; height: 100%; }
   #|@keyframes spin { to { transform: rotate(360deg); } }
   #|@keyframes ping { 75%, 100% { transform: scale(2); opacity: 0; } }
   #|@keyframes pulse { 50% { opacity: 0.5; } }
