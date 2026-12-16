@@ -345,7 +345,15 @@ fn DomNativeSurface::set_prop(
             Some("switch" | "checkbox" | "radio") =>
               remove_attr_safe(btn, "aria-selected")
             _ =>
-              set_attr_safe(btn, "aria-selected", if b { "true" } else { "false" })
+              set_attr_safe(
+                btn,
+                "aria-selected",
+                if b {
+                  "true"
+                } else {
+                  "false"
+                },
+              )
           }
           if b {
             add_class(btn, "uin-row-button-selected")

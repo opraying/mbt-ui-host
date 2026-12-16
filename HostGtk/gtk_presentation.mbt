@@ -176,7 +176,10 @@ pub fn GtkSurface::set_presentation_interactive(
   on : Bool,
 ) -> Unit {
   match self.nodes.get(id) {
-    Some(node) => node.outer_widget().set_can_target(on)
+    Some(node) => {
+      node.pres_interactive = if on { None } else { Some(false) }
+      node.outer_widget().set_can_target(on && !node.pointer_events_none)
+    }
     None => ()
   }
 }

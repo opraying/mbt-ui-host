@@ -388,9 +388,11 @@ fn gtk_canvas_draw(
   let mut ops = 0
   match st.batch {
     Some(hdb1) =>
-      match @UiCanvas.draw_batch_decode(hdb1) {
-        Some(cmds) => ops = replay_hdb1_on_cairo(cr, cmds)
-        None => ()
+      if !@UiCanvas.draw_batch_is_visually_empty(hdb1) {
+        match @UiCanvas.draw_batch_decode(hdb1) {
+          Some(cmds) => ops = replay_hdb1_on_cairo(cr, cmds)
+          None => ()
+        }
       }
     None =>
       match st.rgba {
@@ -482,10 +484,19 @@ fn GtkSurface::make_gtk_canvas_spec(
     set_prop=fn(id, prop) {
       guard states.get(id) is Some(st) else { return }
       match prop {
-        CustomProp("batch", Bytes(bs)) => {
-          st.batch = Some(bs)
-          st.rgba = None
-        }
+        CustomProp("batch", Bytes(bs)) =>
+          match (st.rgba, st.batch) {
+            (None, Some(prev)) if physical_equal(prev, bs) => return
+            (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(prev) &&
+              @UiCanvas.draw_batch_is_visually_empty(bs) => {
+              st.batch = Some(bs)
+              return
+            }
+            _ => {
+              st.batch = Some(bs)
+              st.rgba = None
+            }
+          }
         CustomProp("rgba", Bytes(bs)) => {
           st.rgba = Some(bs)
           st.batch = None

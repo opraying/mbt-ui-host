@@ -66,6 +66,9 @@ priv struct GtkNode {
   mut node_css_provider : @Gtk.CssProvider?
   mut font_css_provider : @Gtk.CssProvider?
   mut last_visual_css : String
+  mut last_font_css : String
+  mut pointer_events_none : Bool
+  mut pres_interactive : Bool?
   mut hover_enabled : Bool
   mut pan_enabled : Bool
   mut pan_threshold : Double
@@ -348,6 +351,9 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     node_css_provider: None,
     font_css_provider: None,
     last_visual_css: "",
+    last_font_css: "",
+    pointer_events_none: false,
+    pres_interactive: None,
     hover_enabled: false,
     pan_enabled: false,
     pan_threshold: 10.0,

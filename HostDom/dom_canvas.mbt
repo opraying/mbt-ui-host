@@ -777,11 +777,18 @@ pub fn register_canvas_view(
       set_prop=fn(id, prop) {
         guard states.get(id) is Some(st) else { return }
         match prop {
-          CustomProp("batch", Bytes(bs)) => {
-            st.batch = Some(bs)
-            st.rgba = None
-            st.dirty = true
-          }
+          CustomProp("batch", Bytes(bs)) =>
+            match (st.rgba, st.batch) {
+              (None, Some(prev)) if physical_equal(prev, bs) => ()
+              (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(prev) &&
+                @UiCanvas.draw_batch_is_visually_empty(bs) =>
+                st.batch = Some(bs)
+              _ => {
+                st.batch = Some(bs)
+                st.rgba = None
+                st.dirty = true
+              }
+            }
           CustomProp("rgba", Bytes(bs)) => {
             st.rgba = Some(bs)
             st.batch = None

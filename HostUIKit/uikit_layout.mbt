@@ -417,9 +417,10 @@ fn UIKitSurface::set_frame(
   }
   if node.kind != Popover {
     if size_changed {
+      let scale = self.display_scale()
       sync_uikit_corner_radius(node, w, h)
-      sync_uikit_outline(node)
-      sync_uikit_gradient(node)
+      sync_uikit_outline(node, scale)
+      sync_uikit_gradient(node, scale)
       match node.backdrop_view {
         Some(bv) =>
           bv.as_uiview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))

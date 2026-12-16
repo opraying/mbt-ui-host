@@ -59,9 +59,13 @@ fn winui3_canvas_ops(
 ) -> (Array[D2dOp], Int32) {
   match batch {
     Some(hdb1) =>
-      match @UiCanvas.draw_batch_decode(hdb1) {
-        Some(cmds) => (plan_d2d_ops(cmds), cmds.length())
-        None => ([], 0)
+      if @UiCanvas.draw_batch_is_visually_empty(hdb1) {
+        ([], 0)
+      } else {
+        match @UiCanvas.draw_batch_decode(hdb1) {
+          Some(cmds) => (plan_d2d_ops(cmds), cmds.length())
+          None => ([], 0)
+        }
       }
     None =>
       match rgba {
@@ -358,10 +362,19 @@ fn WinUI3Surface::make_winui3_canvas_spec(
         return
       }
       match prop {
-        CustomProp("batch", Bytes(bs)) => {
-          st.batch = Some(bs)
-          st.rgba = None
-        }
+        CustomProp("batch", Bytes(bs)) =>
+          match (st.rgba, st.batch) {
+            (None, Some(prev)) if physical_equal(prev, bs) => return
+            (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(prev) &&
+              @UiCanvas.draw_batch_is_visually_empty(bs) => {
+              st.batch = Some(bs)
+              return
+            }
+            _ => {
+              st.batch = Some(bs)
+              st.rgba = None
+            }
+          }
         CustomProp("rgba", Bytes(bs)) => {
           st.rgba = Some(bs)
           st.batch = None

@@ -1146,6 +1146,16 @@ fn WinUI3Surface::apply_visuals(
   node.outer.set_opacity(node.visual_opacity) catch {
     _ => ()
   }
+  let pe_none = visuals.view.pointer_events ==
+    Some(@FabricStyle.PointerEventsMode::None_)
+  if node.pointer_events_none != pe_none {
+    node.pointer_events_none = pe_none
+    if node.pres_interactive is None {
+      node.outer.set_is_hit_test_visible(!pe_none) catch {
+        _ => ()
+      }
+    }
+  }
   // Text: size / weight for every text-bearing node, colour when explicit
   // (Styled), or the system widget colour (System chrome).
   let (font_size, font_weight, text_color) : (

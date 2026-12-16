@@ -26,6 +26,7 @@ const ANDROID_TOUCH_SLOP : Double = 8.0
 priv struct AndroidCanvasState {
   view : @AndroidView.View
   mut density : Double
+  mut last_batch : Bytes?
   mut cmds : Array[@UiCanvas.DrawBatchCmd]?
   mut rgba : Bytes?
   mut rgba_w : Int32
@@ -544,7 +545,12 @@ fn AndroidCanvasState::set_batch(
   self : AndroidCanvasState,
   bs : Bytes,
 ) -> Int32 {
-  self.cmds = @UiCanvas.draw_batch_decode(bs)
+  self.last_batch = Some(bs)
+  self.cmds = if @UiCanvas.draw_batch_is_visually_empty(bs) {
+    None
+  } else {
+    @UiCanvas.draw_batch_decode(bs)
+  }
   self.set_rgba(None)
   match self.cmds {
     Some(c) => c.length()
@@ -567,6 +573,7 @@ fn AndroidCanvasState::set_rgba(
 
 ///|
 fn AndroidCanvasState::clear_content(self : AndroidCanvasState) -> Unit {
+  self.last_batch = None
   self.cmds = None
   self.set_rgba(None)
 }
@@ -951,6 +958,7 @@ fn AndroidSurface::make_android_canvas_spec(
         let st : AndroidCanvasState = {
           view,
           density: self.density,
+          last_batch: None,
           cmds: None,
           rgba: None,
           rgba_w: 0,
@@ -993,10 +1001,30 @@ fn AndroidSurface::make_android_canvas_spec(
     },
     set_prop=fn(id, prop) {
       guard states.get(id) is Some(st) else { return }
+      match prop {
+        CustomProp("batch", Bytes(bs)) => {
+          match (st.rgba, st.last_batch) {
+            (None, Some(prev)) if physical_equal(prev, bs) => return
+            (None, Some(prev)) if @UiCanvas.draw_batch_is_visually_empty(prev) &&
+              @UiCanvas.draw_batch_is_visually_empty(bs) => {
+              st.last_batch = Some(bs)
+              st.cmds = None
+              return
+            }
+            _ => ()
+          }
+          with_jni_frame(fn() {
+            ignore(st.set_batch(bs))
+            st.invalidate()
+          })
+          return
+        }
+        _ => ()
+      }
       with_jni_frame(fn() {
         match prop {
-          CustomProp("batch", Bytes(bs)) => ignore(st.set_batch(bs))
           CustomProp("rgba", Bytes(bs)) => {
+            st.last_batch = None
             st.cmds = None
             st.set_rgba(Some(bs))
           }
@@ -1034,7 +1062,10 @@ fn AndroidSurface::make_android_canvas_spec(
       guard states.get(id) is Some(st) else { return }
       with_jni_frame(fn() {
         match key {
-          "batch" => st.cmds = None
+          "batch" => {
+            st.last_batch = None
+            st.cmds = None
+          }
           "rgba" => st.set_rgba(None)
           "rgba_width" => st.rgba_w = 0
           "rgba_height" => st.rgba_h = 0

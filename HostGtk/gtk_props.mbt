@@ -744,6 +744,7 @@ fn cleanup_gtk_node_tracked_and_css(node : GtkNode) -> Unit {
     Some(prov) => {
       @Gtk.StyleContext::remove_provider_for_display(w.display(), prov)
       node.font_css_provider = None
+      node.last_font_css = ""
     }
     None => ()
   }
@@ -852,6 +853,14 @@ fn GtkSurface::apply_visuals_to_node(
   node.model_opacity = op
   if node.pres_opacity is None {
     w.set_opacity(op)
+  }
+  let pe_none = visuals.view.pointer_events ==
+    Some(@FabricStyle.PointerEventsMode::None_)
+  if node.pointer_events_none != pe_none {
+    node.pointer_events_none = pe_none
+    if node.pres_interactive is None {
+      w.set_can_target(!pe_none)
+    }
   }
   let tr = visuals.view.transform
   if node.translate_x != tr.tx ||
@@ -996,6 +1005,10 @@ fn gtk_apply_font_size(node : GtkNode, id : Int32, size : Double) -> Unit {
   let w = node.outer_widget()
   let cls = "uin-fs-\{id}"
   let rule = if size > 0.0 { ".\{cls} { font-size: \{size}px; }" } else { "" }
+  if node.last_font_css == rule {
+    return
+  }
+  node.last_font_css = rule
   match node.font_css_provider {
     Some(prov) => prov.load_from_string(rule)
     None => {

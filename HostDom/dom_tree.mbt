@@ -4,7 +4,8 @@ fn DomNativeSurface::build_widget_for_kind(
   kind : @UiHostCore.NativeKind,
 ) -> DomWidgetKind {
   match kind {
-    Root | VStack => DContainer(create_el_with_class(self.doc, "div", "uin-vstack"))
+    Root | VStack =>
+      DContainer(create_el_with_class(self.doc, "div", "uin-vstack"))
     HStack => DContainer(create_el_with_class(self.doc, "div", "uin-hstack"))
     ZStack => DContainer(create_el_with_class(self.doc, "div", "uin-zstack"))
     Grid => {

@@ -100,7 +100,7 @@ fn clear_uikit_outline(node : UIKitNode) -> Unit {
 }
 
 ///|
-fn sync_uikit_outline(node : UIKitNode) -> Unit {
+fn sync_uikit_outline(node : UIKitNode, scale : Double) -> Unit {
   if !is_uikit_available() || node.kind == Spacer {
     clear_uikit_outline(node)
     return
@@ -116,21 +116,21 @@ fn sync_uikit_outline(node : UIKitNode) -> Unit {
     return
   }
   let parent_layer = target.layer()
-  let scale = target.backing_scale_factor().max(1.0)
+  let eff_scale = scale.max(1.0)
   @QuartzCore.CATransaction::without_actions(fn() {
     let sl = match node.outline_layer {
       Some(existing) => {
         if existing.as_calayer().superlayer() != Some(parent_layer) {
           parent_layer.add_sublayer(existing.as_calayer())
         }
-        existing.as_calayer().set_contents_scale(scale)
+        existing.as_calayer().set_contents_scale(eff_scale)
         existing
       }
       None => {
         let l = @QuartzCore.CAShapeLayer::layer()
         let cal = l.as_calayer()
         cal.disable_implicit_actions()
-        cal.set_contents_scale(scale)
+        cal.set_contents_scale(eff_scale)
         cal.set_z_position(2.0)
         parent_layer.add_sublayer(cal)
         node.outline_layer = Some(l)
@@ -184,7 +184,7 @@ fn clear_uikit_gradient(node : UIKitNode) -> Unit {
 }
 
 ///|
-fn sync_uikit_gradient(node : UIKitNode) -> Unit {
+fn sync_uikit_gradient(node : UIKitNode, scale : Double) -> Unit {
   if !is_uikit_available() || node.kind == Spacer {
     clear_uikit_gradient(node)
     return
@@ -203,21 +203,21 @@ fn sync_uikit_gradient(node : UIKitNode) -> Unit {
     Some(lin) if lin.stops.length() >= 2 => {
       let parent_layer = target.layer()
       let eff_rad = clamp_uikit_corner_radius(node.corner_radius, fw, fh)
-      let scale = target.backing_scale_factor().max(1.0)
+      let eff_scale = scale.max(1.0)
       @QuartzCore.CATransaction::without_actions(fn() {
         let gl = match node.gradient_layer {
           Some(existing) => {
             if existing.as_calayer().superlayer() != Some(parent_layer) {
               parent_layer.add_sublayer(existing.as_calayer())
             }
-            existing.as_calayer().set_contents_scale(scale)
+            existing.as_calayer().set_contents_scale(eff_scale)
             existing
           }
           None => {
             let l = @QuartzCore.CAGradientLayer::layer()
             let cal = l.as_calayer()
             cal.disable_implicit_actions()
-            cal.set_contents_scale(scale)
+            cal.set_contents_scale(eff_scale)
             cal.set_z_position(-0.5)
             parent_layer.add_sublayer(cal)
             node.gradient_layer = Some(l)
@@ -1089,10 +1089,10 @@ fn UIKitSurface::apply_visuals(
         sync_uikit_shadows(node)
       }
       if full || !(patch.outline is Keep) || !(patch.corner_radii is Keep) {
-        sync_uikit_outline(node)
+        sync_uikit_outline(node, self.display_scale())
       }
       if full || !(patch.gradient is Keep) || !(patch.corner_radii is Keep) {
-        sync_uikit_gradient(node)
+        sync_uikit_gradient(node, self.display_scale())
       }
       let has_text_ctl = uikit_node_has_text_control(node)
       let font_dirty = full ||

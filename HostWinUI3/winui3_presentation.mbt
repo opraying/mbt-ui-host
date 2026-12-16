@@ -225,7 +225,8 @@ pub fn WinUI3Surface::set_presentation_interactive(
   interactive : Bool,
 ) -> Unit {
   guard self.nodes.get(id) is Some(node) else { return }
-  node.outer.set_is_hit_test_visible(interactive) catch {
+  node.pres_interactive = if interactive { None } else { Some(false) }
+  node.outer.set_is_hit_test_visible(interactive && !node.pointer_events_none) catch {
     _ => ()
   }
 }

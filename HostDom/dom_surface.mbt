@@ -611,11 +611,7 @@ fn ensure_theme_stylesheet(
   if existing is Some(_) {
     return
   }
-  upsert_style_element(
-    doc,
-    DOM_STYLE_ELEMENT_ID,
-    dom_theme_css(viewport_mode~),
-  )
+  upsert_style_element(doc, DOM_STYLE_ELEMENT_ID, dom_theme_css(viewport_mode~))
 }
 
 ///|

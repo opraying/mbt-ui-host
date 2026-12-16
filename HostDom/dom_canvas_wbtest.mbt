@@ -157,3 +157,64 @@ test "HostDom 2D Canvas plugin replays HDB1 onto <canvas> 2d context and support
   session.dispose()
   surface.close()
 }
+
+///|
+test "HostDom canvas skips physical_equal and visually_empty batch redraws" {
+  let bundle = make_mock_canvas_dom_js()
+  let doc : @Dom.Document = @JsRuntime.from_any(bundle.get_prop("doc"))
+  let root_el : @Dom.Element = @JsRuntime.from_any(bundle.get_prop("container"))
+  let surface = DomNativeSurface::new(doc, root_el)
+  let session = @UiHost.UiHostSession::new(
+    surface.host_ops(),
+    use_engine_layout=false,
+  )
+  register_canvas_view(surface, session)
+
+  let root = session.root_node().id
+  let canvas = session.create_node(Custom("canvas"))
+  session.set_raw_prop(canvas, "width", Num(80.0))
+  session.set_raw_prop(canvas, "height", Num(40.0))
+  session.set_raw_prop(canvas, "scale", Num(1.0))
+
+  // Two distinct visually-empty batches (state-only save/restore)
+  let empty1 = @UiCanvas.DrawBatchBuilder::new()
+  empty1.save()
+  empty1.restore()
+  let b1 = empty1.to_bytes()
+  let empty2 = @UiCanvas.DrawBatchBuilder::new()
+  empty2.save()
+  empty2.restore()
+  let b2 = empty2.to_bytes()
+
+  session.begin_batch()
+  session.set_raw_prop(canvas, "batch", Bytes(b1))
+  session.insert_before(root, canvas)
+  session.end_batch()
+
+  // Replacing with an identical/equivalent visually-empty batch must not bump renders
+  session.begin_batch()
+  session.set_raw_prop(canvas, "batch", Bytes(b2))
+  session.end_batch()
+  match session.run_op("stats", target_id=canvas) {
+    Ok(Str(s)) => assert_true(s.contains("\"renders\":1"))
+    _ => fail("unexpected stats after empty batch")
+  }
+
+  // Non-empty batch renders once; re-setting the exact same Bytes skips redraw
+  let draw = @UiCanvas.DrawBatchBuilder::new()
+  draw.fill_rect(0.0, 0.0, 10.0, 10.0, 1.0, 0.0, 0.0, a=1.0)
+  let db = draw.to_bytes()
+  session.begin_batch()
+  session.set_raw_prop(canvas, "batch", Bytes(db))
+  session.end_batch()
+  session.begin_batch()
+  session.set_raw_prop(canvas, "batch", Bytes(db))
+  session.end_batch()
+  match session.run_op("stats", target_id=canvas) {
+    Ok(Str(s)) => assert_true(s.contains("\"renders\":2"))
+    _ => fail("unexpected stats after physical_equal batch")
+  }
+
+  session.dispose()
+  surface.close()
+}

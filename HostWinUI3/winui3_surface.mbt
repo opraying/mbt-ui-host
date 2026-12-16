@@ -230,6 +230,8 @@ priv struct WinUI3Node {
   mut testid : String
   // Model opacity from the last `apply_visuals` (motion presentation restores it).
   mut visual_opacity : Double
+  mut pointer_events_none : Bool
+  mut pres_interactive : Bool?
 }
 
 ///|
@@ -290,6 +292,8 @@ fn new_winui3_node(
     secure_box: None,
     testid: "",
     visual_opacity: 1.0,
+    pointer_events_none: false,
+    pres_interactive: None,
   }
 }
 
@@ -382,6 +386,8 @@ pub struct WinUI3Surface {
   priv dwrite_factory : @Dwrite.IDWriteFactory?
   priv dwrite_fonts : @Dwrite.IDWriteFontCollection?
   priv dwrite_formats : Map[String, @Dwrite.IDWriteTextFormat]
+  priv mut brush_cache_cur : Map[UInt32, @Win32Runtime.ComPtr]
+  priv mut brush_cache_prev : Map[UInt32, @Win32Runtime.ComPtr]
   priv nodes : WinUI3NodeTable
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
   priv mut next_id : Int32
@@ -416,18 +422,46 @@ pub struct WinUI3Surface {
 }
 
 ///|
+const WINUI3_BRUSH_CACHE_GEN_CAP : Int32 = 256
+
+///|
 fn WinUI3Surface::make_brush(
-  _self : WinUI3Surface,
+  self : WinUI3Surface,
   a : Byte,
   r : Byte,
   g : Byte,
   b : Byte,
 ) -> @Win32Runtime.ComPtr? {
+  let key = (a.to_uint() << 24) |
+    (r.to_uint() << 16) |
+    (g.to_uint() << 8) |
+    b.to_uint()
+  match self.brush_cache_cur.get(key) {
+    Some(br) => return Some(br)
+    None => ()
+  }
+  match self.brush_cache_prev.get(key) {
+    Some(br) => {
+      if self.brush_cache_cur.length() >= WINUI3_BRUSH_CACHE_GEN_CAP {
+        self.brush_cache_prev = self.brush_cache_cur
+        self.brush_cache_cur = Map([])
+      }
+      self.brush_cache_cur[key] = br
+      return Some(br)
+    }
+    None => ()
+  }
   try {
     let scb = @Microsoft_UI_Xaml_Media.solid_color_brush_new()
     c_scb_set_color(scb.as_com().raw(), a, r, g, b)
     let brush = @Microsoft_UI_Xaml_Media.IBrush::query(scb.as_com())
-    Some(brush.as_com())
+    let com = brush.as_com()
+    if self.brush_cache_cur.length() >= WINUI3_BRUSH_CACHE_GEN_CAP {
+      self.brush_cache_prev = self.brush_cache_cur
+      self.brush_cache_cur = Map([])
+    }
+    self.brush_cache_cur[key] = com
+    Some(com)
   } catch {
     _ => None
   }
@@ -691,6 +725,8 @@ pub fn WinUI3Surface::new(
     dwrite_factory,
     dwrite_fonts,
     dwrite_formats: Map([]),
+    brush_cache_cur: Map([]),
+    brush_cache_prev: Map([]),
     nodes,
     custom_views: Map([]),
     next_id: 1,
@@ -986,6 +1022,8 @@ pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   self.on_closed = None
   self.relayout_cb = None
   self.device_hub = None
+  self.brush_cache_cur.clear()
+  self.brush_cache_prev.clear()
 }
 
 ///|
