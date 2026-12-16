@@ -2073,8 +2073,15 @@ fn AppKitSurface::apply_visuals_on_node(
           if appkit_node_is_label(node) {
             appkit_label_set_alignment(node, align)
           } else {
+            node.label_align = align
             match node.field {
-              Some(tf) => tf.as_nscontrol().set_alignment(align)
+              Some(tf) => {
+                tf.as_nscontrol().set_alignment(align)
+                if !node.placeholder_text.is_empty() &&
+                  (node.kind == TextField || node.kind == SearchField) {
+                  sync_field_placeholder(node)
+                }
+              }
               None => ()
             }
           }
