@@ -1,2 +1,6 @@
-// Platform-neutral UIHost Video plugin protocol (`ui:custom:video`).
+// Compatibility forwarding shim from `opraying/ui-core/UiVideo` (`native+js`).
+import {
+  "opraying/ui-core/UiVideo" @core_video,
+}
+
 supported_targets = "native+js"

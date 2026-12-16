@@ -1,2 +1,6 @@
-// Platform-neutral UIHost WebView plugin protocol (`ui:custom:webview`).
+// Compatibility forwarding shim from `opraying/ui-core/UiWebView` (`native+js`).
+import {
+  "opraying/ui-core/UiWebView" @core_webview,
+}
+
 supported_targets = "native+js"

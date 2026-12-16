@@ -11,11 +11,11 @@ import {
   "opraying/objc2/WebKit",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-core/UiCanvas",
+  "opraying/ui-core/UiGpu",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiCanvas",
-  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values

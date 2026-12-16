@@ -5,11 +5,11 @@ import {
   "opraying/jni/AndroidApp",
   "opraying/jni/AndroidView",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-core/UiCanvas",
+  "opraying/ui-core/UiGpu",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiCanvas",
-  "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values
@@ -110,8 +110,8 @@ pub fn AndroidSurface::set_presentation_size(Self, Int32, (Double, Double)?) -> 
 pub fn AndroidSurface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?
-pub impl @HostDriverCore.PresentationHost for AndroidSurface
 pub impl @UiHostCore.NativeViewHost for AndroidSurface
+pub impl @HostDriverCore.PresentationHost for AndroidSurface
 
 // Type aliases
 

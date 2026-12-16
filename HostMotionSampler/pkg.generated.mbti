@@ -6,8 +6,8 @@ import {
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionUi",
   "opraying/taffy/Taffy",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values

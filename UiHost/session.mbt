@@ -5149,3 +5149,22 @@ pub fn[Node, S] UiHostSession::host_surface(
   }
   self.host.host_surface(slot)
 }
+
+///|
+/// Return a `ViewSessionContext[Node]` view onto this session so custom view
+/// plugins (`PluginSpec.FeaturePlugin`, `GpuViews::install`) can attach without
+/// depending on `UiHost`.
+pub fn[Node] UiHostSession::view_context(
+  self : UiHostSession[Node],
+) -> @UiHostCore.ViewSessionContext[Node] {
+  @UiHostCore.ViewSessionContext::new(
+    define_view=fn(name, spec) { self.define_view(name, spec) },
+    register_op_namespace=fn(prefix, handler) {
+      self.register_op_namespace(prefix, handler)
+    },
+    add_after_flush_hook=fn(hook) { self.add_after_flush_hook(hook) },
+    add_dispose_hook=fn(hook) { self.add_dispose_hook(hook) },
+    has_native_view=fn(name) { self.has_native_view(name) },
+    surface?=self.host.surface,
+  )
+}

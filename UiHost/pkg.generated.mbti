@@ -7,8 +7,8 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values
@@ -225,6 +225,7 @@ pub fn[Node] UiHostSession::set_window_key(Self[Node], @UiHostCore.WindowKey) ->
 pub fn[Node] UiHostSession::snapshot_layout_rects(Self[Node]) -> Map[Int32, @Taffy.Rect]
 pub fn[Node] UiHostSession::stale_event_rejected_count(Self[Node]) -> Int64
 pub fn[Node] UiHostSession::style_epoch(Self[Node]) -> UInt64
+pub fn[Node] UiHostSession::view_context(Self[Node]) -> @UiHostCore.ViewSessionContext[Node]
 pub fn[Node] UiHostSession::viewport_dep_counts(Self[Node]) -> (Int32, Int32)
 pub fn[Node] UiHostSession::will_retire_host_node(Self[Node], HostNode[Node]) -> Bool
 pub fn[Node] UiHostSession::window_key(Self[Node]) -> @UiHostCore.WindowKey

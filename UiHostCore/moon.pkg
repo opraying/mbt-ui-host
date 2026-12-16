@@ -1,11 +1,6 @@
+// Compatibility forwarding shim from `opraying/ui-core/UiHostCore` (`native+js`).
 import {
-  "moonbitlang/core/math",
-  "moonbitlang/core/string",
-  "opraying/reactive/Reactive",
+  "opraying/ui-core/UiHostCore" @core,
 }
-
-import {
-  "opraying/motion/MotionCore",
-} for "test"
 
 supported_targets = "native+js"

@@ -97,7 +97,7 @@ pub fn register_gpu_view(
       }
     },
   )
-  @UiGpuView.GpuViews::new(driver).install(session)
+  @UiGpuView.GpuViews::new(driver).install(session.view_context())
 }
 
 ///|

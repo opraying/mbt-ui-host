@@ -1,7 +1,6 @@
-// Platform-neutral HDB1 2D Canvas DrawBatch codec & UIHost canvas protocol constants.
+// Compatibility forwarding shim from `opraying/ui-core/UiCanvas` (`native+js`).
 import {
-  "moonbitlang/core/json",
-  "opraying/ui-host/UiHostCore",
+  "opraying/ui-core/UiCanvas" @core_canvas,
 }
 
 supported_targets = "native+js"

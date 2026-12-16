@@ -6,9 +6,9 @@ import {
   "opraying/motion/MotionCa",
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionWidget",
+  "opraying/ui-core/UiHostCore",
   "opraying/ui-host/HostAppKit",
   "opraying/ui-host/HostDriverCore",
-  "opraying/ui-host/UiHostCore",
 }
 
 // Values
