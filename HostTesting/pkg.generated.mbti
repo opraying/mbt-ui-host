@@ -7,6 +7,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiGpu",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/UiHostCore",
@@ -211,8 +212,8 @@ pub fn MockNativeHost::frame_of(Self, Int32) -> @Taffy.Rect?
 pub fn MockNativeHost::frame_updates_of(Self, Int32) -> Int32
 pub fn MockNativeHost::front_child_of(Self, Int32) -> Int32?
 pub fn MockNativeHost::has_custom_view(Self, String) -> Bool
-pub fn MockNativeHost::host_ops(Self) -> @UiHostCore.HostOps[Int32]
-pub fn MockNativeHost::host_ops_with(Self, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit) -> @UiHostCore.HostOps[Int32]
+pub fn MockNativeHost::host_ops(Self) -> @HostDriverCore.HostOps[Int32]
+pub fn MockNativeHost::host_ops_with(Self, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit) -> @HostDriverCore.HostOps[Int32]
 pub fn MockNativeHost::hover(Self, Int32, Bool) -> Unit
 pub fn MockNativeHost::insert_count(Self) -> Int32
 pub fn MockNativeHost::kind_of(Self, Int32) -> @UiHostCore.NativeKind?
@@ -245,7 +246,7 @@ pub fn MockNativeHost::scroll_to(Self, Int32, Double, Double) -> Unit
 pub fn MockNativeHost::select_item(Self, Int32, String) -> Unit
 pub fn MockNativeHost::selection_of(Self, Int32) -> (Int32, Int32)?
 pub fn MockNativeHost::set_frame_count(Self) -> Int32
-pub fn MockNativeHost::set_motion_ops(Self, @UiHostCore.HostMotionOps[Int32]?) -> Unit
+pub fn MockNativeHost::set_motion_ops(Self, @HostDriverCore.HostMotionOps[Int32]?) -> Unit
 pub fn MockNativeHost::set_prop_count(Self) -> Int32
 pub fn MockNativeHost::set_recycling_enabled(Self, Bool) -> Unit
 pub fn MockNativeHost::set_viewport(Self, Double, Double, scale? : Double) -> Unit

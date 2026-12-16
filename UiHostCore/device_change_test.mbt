@@ -10,11 +10,6 @@ test "DeviceChange::apply dispatches to every HostDeviceHub setter" {
   let _ = hub.on_direction(fn(d) { log.push("dir \{d}") })
   let _ = hub.on_app_state(fn(s) { log.push("app \{s}") })
   let _ = hub.on_window_active(fn(a) { log.push("active \{a}") })
-  let _ = hub.on_design_system(fn(_) { log.push("design") })
-  let _ = hub.on_scoped_design(fn(scope, _, dark) {
-    log.push("scoped \{scope} dark=\{dark == Some(true)}")
-  })
-  let design = @TailwindTokens.default_design_system()
   hub.apply_all([
     Dimensions({ width: 320.0, height: 200.0, scale: 2.0, }),
     SafeArea({ top: 44.0, right: 0.0, bottom: 34.0, left: 0.0, }),
@@ -28,8 +23,6 @@ test "DeviceChange::apply dispatches to every HostDeviceHub setter" {
     AppState(Background),
     WindowActive(false),
     StatusBarStyle(LightContent),
-    DesignSystem(design),
-    ScopedDesign(scope="sidebar", design~, dark=Some(true)),
   ])
   let s = hub.state()
   assert_eq(s.dimensions, { width: 320.0, height: 200.0, scale: 2.0, })
@@ -41,10 +34,9 @@ test "DeviceChange::apply dispatches to every HostDeviceHub setter" {
   assert_eq(s.app_state, Background)
   assert_eq(hub.window_active(), false)
   assert_eq(s.status_bar, LightContent)
-  assert_true(hub.scoped_design("sidebar") is Some((_, Some(true))))
   assert_eq(log, [
     "dims 320x200", "safe 44", "scheme Dark", "a11y true", "kb true", "dir Rtl",
-    "app Background", "active false", "design", "scoped sidebar dark=true",
+    "app Background", "active false",
   ])
 }
 

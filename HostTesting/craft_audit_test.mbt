@@ -267,7 +267,11 @@ test "HostTesting contrast_faults detects low-contrast fg/bg, translucent alpha,
   session.set_prop(sys_btn, TestId("sys-btn"))
   session.set_prop(
     sys_btn,
-    Chrome(System(@FabricStyle.SystemChromeSpec::new(Checkbox))),
+    Chrome(
+      @FabricStyle.encode_chrome_mode(
+        System(@FabricStyle.SystemChromeSpec::new(Checkbox)),
+      ),
+    ),
   )
   session.set_class(sys_btn, "text-[#CCCCCC]")
 

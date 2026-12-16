@@ -1,7 +1,9 @@
 import {
   "opraying/tailwind/Tailwind",
   "opraying/tailwind/TailwindTokens",
+  "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiHost",
 }
 

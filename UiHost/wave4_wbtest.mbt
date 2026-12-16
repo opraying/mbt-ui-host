@@ -2,7 +2,7 @@
 fn make_wave4_order_host(
   viewport : Ref[(Double, Double, Double)],
 ) -> (
-  @UiHostCore.HostOps[Int32],
+  @HostDriverCore.HostOps[Int32],
   Map[Int32, Array[Int32]],
   Map[Int32, @FabricStyle.NodeVisuals],
   Ref[Int32],
@@ -21,7 +21,7 @@ fn make_wave4_order_host(
     }
   }
 
-  let ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let ops : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val
@@ -351,7 +351,7 @@ test "UiHost HostNode caches leaf_measure and leaf_baseline across repeated Taff
   let next_id : Ref[Int32] = { val: 1, }
   let measure_calls : Ref[Int32] = { val: 0, }
   let baseline_calls : Ref[Int32] = { val: 0, }
-  let host = @UiHostCore.HostOps::make(
+  let host = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val
@@ -414,9 +414,9 @@ fn text_measure_host(
   nat_w : Double,
   line_h : Double,
   calls : Array[(Double?, Double?)],
-) -> @UiHostCore.HostOps[Int32] {
+) -> @HostDriverCore.HostOps[Int32] {
   let next_id : Ref[Int32] = { val: 1, }
-  @UiHostCore.HostOps::make(
+  @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val
@@ -538,7 +538,7 @@ test "Wave4 Issue 7: same-scale viewport resize skips unchanged fixed-size Scrol
   let measure_calls = Ref(0)
   let baseline_calls = Ref(0)
   let scroll_size_calls = Ref(0)
-  let host : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let host : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val

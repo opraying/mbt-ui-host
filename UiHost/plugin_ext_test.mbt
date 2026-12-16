@@ -346,7 +346,7 @@ test "portal_boundary survives presence-exit retire, ancestor destroy_node, and 
   let deferred_finalize : Array[() -> Unit] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(_, _, _, _) { () },
         animate_visuals=fn(_, _, _, _, _) { () },
         presentation_frame=fn(node) { mock.frame_of(node) },

@@ -32,7 +32,7 @@ pub struct MockNativeHost {
   priv mut focused : Int32?
   priv selections : Map[Int32, (Int32, Int32)]
   priv custom_views : Map[String, @UiHostCore.HostCustomViewSpec[Int32]]
-  priv mut motion_ops : @UiHostCore.HostMotionOps[Int32]?
+  priv mut motion_ops : @HostDriverCore.HostMotionOps[Int32]?
   priv mut created : Int32
   priv mut destroyed : Int32
   priv mut recycled : Int32
@@ -140,7 +140,7 @@ pub fn MockNativeHost::root_id(self : MockNativeHost) -> Int32 {
 /// `host_ops()` / `host_ops_with()` delegates animations to it.
 pub fn MockNativeHost::set_motion_ops(
   self : MockNativeHost,
-  ops : @UiHostCore.HostMotionOps[Int32]?,
+  ops : @HostDriverCore.HostMotionOps[Int32]?,
 ) -> Unit {
   self.motion_ops = ops
 }
@@ -199,29 +199,33 @@ fn MockNativeHost::measure_mock_leaf(
       let char_w = font_size * 0.6
       let line_h = (font_size * 1.4).ceil()
       match n.props.get("chrome") {
-        Some(Chrome(System(spec))) if spec.kind != GlassSurface => {
-          let text = match n.props.get("title") {
-            Some(Title(s)) => s
-            _ =>
-              match n.props.get("text") {
-                Some(Text(s)) => s
-                _ => ""
+        Some(Chrome(raw)) =>
+          match @FabricStyle.decode_chrome_mode(raw) {
+            Some(System(spec)) if spec.kind != GlassSurface => {
+              let text = match n.props.get("title") {
+                Some(Title(s)) => s
+                _ =>
+                  match n.props.get("text") {
+                    Some(Text(s)) => s
+                    _ => ""
+                  }
               }
+              let options : Array[String] = match n.props.get("items") {
+                Some(Items(pairs)) => pairs.map(fn(p) { p.1 })
+                _ => []
+              }
+              let sz = @FabricStyle.measure_system_control(
+                MacOS,
+                spec.kind,
+                control_size=spec.control_size.unwrap_or(Regular),
+                text~,
+                options=options[:],
+                max_width=avail_w.unwrap_or(0.0),
+              )
+              return (sz.width, sz.height)
+            }
+            _ => ()
           }
-          let options : Array[String] = match n.props.get("items") {
-            Some(Items(pairs)) => pairs.map(fn(p) { p.1 })
-            _ => []
-          }
-          let sz = @FabricStyle.measure_system_control(
-            MacOS,
-            spec.kind,
-            control_size=spec.control_size.unwrap_or(Regular),
-            text~,
-            options=options[:],
-            max_width=avail_w.unwrap_or(0.0),
-          )
-          return (sz.width, sz.height)
-        }
         _ => ()
       }
       match n.kind {
@@ -340,7 +344,7 @@ fn MockNativeHost::measure_mock_leaf(
 /// Build a `HostOps[Int32]` capability table backed by this `MockNativeHost` (with `engine_layout = true`).
 pub fn MockNativeHost::host_ops(
   self : MockNativeHost,
-) -> @UiHostCore.HostOps[Int32] {
+) -> @HostDriverCore.HostOps[Int32] {
   self.host_ops_with()
 }
 
@@ -359,8 +363,8 @@ pub fn MockNativeHost::host_ops_with(
   self : MockNativeHost,
   schedule_flush? : (() -> Unit) -> Unit,
   schedule_frame? : ((Double) -> Unit) -> Unit,
-) -> @UiHostCore.HostOps[Int32] {
-  @UiHostCore.HostOps::make(
+) -> @HostDriverCore.HostOps[Int32] {
+  @HostDriverCore.HostOps::make(
     root_node=fn() { self.root_node_id },
     create_node=fn(kind) {
       let id = self.next_id
@@ -1167,7 +1171,7 @@ fn prop_to_json(prop : @UiHostCore.HostProp) -> Json {
         Num(n) => Json::number(n)
         Bytes(bs) => Json::string("bytes(\{bs.length()})")
       }
-    Chrome(m) => Json::string(@UiHostCore.encode_chrome_mode(m))
+    Chrome(s) => Json::string(s)
     ClassName(s)
     | Variant(s)
     | Text(s)

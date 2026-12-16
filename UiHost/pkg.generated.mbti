@@ -7,6 +7,7 @@ import {
   "opraying/fabric/FabricStyle",
   "opraying/taffy/Taffy",
   "opraying/tailwind/TailwindTokens",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiHostCore",
 }
 
@@ -15,7 +16,7 @@ pub fn[H : @UiHostCore.NativeViewHost] define_native_component(H, UiHostSession[
 
 pub fn is_controlled_prop_key(@UiHostCore.NativeKind, String) -> Bool
 
-pub fn[Node] system_view_fallback_spec(@UiHostCore.HostOps[Node], String) -> @UiHostCore.HostCustomViewSpec[Node]?
+pub fn[Node] system_view_fallback_spec(@HostDriverCore.HostOps[Node], String) -> @UiHostCore.HostCustomViewSpec[Node]?
 
 // Errors
 
@@ -176,8 +177,8 @@ pub fn[Node] UiHostSession::layout_pass_count(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::mark_flush_start(Self[Node]) -> Unit
 pub fn[Node] UiHostSession::measure(Self[Node], Double, Double) -> (Double, Double)
 pub fn[Node] UiHostSession::measure_content_size(Self[Node], max_width~ : Double, max_height? : Double) -> (Double, Double)
-pub fn[Node] UiHostSession::new(@UiHostCore.HostOps[Node], use_engine_layout? : Bool, device? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
-pub fn[Node] UiHostSession::new_css_native(@UiHostCore.HostOps[Node], device? : @UiHostCore.HostDeviceHub, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
+pub fn[Node] UiHostSession::new(@HostDriverCore.HostOps[Node], use_engine_layout? : Bool, device? : @UiHostCore.HostDeviceHub, design? : @TailwindTokens.DesignSystemSpec, design_hub? : @HostDriverCore.DesignHub, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
+pub fn[Node] UiHostSession::new_css_native(@HostDriverCore.HostOps[Node], device? : @UiHostCore.HostDeviceHub, profiler? : @Fabric.FrameProfiler, clock_us? : () -> Int64, window_key? : @UiHostCore.WindowKey) -> Self[Node]
 pub fn[Node] UiHostSession::node_count(Self[Node]) -> Int32
 pub fn[Node] UiHostSession::node_kind_of(Self[Node], Int32) -> @UiHostCore.NativeKind?
 pub fn[Node] UiHostSession::node_testid_of(Self[Node], Int32) -> String?
@@ -229,5 +230,10 @@ pub fn[Node] UiHostSession::will_retire_host_node(Self[Node], HostNode[Node]) ->
 pub fn[Node] UiHostSession::window_key(Self[Node]) -> @UiHostCore.WindowKey
 
 // Type aliases
+pub using @HostDriverCore {type DesignHub}
+
+pub using @HostDriverCore {type HostMotionOps}
+
+pub using @HostDriverCore {type HostOps}
 
 // Traits

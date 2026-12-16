@@ -3,6 +3,7 @@ import {
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiHost",
   "opraying/ui-host/HostSegoeIcons",
   "opraying/ui-host/UiCanvas",

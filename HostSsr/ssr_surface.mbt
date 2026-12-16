@@ -395,7 +395,7 @@ fn SsrSurface::set_prop(
           Str(raw) =>
             node.set_style(
               "cursor",
-              @UiHostCore.cursor_token_to_css(raw).unwrap_or(""),
+              @FabricStyle.cursor_token_to_css(raw).unwrap_or(""),
             )
           _ => ()
         }
@@ -476,8 +476,10 @@ fn SsrSurface::set_prop(
 }
 
 ///|
-pub fn SsrSurface::host_ops(self : SsrSurface) -> @UiHostCore.HostOps[Int32] {
-  @UiHostCore.HostOps::make(
+pub fn SsrSurface::host_ops(
+  self : SsrSurface,
+) -> @HostDriverCore.HostOps[Int32] {
+  @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(kind) { self.create_node(kind) },
     insert_before=fn(p, c, a) { self.insert_before(p, c, a) },

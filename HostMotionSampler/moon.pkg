@@ -4,6 +4,7 @@ import {
   "opraying/motion/MotionLower",
   "opraying/motion/MotionUi",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/HostMotionCommon",
   "opraying/taffy/Taffy",
 }

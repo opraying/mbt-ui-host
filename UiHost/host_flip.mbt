@@ -99,7 +99,7 @@ fn[Node] resolve_host_frame_transition(
 /// Recursively record screen rects for any `with_matched_geometry` nodes being
 /// unmounted while `engine_layout == false` (before host detach).
 fn[Node] record_host_matched_exits(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   hf : HostFlipState,
   live : HostNode[Node],
 ) -> Unit {
@@ -137,7 +137,7 @@ fn[Node] record_host_matched_exits(
 /// Only queries `presentation_frame` for nodes participating in layout motion or
 /// when a transaction/layout animation is pending.
 fn[Node] capture_host_flip_first(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   hf : HostFlipState,
   nodes : Array[HostNode[Node]],
   has_tx_or_layout_anim : Bool,
@@ -154,7 +154,7 @@ fn[Node] capture_host_flip_first(
 
 ///|
 fn[Node] capture_host_flip_first_walk(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   nodes : Array[HostNode[Node]],
   has_tx_or_layout_anim : Bool,
   visuals_transition? : (HostNode[Node]) -> (Bool, @UiHostCore.AnimTransition?),
@@ -209,7 +209,7 @@ priv enum HostFlipAction[Node] {
 /// Uses strict two-phase Read-Then-Write batching so DOM `getBoundingClientRect`
 /// reads never interleave with attribute/animation writes (avoiding N forced reflows).
 fn[Node] run_host_layout_flip_pass(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   hf : HostFlipState,
   nodes : Array[HostNode[Node]],
   reduce_motion : Bool,
@@ -246,7 +246,7 @@ fn[Node] run_host_layout_flip_pass(
 
 ///|
 fn[Node] collect_host_layout_flip(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   hf : HostFlipState,
   nodes : Array[HostNode[Node]],
   active_pan_id : Int32?,

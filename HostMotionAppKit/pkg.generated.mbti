@@ -7,6 +7,7 @@ import {
   "opraying/motion/MotionCurve",
   "opraying/motion/MotionWidget",
   "opraying/ui-host/HostAppKit",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiHostCore",
 }
 
@@ -26,7 +27,7 @@ pub struct AppKitMotion {
   // private fields
 }
 pub fn AppKitMotion::attach(@HostAppKit.AppKitSurface, clock_origin? : Double) -> Self
-pub fn AppKitMotion::motion_ops(Self) -> @UiHostCore.HostMotionOps[Int32]
+pub fn AppKitMotion::motion_ops(Self) -> @HostDriverCore.HostMotionOps[Int32]
 pub fn AppKitMotion::set_clock_origin(Self, Double?) -> Unit
 pub fn AppKitMotion::set_speed(Self, Double) -> Unit
 pub fn AppKitMotion::stats(Self) -> MotionStats

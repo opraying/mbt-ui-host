@@ -3,10 +3,7 @@ package "opraying/ui-host/UiHostCore"
 
 import {
   "moonbitlang/core/debug",
-  "opraying/fabric/FabricStyle",
   "opraying/reactive/Reactive",
-  "opraying/taffy/Taffy",
-  "opraying/tailwind/TailwindTokens",
 }
 
 // Values
@@ -30,15 +27,11 @@ pub fn anim_timing(duration_ms? : Double, easing? : Easing, delay_ms? : Double) 
 
 pub fn authoring_system_view_names() -> Array[String]
 
-pub fn cursor_token_to_css(String) -> String?
-
 pub fn date_from_wire_fields(Int32, Int32, Int32, Int32, Int32) -> Double?
 
 pub fn date_mode_from_code(Double) -> String
 
 pub fn date_wire_fields(Double) -> (Int32, Int32, Int32, Int32, Int32)
-
-pub fn decode_chrome_mode(String) -> @FabricStyle.ChromeMode?
 
 pub fn decode_grid_tracks(String) -> Array[GridTrack]
 
@@ -57,8 +50,6 @@ pub fn default_plugin_view_names() -> Array[String]
 pub fn default_reset_prop(String) -> HostProp?
 
 pub fn dyn_prop_key(String) -> String?
-
-pub fn encode_chrome_mode(@FabricStyle.ChromeMode) -> String
 
 pub fn encode_grid_tracks(ArrayView[GridTrack]) -> String
 
@@ -111,8 +102,6 @@ pub fn native_scroll_landed(Double, Double, scale? : Double) -> Bool
 pub fn normalize_hex_color(String) -> String?
 
 pub fn on_animation_wakeup(() -> Unit) -> () -> Unit
-
-pub fn parse_cursor_mode(String) -> @FabricStyle.CursorMode?
 
 pub fn parse_date_wire(String, String, base_ms? : Double) -> Double?
 
@@ -274,8 +263,6 @@ pub(all) enum DeviceChange {
   AppState(AppLifecycleState)
   WindowActive(Bool)
   StatusBarStyle(StatusBarStyle)
-  DesignSystem(@TailwindTokens.DesignSystemSpec)
-  ScopedDesign(scope~ : String, design~ : @TailwindTokens.DesignSystemSpec, dark~ : Bool?)
 }
 
 #derive(Eq, @debug.Debug)
@@ -412,34 +399,27 @@ pub struct HostDeviceHub {
 }
 pub fn HostDeviceHub::apply(Self, DeviceChange) -> Unit
 pub fn HostDeviceHub::apply_all(Self, Array[DeviceChange]) -> Unit
-pub fn HostDeviceHub::design_system(Self) -> @TailwindTokens.DesignSystemSpec
 pub fn HostDeviceHub::emit_deep_link(Self, String) -> Unit
 pub fn HostDeviceHub::is_rtl(Self) -> Bool
-pub fn HostDeviceHub::new(initial? : DeviceState, design? : @TailwindTokens.DesignSystemSpec, window_active? : Bool) -> Self
+pub fn HostDeviceHub::new(initial? : DeviceState, window_active? : Bool) -> Self
 pub fn HostDeviceHub::on_accessibility(Self, (AccessibilityState) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_app_state(Self, (AppLifecycleState) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_color_scheme(Self, (ColorScheme) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_deep_link(Self, (String) -> Unit) -> () -> Unit
-pub fn HostDeviceHub::on_design_system(Self, (@TailwindTokens.DesignSystemSpec) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_dimensions(Self, (WindowDimensions) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_direction(Self, (LayoutDirection) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_keyboard(Self, (KeyboardState) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_safe_area(Self, (Insets) -> Unit) -> () -> Unit
-pub fn HostDeviceHub::on_scoped_design(Self, (String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::on_window_active(Self, (Bool) -> Unit) -> () -> Unit
 pub fn HostDeviceHub::register_back_handler(Self, () -> Bool, bottom? : Bool) -> () -> Unit
 pub fn HostDeviceHub::resolve_color(Self, PlatformColor) -> ColorToken
-pub fn HostDeviceHub::scoped_design(Self, String) -> (@TailwindTokens.DesignSystemSpec, Bool?)?
-pub fn HostDeviceHub::scoped_designs_snapshot(Self) -> Array[(String, @TailwindTokens.DesignSystemSpec, Bool?)]
 pub fn HostDeviceHub::set_accessibility(Self, AccessibilityState) -> Unit
 pub fn HostDeviceHub::set_app_state(Self, AppLifecycleState) -> Unit
 pub fn HostDeviceHub::set_color_scheme(Self, ColorScheme) -> Unit
-pub fn HostDeviceHub::set_design_system(Self, @TailwindTokens.DesignSystemSpec) -> Unit
 pub fn HostDeviceHub::set_dimensions(Self, WindowDimensions) -> Unit
 pub fn HostDeviceHub::set_keyboard(Self, KeyboardState) -> Unit
 pub fn HostDeviceHub::set_layout_direction(Self, LayoutDirection) -> Unit
 pub fn HostDeviceHub::set_safe_area(Self, Insets) -> Unit
-pub fn HostDeviceHub::set_scoped_design(Self, String, @TailwindTokens.DesignSystemSpec, dark? : Bool) -> Unit
 pub fn HostDeviceHub::set_status_bar_style(Self, StatusBarStyle) -> Unit
 pub fn HostDeviceHub::set_window_active(Self, Bool) -> Unit
 pub fn HostDeviceHub::state(Self) -> DeviceState
@@ -474,54 +454,6 @@ pub fn HostEvent::input(InputEvent) -> Self
 pub fn HostEvent::zoom(ZoomGesture) -> Self
 pub impl Show for HostEvent
 
-pub struct HostMotionOps[Node] {
-  animate_frame : (Node, @Taffy.Rect, @Taffy.Rect, AnimTransition) -> Unit
-  animate_visuals : (Node, @FabricStyle.NodeVisuals, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch, AnimTransition) -> Unit
-  animate_presence_enter : (Node, PresenceEffect, AnimTransition) -> Unit
-  retire_node : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool
-  presentation_frame : (Node) -> @Taffy.Rect?
-  cancel_node : (Node) -> Unit
-  sync_keyframe_animation : (Node, String?) -> Unit
-}
-pub fn[Node] HostMotionOps::make(animate_frame~ : (Node, @Taffy.Rect, @Taffy.Rect, AnimTransition) -> Unit, animate_visuals~ : (Node, @FabricStyle.NodeVisuals, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch, AnimTransition) -> Unit, animate_presence_enter? : (Node, PresenceEffect, AnimTransition) -> Unit, retire_node? : (Node, PresenceEffect, AnimTransition, () -> Unit) -> Bool, presentation_frame? : (Node) -> @Taffy.Rect?, cancel_node? : (Node) -> Unit, sync_keyframe_animation? : (Node, String?) -> Unit) -> Self[Node]
-
-pub struct HostOps[Node] {
-  root_node : () -> Node
-  create_node : (NativeKind) -> Node
-  insert_before : (Node, Node, Node?) -> Unit
-  detach_node : (Node) -> Unit
-  destroy_node : (Node) -> Unit
-  set_prop : (Node, HostProp) -> Unit
-  set_listener : (Node, ((HostEvent) -> Unit)?) -> Unit
-  run_host_effect : (String, Node?, String) -> String
-  set_window_title : (String) -> Unit
-  schedule_flush : ((() -> Unit) -> Unit)?
-  schedule_frame : (((Double) -> Unit) -> Unit)?
-  commit : () -> Unit
-  engine_layout : Bool
-  viewport_size : () -> (Double, Double, Double)
-  titlebar_safe_insets : () -> Insets
-  measure_leaf : (Node, Double?, Double?) -> (Double, Double)
-  leaf_baseline : (Node) -> Double?
-  set_frame : (Node, Double, Double, Double, Double) -> Unit
-  set_scroll_content_size : (Node, Double, Double) -> Unit
-  set_scroll_offset : (Node, Double, Double) -> Unit
-  bring_to_front : (Node, Node) -> Unit
-  set_popover_frame : (Node, Double, Double) -> Unit
-  apply_visuals : (Node, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch) -> Unit
-  apply_layout : (Node, @Taffy.LayoutStyle?) -> Unit
-  set_tracked_states : (Node, UInt32) -> Unit
-  custom_views : Map[String, HostCustomViewSpec[Node]]
-  motion : HostMotionOps[Node]?
-  surface : SurfaceDyn?
-  should_recycle : (NativeKind, Node) -> Bool
-  prepare_for_recycle : (NativeKind, Node) -> Unit
-  on_reuse_recycled : (NativeKind, Node) -> Unit
-}
-pub fn[Node] HostOps::define_view(Self[Node], String, HostCustomViewSpec[Node]) -> Unit
-pub fn[Node, S] HostOps::host_surface(Self[Node], SurfaceSlot[S]) -> S?
-pub fn[Node] HostOps::make(root_node~ : () -> Node, create_node~ : (NativeKind) -> Node, insert_before~ : (Node, Node, Node?) -> Unit, detach_node~ : (Node) -> Unit, destroy_node~ : (Node) -> Unit, set_prop~ : (Node, HostProp) -> Unit, set_listener~ : (Node, ((HostEvent) -> Unit)?) -> Unit, run_host_effect? : (String, Node?, String) -> String, set_window_title? : (String) -> Unit, schedule_flush? : (() -> Unit) -> Unit, schedule_frame? : ((Double) -> Unit) -> Unit, commit? : () -> Unit, engine_layout? : Bool, viewport_size? : () -> (Double, Double, Double), titlebar_safe_insets? : () -> Insets, measure_leaf? : (Node, Double?, Double?) -> (Double, Double), leaf_baseline? : (Node) -> Double?, set_frame? : (Node, Double, Double, Double, Double) -> Unit, set_scroll_content_size? : (Node, Double, Double) -> Unit, set_scroll_offset? : (Node, Double, Double) -> Unit, bring_to_front? : (Node, Node) -> Unit, set_popover_frame? : (Node, Double, Double) -> Unit, apply_visuals? : (Node, @FabricStyle.NodeVisuals, @FabricStyle.VisualPatch) -> Unit, apply_layout? : (Node, @Taffy.LayoutStyle?) -> Unit, set_tracked_states? : (Node, UInt32) -> Unit, custom_views? : Map[String, HostCustomViewSpec[Node]], motion? : HostMotionOps[Node], surface? : SurfaceDyn, should_recycle? : (NativeKind, Node) -> Bool, prepare_for_recycle? : (NativeKind, Node) -> Unit, on_reuse_recycled? : (NativeKind, Node) -> Unit) -> Self[Node]
-
 #derive(Eq, @debug.Debug)
 pub(all) enum HostProp {
   Padding(Insets)
@@ -550,7 +482,7 @@ pub(all) enum HostProp {
   ScrollOffsetX(Double)
   ScrollOffsetY(Double)
   ClassName(String)
-  Chrome(@FabricStyle.ChromeMode)
+  Chrome(String)
   Surface(SurfaceToken)
   CornerRadius(Double)
   Border(Bool)
@@ -1108,17 +1040,4 @@ pub(open) trait NativeViewHost {
   fn define_view(Self, String, HostCustomViewSpec[Int32]) -> Unit
   fn has_custom_view(Self, String) -> Bool
   fn custom_view_names(Self) -> Array[String]
-}
-
-pub(open) trait PresentationHost {
-  fn model_frame_of(Self, Int32) -> (Double, Double, Double, Double)?
-  fn set_presentation_opacity(Self, Int32, Double?) -> Unit
-  fn set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
-  fn set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
-  fn set_presentation_paint_parts(Self, Int32, (Double, Double, Double, Double)?, Double?, Double?, (Double, Double, Double, Double)?) -> Unit
-  fn reset_presentation_paint(Self, Int32) -> Unit
-  fn set_presentation_interactive(Self, Int32, Bool) -> Unit
-  fn request_frame(Self, (Double) -> Unit) -> Unit
-  fn reduce_motion(Self) -> Bool
-  fn set_motion_ops(Self, HostMotionOps[Int32]?) -> Unit
 }

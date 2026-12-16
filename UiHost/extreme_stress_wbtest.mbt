@@ -2,7 +2,7 @@
 test "EXTREME_STRESS UiHost: 5000-node container mount+destroy, 50-level deep nesting, 5000-node churn" {
   let vp : Ref[(Double, Double, Double)] = Ref((1280.0, 800.0, 2.0))
   let next_id : Ref[Int32] = Ref(1)
-  let host = @UiHostCore.HostOps::make(
+  let host = @HostDriverCore.HostOps::make(
     engine_layout=true,
     root_node=fn() { 0 },
     create_node=fn(_kind) {

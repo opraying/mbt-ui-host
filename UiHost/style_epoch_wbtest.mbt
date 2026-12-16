@@ -12,14 +12,14 @@ fn[Node] UiHostSession::vp_unit_node_count(self : UiHostSession[Node]) -> Int32 
 
 ///|
 fn make_wb_style_host() -> (
-  @UiHostCore.HostOps[Int32],
+  @HostDriverCore.HostOps[Int32],
   Map[Int32, @FabricStyle.NodeVisuals],
   Ref[Int32],
 ) {
   let next_id : Ref[Int32] = Ref(1)
   let visuals : Map[Int32, @FabricStyle.NodeVisuals] = Map([])
   let patch_count : Ref[Int32] = Ref(0)
-  let ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let ops : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val
@@ -347,7 +347,9 @@ test "Wave8C children_pos_dirty skips non-positional siblings, updates first/odd
   // static_row skips in O(1) while odd_item updates from idx=1->2 (even -> odd) and only 3 patches happen!
   let sentinel : UInt32 = 0x5A5AU
   static_live.last_pos_mask = sentinel
-  let odd_vis_before = visuals.get(session.get_node(odd_item).unwrap().node).unwrap()
+  let odd_vis_before = visuals
+    .get(session.get_node(odd_item).unwrap().node)
+    .unwrap()
   patch_count.val = 0
   session.begin_batch()
   let prepended = session.create_node(VStack)
@@ -356,7 +358,9 @@ test "Wave8C children_pos_dirty skips non-positional siblings, updates first/odd
   session.end_batch()
 
   assert_eq(static_live.last_pos_mask, sentinel)
-  let odd_vis_after = visuals.get(session.get_node(odd_item).unwrap().node).unwrap()
+  let odd_vis_after = visuals
+    .get(session.get_node(odd_item).unwrap().node)
+    .unwrap()
   assert_true(odd_vis_before.view.background != odd_vis_after.view.background)
   // prepended + odd_item + combo (static_row, static_row2, first_item? Wait: first_item was idx=2 -> idx=3, its last_pos_mask changed bit! Let's assert static_row & static_row2 skipped!)
   assert_true(patch_count.val <= 4)

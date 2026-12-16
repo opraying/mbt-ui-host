@@ -269,7 +269,6 @@ pub fn DeviceState::default() -> DeviceState {
 pub struct HostDeviceHub {
   priv mut state : DeviceState
   priv mut window_active_flag : Bool
-  priv mut active_design : @TailwindTokens.DesignSystemSpec
   priv appearance_subs : Map[Int32, (ColorScheme) -> Unit]
   priv dimensions_subs : Map[Int32, (WindowDimensions) -> Unit]
   priv app_state_subs : Map[Int32, (AppLifecycleState) -> Unit]
@@ -279,15 +278,6 @@ pub struct HostDeviceHub {
   priv direction_subs : Map[Int32, (LayoutDirection) -> Unit]
   priv safe_area_subs : Map[Int32, (Insets) -> Unit]
   priv window_active_subs : Map[Int32, (Bool) -> Unit]
-  priv design_system_subs : Map[
-    Int32,
-    (@TailwindTokens.DesignSystemSpec) -> Unit,
-  ]
-  priv scoped_designs : Map[String, (@TailwindTokens.DesignSystemSpec, Bool?)]
-  priv scoped_design_subs : Map[
-    Int32,
-    (String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit,
-  ]
   priv back_handlers : Array[(Int32, Bool, () -> Bool)]
 }
 
@@ -295,13 +285,11 @@ pub struct HostDeviceHub {
 /// Create a `HostDeviceHub` initialized with `initial` (defaults to `DeviceState::default()`).
 pub fn HostDeviceHub::new(
   initial~ : DeviceState = DeviceState::default(),
-  design? : @TailwindTokens.DesignSystemSpec,
   window_active~ : Bool = true,
 ) -> HostDeviceHub {
   {
     state: initial,
     window_active_flag: window_active,
-    active_design: design.unwrap_or(@TailwindTokens.default_design_system()),
     appearance_subs: Map([]),
     dimensions_subs: Map([]),
     app_state_subs: Map([]),
@@ -311,9 +299,6 @@ pub fn HostDeviceHub::new(
     direction_subs: Map([]),
     safe_area_subs: Map([]),
     window_active_subs: Map([]),
-    design_system_subs: Map([]),
-    scoped_designs: Map([]),
-    scoped_design_subs: Map([]),
     back_handlers: [],
   }
 }
@@ -582,80 +567,6 @@ pub fn HostDeviceHub::set_window_active(
 }
 
 ///|
-/// Read the active `@TailwindTokens.DesignSystemSpec` (e.g. `default`, `shadcn`, `8bit`).
-pub fn HostDeviceHub::design_system(
-  self : HostDeviceHub,
-) -> @TailwindTokens.DesignSystemSpec {
-  self.active_design
-}
-
-///|
-/// Switch the active `@TailwindTokens.DesignSystemSpec` and notify all listeners.
-pub fn HostDeviceHub::set_design_system(
-  self : HostDeviceHub,
-  design : @TailwindTokens.DesignSystemSpec,
-) -> Unit {
-  self.active_design = design
-  let snap : Array[(@TailwindTokens.DesignSystemSpec) -> Unit] = []
-  for _, cb in self.design_system_subs {
-    snap.push(cb)
-  }
-  for cb in snap {
-    cb(design)
-  }
-}
-
-///|
-/// Read a named subtree theme override (`@TailwindTokens.DesignSystemSpec` and optional forced dark mode).
-pub fn HostDeviceHub::scoped_design(
-  self : HostDeviceHub,
-  scope : String,
-) -> (@TailwindTokens.DesignSystemSpec, Bool?)? {
-  self.scoped_designs.get(scope)
-}
-
-///|
-/// Snapshot all registered subtree theme overrides as `(scope, design, dark_opt)`.
-pub fn HostDeviceHub::scoped_designs_snapshot(
-  self : HostDeviceHub,
-) -> Array[(String, @TailwindTokens.DesignSystemSpec, Bool?)] {
-  let out : Array[(String, @TailwindTokens.DesignSystemSpec, Bool?)] = []
-  self.scoped_designs.each(fn(scope, entry) {
-    out.push((scope, entry.0, entry.1))
-  })
-  out
-}
-
-///|
-/// Register or update a named subtree `@TailwindTokens.DesignSystemSpec` override and notify listeners.
-pub fn HostDeviceHub::set_scoped_design(
-  self : HostDeviceHub,
-  scope : String,
-  design : @TailwindTokens.DesignSystemSpec,
-  dark? : Bool,
-) -> Unit {
-  self.scoped_designs[scope] = (design, dark)
-  let snap : Array[(String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit] = []
-  for _, cb in self.scoped_design_subs {
-    snap.push(cb)
-  }
-  for cb in snap {
-    cb(scope, design, dark)
-  }
-}
-
-///|
-/// Subscribe to named subtree `@TailwindTokens.DesignSystemSpec` changes on `hub`.
-pub fn HostDeviceHub::on_scoped_design(
-  self : HostDeviceHub,
-  cb : (String, @TailwindTokens.DesignSystemSpec, Bool?) -> Unit,
-) -> () -> Unit {
-  let id = alloc_device_hub_sub_id()
-  self.scoped_design_subs[id] = cb
-  () => self.scoped_design_subs.remove(id)
-}
-
-///|
 /// Register a low-level listener for `ColorScheme` changes. Returns an unsubscribe closure.
 pub fn HostDeviceHub::on_color_scheme(
   self : HostDeviceHub,
@@ -675,17 +586,6 @@ pub fn HostDeviceHub::on_window_active(
   let id = alloc_device_hub_sub_id()
   self.window_active_subs[id] = cb
   () => self.window_active_subs.remove(id)
-}
-
-///|
-/// Register a low-level listener for `@TailwindTokens.DesignSystemSpec` changes. Returns an unsubscribe closure.
-pub fn HostDeviceHub::on_design_system(
-  self : HostDeviceHub,
-  cb : (@TailwindTokens.DesignSystemSpec) -> Unit,
-) -> () -> Unit {
-  let id = alloc_device_hub_sub_id()
-  self.design_system_subs[id] = cb
-  () => self.design_system_subs.remove(id)
 }
 
 ///|
@@ -779,12 +679,6 @@ pub(all) enum DeviceChange {
   AppState(AppLifecycleState)
   WindowActive(Bool)
   StatusBarStyle(StatusBarStyle)
-  DesignSystem(@TailwindTokens.DesignSystemSpec)
-  ScopedDesign(
-    scope~ : String,
-    design~ : @TailwindTokens.DesignSystemSpec,
-    dark~ : Bool?,
-  )
 }
 
 ///|
@@ -804,9 +698,6 @@ pub fn HostDeviceHub::apply(
     AppState(next) => self.set_app_state(next)
     WindowActive(active) => self.set_window_active(active)
     StatusBarStyle(style) => self.set_status_bar_style(style)
-    DesignSystem(design) => self.set_design_system(design)
-    ScopedDesign(scope~, design~, dark~) =>
-      self.set_scoped_design(scope, design, dark?)
   }
 }
 

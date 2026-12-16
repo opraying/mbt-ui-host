@@ -6,6 +6,7 @@ import {
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/UiHost",
   "opraying/objc2/Objc2Runtime",
   "opraying/objc2/CoreFoundation",

@@ -7,7 +7,7 @@ test "matched_geometry nested cross-container exit records root-space frame and 
   let anim_calls : Array[(Int32, @Taffy.Rect, @Taffy.Rect)] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(node, from_rect, to_rect, _tr) {
           anim_calls.push((node, from_rect, to_rect))
         },
@@ -115,7 +115,7 @@ test "retiring node clears TestId immediately and finalizes when parent is destr
   let cancelled : Array[Int32] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(_n, _from, _to, _tr) { () },
         animate_visuals=fn(_n, _prev, _next, _patch, _tr) { () },
         retire_node=fn(node, _fx, _tr, finalize) {
@@ -193,7 +193,7 @@ test "compositor motion enforces 0-tick stepping, reduce_motion suppression, key
   let keyframe_log : Array[(Int32, String?)] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(_n, _from, _to, _tr) { frame_calls.val += 1 },
         animate_visuals=fn(_n, _prev, _next, _patch, _tr) {
           visual_calls.val += 1
@@ -294,7 +294,7 @@ test "scroll container offsets presentation_frame_of and cross-container matched
   let anim_calls : Array[(Int32, @Taffy.Rect, @Taffy.Rect)] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(node, from_rect, to_rect, _tr) {
           anim_calls.push((node, from_rect, to_rect))
         },
@@ -380,7 +380,7 @@ test "Wave5C [P0-2/P2-3]: per-node __motion_transition survives Hidden -> Visibl
   let anim_calls : Array[(Int32, @Taffy.Rect, @Taffy.Rect)] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(node, from_rect, to_rect, _tr) {
           anim_calls.push((node, from_rect, to_rect))
         },

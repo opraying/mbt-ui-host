@@ -105,7 +105,7 @@ test "perf: scroll sticky header avoids redundant bring_to_front while remaining
   )
   let base_ops = mock.host_ops()
   let bring_calls = Ref(0)
-  let ops = @UiHostCore.HostOps::make(
+  let ops = @HostDriverCore.HostOps::make(
     root_node=base_ops.root_node,
     create_node=base_ops.create_node,
     insert_before=base_ops.insert_before,

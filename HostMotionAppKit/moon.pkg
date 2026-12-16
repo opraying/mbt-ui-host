@@ -7,6 +7,7 @@ import {
   "opraying/motion/MotionWidget",
   "opraying/motion/MotionCa",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/HostAppKit",
   "opraying/ui-host/HostMotionCommon",
   "opraying/taffy/Taffy",

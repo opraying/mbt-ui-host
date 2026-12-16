@@ -10,6 +10,7 @@ import {
   "opraying/js/Event",
   "opraying/js/JsRuntime",
   "opraying/ui-host/UiHostCore",
+  "opraying/ui-host/HostDriverCore",
   "opraying/ui-host/HostDom",
   "opraying/ui-host/HostMotionCommon",
   "opraying/taffy/Taffy",

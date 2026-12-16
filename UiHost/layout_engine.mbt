@@ -89,7 +89,7 @@ priv struct LayoutEngine[Node] {
 
 ///|
 fn[Node] LayoutEngine::new(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
 ) -> LayoutEngine[Node] {
   let tree = @Taffy.LayoutTree::new()
   let (vw, vh, scale) = (host.viewport_size)()
@@ -238,7 +238,7 @@ fn sanitize_rect(r : @Taffy.Rect) -> @Taffy.Rect {
 
 ///|
 fn[Node] apply_node_frame(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   live : HostNode[Node],
   x : Double,
   y : Double,
@@ -291,7 +291,7 @@ fn[Node] sample_frame_anim(
 
 ///|
 fn[Node] step_frame_animations(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   dt_ms : Double,
 ) -> Bool {
@@ -1081,7 +1081,7 @@ fn[Node] leaf_measure_cache_put(
 ///|
 #inline(never)
 fn[Node] measure_live_node(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   live : HostNode[Node],
   parent_w : Double?,
   parent_h : Double?,
@@ -1353,7 +1353,7 @@ fn[Node] measure_live_node(
 
 ///|
 fn[Node] make_measure_fn(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
 ) -> (
   @Taffy.LayoutInput,
@@ -1589,7 +1589,7 @@ fn[Node] parent_abs_origin(live : HostNode[Node]) -> (Double, Double) {
 
 ///|
 fn[Node] apply_rounded_frames_direct(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   nodes : Array[HostNode[Node]],
   parent_unrounded_x : Double,
@@ -1937,7 +1937,7 @@ fn[Node] apply_rounded_frames_direct(
 /// viewport start edge (with smooth push-off when the next sticky header approaches)
 /// and raise pinned headers to the top of the scroll container's z-order.
 fn[Node] apply_scroll_sticky_headers(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   scroll_live : HostNode[Node],
   scale : Double,
 ) -> Unit {
@@ -2050,7 +2050,7 @@ fn[Node] subtree_has_open_popover(live : HostNode[Node]) -> Bool {
 
 ///|
 fn[Node] layout_scroll_subpass(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   live : HostNode[Node],
   inner_w : Double,
@@ -2225,7 +2225,7 @@ fn[Node] layout_scroll_subpass(
 
 ///|
 fn[Node] layout_popover_subpass(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   live : HostNode[Node],
   anchor_rect : @Taffy.Rect,
@@ -2403,7 +2403,7 @@ fn[Node] layout_popover_subpass(
 
 ///|
 fn[Node] run_layout_pass(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   root_live : HostNode[Node],
   force~ : Bool = false,
@@ -2595,7 +2595,7 @@ fn[Node] run_layout_pass(
 
 ///|
 fn[Node] measure_content_size(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   engine : LayoutEngine[Node],
   live_children : Array[HostNode[Node]],
   max_width : Double,
@@ -2807,7 +2807,7 @@ fn[Node] readonly_layout_style_for(
 /// constraints using a throwaway `@Taffy.LayoutTree`. Does not mutate
 /// `LayoutEngine`, `HostNode` caches, or invoke `host.set_frame` / `host.commit`.
 fn[Node] measure_tree_readonly(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   root_children : Array[HostNode[Node]],
   width : Double,
@@ -3034,7 +3034,7 @@ pub fn[Node] UiHostSession::compute_fresh_layout_rects(
 
 ///|
 fn[Node] compute_fresh_layout_rects_impl(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   root_children : Array[HostNode[Node]],
 ) -> Map[Int32, @Taffy.Rect] {
@@ -3624,7 +3624,7 @@ priv struct LayoutDriver[Node] {
   set_pending_tx_anim : (@UiHostCore.AnimTransition?) -> Unit
   set_motion_context : (Bool, Int32?) -> Unit
   record_matched_exits : (
-    @UiHostCore.HostMotionOps[Node],
+    @HostDriverCore.HostMotionOps[Node],
     HostNode[Node],
     Double,
     Double,
@@ -3676,7 +3676,7 @@ fn[Node] sync_all_layout_children(
 
 ///|
 fn[Node] record_engine_matched_exits(
-  m : @UiHostCore.HostMotionOps[Node],
+  m : @HostDriverCore.HostMotionOps[Node],
   eng : LayoutEngine[Node],
   cur : HostNode[Node],
   parent_abs_x : Double,
@@ -3717,7 +3717,7 @@ fn[Node] record_engine_matched_exits(
 
 ///|
 fn[Node] make_taffy_layout_driver(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
 ) -> LayoutDriver[Node] {
   let eng = LayoutEngine::new(host)

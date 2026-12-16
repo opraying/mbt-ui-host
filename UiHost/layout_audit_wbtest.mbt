@@ -1,7 +1,7 @@
 ///|
 test "UiHostSession::audit_layout_tree detects negative sizes and NaN/Inf geometry" {
   let next_id = Ref(1)
-  let ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let ops : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val
@@ -76,7 +76,7 @@ test "UiHostSession::audit_layout_tree detects negative sizes and NaN/Inf geomet
   session.dispose()
 
   // Stale cached `last_frame` on an engine_layout=true session diverges from fresh recomputation
-  let eng_ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let eng_ops : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_kind) {
       let id = next_id.val

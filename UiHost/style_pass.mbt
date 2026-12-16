@@ -707,7 +707,7 @@ fn[Node] mark_z_order_dirty(
 
 ///|
 fn[Node] update_node_tracked_states(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   ensure_listener : (HostNode[Node]) -> Unit,
   live : HostNode[Node],
@@ -729,7 +729,7 @@ fn[Node] update_node_tracked_states(
 
 ///|
 fn[Node] finalize_pending_visuals(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
 ) -> Unit {
   if !style_state.pending_visual_applies.is_empty() {
@@ -774,7 +774,7 @@ fn[Node] finalize_pending_visuals(
 
 ///|
 fn[Node] sync_z_order_parents(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
 ) -> Unit {
   if style_state.z_dirty_parents.is_empty() {
@@ -1312,7 +1312,7 @@ fn should_apply_host_layout(
 
 ///|
 fn[Node] resolve_single_styled_node(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   node_engine : @FabricStyle.StyleEngine,
   node_scope : String?,
@@ -1608,7 +1608,7 @@ fn[Node] resolve_single_styled_node(
 
 ///|
 fn[Node] resolve_style_subtree(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   active_engine : @FabricStyle.StyleEngine,
   active_scope : String?,
@@ -1864,7 +1864,7 @@ fn[Node] resolve_style_subtree(
 
 ///|
 fn[Node] run_targeted_style_pass(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   mark_needs_layout : (() -> Unit)?,
   ensure_listener : (HostNode[Node]) -> Unit,
@@ -1934,7 +1934,7 @@ fn[Node] run_targeted_style_pass(
 
 ///|
 fn[Node] run_style_pass(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   mark_needs_layout : (() -> Unit)?,
   ensure_listener : (HostNode[Node]) -> Unit,
@@ -2003,7 +2003,7 @@ fn[Node] run_style_pass(
 
 ///|
 fn[Node] step_style_transitions(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
   nodes_by_id : Map[Int32, HostNode[Node]],
   dt_ms : Double,
@@ -2116,7 +2116,7 @@ fn[Node] style_allows_pointer_event(live : HostNode[Node]) -> Bool {
 
 ///|
 fn[Node] make_fabric_style_driver(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_state : StyleState[Node],
 ) -> StyleDriver[Node] {
   {
@@ -2311,7 +2311,7 @@ fn[Node] make_fabric_style_driver(
 
 ///|
 fn[Node] paint_fabric_color_swatch(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   swatch : Node,
   text : String,
 ) -> Unit {

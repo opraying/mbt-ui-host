@@ -83,7 +83,7 @@ fn[Node] find_system_fallback_cached(
 /// Write `prop` onto a spec-owned part while suppressing any synchronous
 /// echo event the backend fires from `set_prop` (controlled widgets).
 fn[Node] set_fallback_part(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   st : SystemFallbackState[Node],
   part : Node,
   prop : @UiHostCore.HostProp,
@@ -128,7 +128,7 @@ fn date_placeholder(mode : String) -> String {
 
 ///|
 fn[Node] refresh_date_field(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   st : SystemFallbackState[Node],
 ) -> Unit {
   guard st.parts.get(0) is Some(field) else { return }
@@ -158,7 +158,7 @@ fn[Node] paint_color_swatch(
 
 ///|
 fn[Node] nudge_fallback_stepper(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   st : SystemFallbackState[Node],
   dir : Double,
 ) -> Unit {
@@ -187,7 +187,7 @@ fn[Node] nudge_fallback_stepper(
 
 ///|
 fn[Node] create_system_fallback(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   entries : Array[SystemFallbackState[Node]],
   paint_swatch : ((Node, String) -> Unit)?,
@@ -315,7 +315,7 @@ fn[Node] create_system_fallback(
 
 ///|
 fn[Node] apply_system_fallback_prop(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   st : SystemFallbackState[Node],
   prop : @UiHostCore.HostProp,
@@ -394,7 +394,7 @@ fn[Node] apply_system_fallback_prop(
 
 ///|
 fn[Node] fallback_part_size(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   index : Int32,
   part : Node,
@@ -416,7 +416,7 @@ fn[Node] fallback_part_size(
 
 ///|
 fn[Node] measure_system_fallback(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   st : SystemFallbackState[Node],
   avail_w : Double?,
@@ -459,7 +459,7 @@ fn[Node] measure_system_fallback(
 /// Position spec-owned parts inside the container (engine-layout hosts only;
 /// CSS hosts lay them out through the container's flex class).
 fn[Node] layout_system_fallback(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   st : SystemFallbackState[Node],
   w : Double,
@@ -514,7 +514,7 @@ fn[Node] layout_system_fallback(
 /// `UiHostSession` installs these automatically for system views the backend
 /// did not `define_view`; backends may also register one explicitly.
 pub fn[Node] system_view_fallback_spec(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
 ) -> @UiHostCore.HostCustomViewSpec[Node]? {
   make_system_view_fallback_spec(host, name, paint_swatch=fn(swatch, text) {
@@ -524,7 +524,7 @@ pub fn[Node] system_view_fallback_spec(
 
 ///|
 fn[Node] make_system_view_fallback_spec(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   name : String,
   paint_swatch? : (Node, String) -> Unit,
 ) -> @UiHostCore.HostCustomViewSpec[Node]? {

@@ -1,6 +1,6 @@
 ///|
 /// AppKit UI Motion compositor bridge (`AppKitMotion`) implementing
-/// `@UiHostCore.HostMotionOps[Int32]` over `@MotionCa.CABackend`.
+/// `@HostDriverCore.HostMotionOps[Int32]` over `@MotionCa.CABackend`.
 ///
 /// Mount via `@HostAppKit.mount_window(window, app, props, setup=fn(s) {
 ///   ignore(@UiMotionAppKit.AppKitMotion::attach(s))
@@ -376,11 +376,11 @@ fn upgrade_residual_if_non_additive_active(
 }
 
 ///|
-/// Build the `@UiHostCore.HostMotionOps[Int32]` vtable backed by `self`.
+/// Build the `@HostDriverCore.HostMotionOps[Int32]` vtable backed by `self`.
 pub fn AppKitMotion::motion_ops(
   self : AppKitMotion,
-) -> @UiHostCore.HostMotionOps[Int32] {
-  @UiHostCore.HostMotionOps::make(
+) -> @HostDriverCore.HostMotionOps[Int32] {
+  @HostDriverCore.HostMotionOps::make(
     animate_frame=fn(node_id, from_rect, to_rect, tr) {
       let curve = curve_of_transition(tr)
       if curve.is_instant() {

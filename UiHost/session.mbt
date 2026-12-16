@@ -1,4 +1,7 @@
 ///|
+pub using @HostDriverCore {type HostOps, type HostMotionOps, type DesignHub}
+
+///|
 /// Retained host tree node managed by `UiHostSession[Node]`.
 ///
 /// Shared across Tailwind style cascade (`FabricStyle`), incremental layout
@@ -310,7 +313,7 @@ fn[Node] sync_pan_recognizer(live : HostNode[Node]) -> Unit {
 /// Consumed directly by `opraying/ui-native` (Effect UI Reconciler), `Holt`
 /// (`NativeSession` & `HermesSession`), or standalone imperative callers.
 pub struct UiHostSession[Node] {
-  priv host : @UiHostCore.HostOps[Node]
+  priv host : @HostDriverCore.HostOps[Node]
   priv style_driver : StyleDriver[Node]?
   priv layout_driver : LayoutDriver[Node]?
   priv mut dark_val : Bool
@@ -411,18 +414,19 @@ fn elapsed_us(start : Int64, end : Int64) -> Int64 {
 /// When `use_engine_layout` is omitted, follows `host.engine_layout`. Pass
 /// `use_engine_layout=false` when the host performs layout natively (e.g. DOM/CSS).
 pub fn[Node] UiHostSession::new(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   use_engine_layout? : Bool,
   device? : @UiHostCore.HostDeviceHub,
   design? : @TailwindTokens.DesignSystemSpec,
+  design_hub? : @HostDriverCore.DesignHub,
   profiler? : @Fabric.FrameProfiler,
   clock_us? : () -> Int64,
   window_key? : @UiHostCore.WindowKey,
 ) -> UiHostSession[Node] {
   let effective_engine_layout = use_engine_layout.unwrap_or(host.engine_layout)
-  let initial_design = match (design, device) {
+  let initial_design = match (design, design_hub) {
     (Some(d), _) => Some(d)
-    (None, Some(hub)) => Some(hub.design_system())
+    (None, Some(dh)) => Some(dh.active_design_system())
     (None, None) => None
   }
   let initial_dark = match device {
@@ -470,6 +474,7 @@ pub fn[Node] UiHostSession::new(
     initial_rtl,
     initial_safe_area,
     device?,
+    design_hub?,
     profiler?,
     clock_us?,
     window_key?,
@@ -480,7 +485,7 @@ pub fn[Node] UiHostSession::new(
 /// Create a CSS-Native `UiHostSession[Node]` with zero embedded `@FabricStyle`
 /// or `@Taffy` layout drivers so Web builds eliminate unused style/layout code.
 pub fn[Node] UiHostSession::new_css_native(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   device? : @UiHostCore.HostDeviceHub,
   profiler? : @Fabric.FrameProfiler,
   clock_us? : () -> Int64,
@@ -528,7 +533,7 @@ pub fn[Node] UiHostSession::new_css_native(
 
 ///|
 fn[Node] UiHostSession::new_internal(
-  host : @UiHostCore.HostOps[Node],
+  host : @HostDriverCore.HostOps[Node],
   style_driver : StyleDriver[Node]?,
   layout_driver : LayoutDriver[Node]?,
   initial_dark : Bool,
@@ -537,6 +542,7 @@ fn[Node] UiHostSession::new_internal(
   initial_rtl : Bool,
   initial_safe_area : (Double, Double, Double, Double),
   device? : @UiHostCore.HostDeviceHub,
+  design_hub? : @HostDriverCore.DesignHub,
   profiler? : @Fabric.FrameProfiler,
   clock_us? : () -> Int64,
   window_key? : @UiHostCore.WindowKey,
@@ -716,7 +722,49 @@ fn[Node] UiHostSession::new_internal(
     Some(hub) => session.wire_device_hub(hub)
     None => ()
   }
+  match design_hub {
+    Some(dh) => session.wire_design_hub(dh)
+    None => ()
+  }
   session
+}
+
+///|
+fn[Node] UiHostSession::wire_design_hub(
+  self : UiHostSession[Node],
+  dh : @HostDriverCore.DesignHub,
+) -> Unit {
+  let notify_or_restyle = fn() {
+    if self.disposed.val {
+      return
+    }
+    self.mark_full_style_dirty_if_styled()
+    match self.on_async_style_dirty {
+      Some(cb) => cb()
+      None => self.run_dirty_style_and_commit()
+    }
+  }
+  match self.style_driver {
+    Some(sd) => {
+      self.device_unsubs.push(
+        dh.on_design_system(fn(d) {
+          (sd.set_design)(d)
+          notify_or_restyle()
+        }),
+      )
+      for entry in dh.scoped_designs_snapshot() {
+        let (scope, d, dark_opt) = entry
+        (sd.set_scoped_design)(scope, d, dark_opt)
+      }
+      self.device_unsubs.push(
+        dh.on_scoped_design(fn(scope, d, dark_opt) {
+          (sd.set_scoped_design)(scope, d, dark_opt)
+          notify_or_restyle()
+        }),
+      )
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -770,27 +818,6 @@ fn[Node] UiHostSession::wire_device_hub(
       }
     }),
   )
-  match self.style_driver {
-    Some(sd) => {
-      self.device_unsubs.push(
-        hub.on_design_system(fn(d) {
-          (sd.set_design)(d)
-          notify_or_restyle()
-        }),
-      )
-      for entry in hub.scoped_designs_snapshot() {
-        let (scope, d, dark_opt) = entry
-        (sd.set_scoped_design)(scope, d, dark_opt)
-      }
-      self.device_unsubs.push(
-        hub.on_scoped_design(fn(scope, d, dark_opt) {
-          (sd.set_scoped_design)(scope, d, dark_opt)
-          notify_or_restyle()
-        }),
-      )
-    }
-    None => ()
-  }
   self.device_unsubs.push(
     hub.on_accessibility(fn(acc) {
       if self.reduce_motion_val != acc.reduce_motion {
@@ -3283,8 +3310,8 @@ pub fn[Node] UiHostSession::set_prop_on_node(
         None => ()
       }
     }
-    Chrome(m) => {
-      live.chrome_override = Some(m)
+    Chrome(raw) => {
+      live.chrome_override = @FabricStyle.decode_chrome_mode(raw)
       mark_node_style_dirty(live)
       self.mark_style_dirty()
     }

@@ -7,7 +7,7 @@ test "B-P0-09: UiHostSession::dispose tears down mounted & detached OS views, ca
   let cancelled : Array[Int32] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(_n, _f, _t, _tr) { () },
         animate_visuals=fn(_n, _p, _nx, _pa, _tr) { () },
         animate_presence_enter=fn(_n, _fx, _tr) { () },
@@ -420,14 +420,14 @@ test "B-P1-17: end_batch re-entrancy loop runs follow-up commit cleanly and fina
   )
   let trace : Array[String] = []
   let base_ops = mock.host_ops()
-  let wrapped_motion : @UiHostCore.HostMotionOps[Int32] = @UiHostCore.HostMotionOps::make(
+  let wrapped_motion : @HostDriverCore.HostMotionOps[Int32] = @HostDriverCore.HostMotionOps::make(
     animate_frame=fn(_n, _f, _t, _tr) { trace.push("animate_frame") },
     animate_visuals=fn(_n, _p, _nx, _pa, _tr) { trace.push("animate_visuals") },
     animate_presence_enter=fn(_n, _fx, _tr) { () },
     retire_node=fn(_n, _fx, _tr, _fin) { false },
     cancel_node=fn(_n) { () },
   )
-  let ops : @UiHostCore.HostOps[Int32] = @UiHostCore.HostOps::make(
+  let ops : @HostDriverCore.HostOps[Int32] = @HostDriverCore.HostOps::make(
     root_node=base_ops.root_node,
     create_node=base_ops.create_node,
     insert_before=base_ops.insert_before,
@@ -678,7 +678,7 @@ test "B-P0-17/18/19 + B-P1-06 + B-P0-20: z_index ordering, 4-mode pointerEvents,
   let non_finite_frames : Ref[Int32] = Ref(0)
   let total_frames : Ref[Int32] = Ref(0)
   let next_id : Ref[Int32] = Ref(1)
-  let guard_ops = @UiHostCore.HostOps::make(
+  let guard_ops = @HostDriverCore.HostOps::make(
     root_node=fn() { 0 },
     create_node=fn(_k) {
       let id = next_id.val
@@ -736,7 +736,7 @@ test "Wave 3.1a additive contracts: ViewRecyclePool + retiring_nodes guard + Dis
   let pending_finalizes : Array[() -> Unit] = []
   mock.set_motion_ops(
     Some(
-      @UiHostCore.HostMotionOps::make(
+      @HostDriverCore.HostMotionOps::make(
         animate_frame=fn(_n, _f, _t, _tr) { () },
         animate_visuals=fn(_n, _p, _nx, _pa, _tr) { () },
         animate_presence_enter=fn(_n, _fx, _tr) { () },
@@ -980,8 +980,12 @@ test "G-01 keep_alive: parked subtree receives updated design tokens, CSS vars, 
     viewport_h=480.0,
   )
   let dev = @HostTesting.TestDevice::new()
-  dev.hub().set_design_system(base_design)
-  let session = @UiHost.UiHostSession::new(mock.host_ops(), device=dev.hub())
+  let design_hub = @HostDriverCore.DesignHub::new(design=base_design)
+  let session = @UiHost.UiHostSession::new(
+    mock.host_ops(),
+    device=dev.hub(),
+    design_hub~,
+  )
 
   // Mount root with Tab A (active) and Tab B (same-mode container `flex flex-col`
   // whose `child_inherited` does NOT change when accent/radius tokens change).
@@ -1043,7 +1047,7 @@ test "G-01 keep_alive: parked subtree receives updated design tokens, CSS vars, 
   session.end_batch()
 
   // Update design tokens & CSS vars while Tab B is parked (same light mode, unchanged root color/font)
-  dev.hub().set_design_system(rose_sharp_design)
+  design_hub.set_design_system(rose_sharp_design)
   let a_btn_rose = mock.visuals_of(a_btn_nid).unwrap()
   assert_eq(a_btn_rose.view.background.r(), 225)
   assert_eq(a_btn_rose.view.background.g(), 29)

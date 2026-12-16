@@ -50,7 +50,7 @@ test "FUZZ UiHost: random tree mutations, reparenting, resizes, measure_content_
   let seed : Ref[UInt32] = Ref(0x13579BDFU)
   let vp : Ref[(Double, Double, Double)] = Ref((960.0, 720.0, 2.0))
   let next_id : Ref[Int32] = Ref(1)
-  let host = @UiHostCore.HostOps::make(
+  let host = @HostDriverCore.HostOps::make(
     engine_layout=true,
     root_node=fn() { 0 },
     create_node=fn(_kind) {

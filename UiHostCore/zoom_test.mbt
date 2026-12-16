@@ -1,35 +1,5 @@
 ///|
-test "UiHostCore parse_cursor_mode, ZoomGesture codec, and decode_host_prop" {
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("colResize"),
-    Some(@FabricStyle.CursorMode::ColResize),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("col-resize"),
-    Some(@FabricStyle.CursorMode::ColResize),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("openHand"),
-    Some(@FabricStyle.CursorMode::Grab),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("closedHand"),
-    Some(@FabricStyle.CursorMode::Grabbing),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("grab"),
-    Some(@FabricStyle.CursorMode::Grab),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("grabbing"),
-    Some(@FabricStyle.CursorMode::Grabbing),
-  )
-  assert_eq(
-    @UiHostCore.parse_cursor_mode("pointer"),
-    Some(@FabricStyle.CursorMode::Pointer),
-  )
-  assert_eq(@UiHostCore.parse_cursor_mode(""), None)
-
+test "UiHostCore ZoomGesture codec and decode_host_prop" {
   let g = @UiHostCore.ZoomGesture::make(
     phase=Start,
     source=Pinch,
