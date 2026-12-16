@@ -148,6 +148,12 @@ pub fn take_pending_animation() -> AnimTransition?
 
 pub fn text_run(String, class? : String) -> TextRun
 
+pub fn web_base_css(viewport_mode? : WebViewportMode) -> String
+
+pub fn web_base_css_with_options(WebBaseCssOptions) -> String
+
+pub fn web_reset_css() -> String
+
 pub fn win32_is_modifier_vk(Int32) -> Bool
 
 pub fn win32_phys_key(Int32, Int32, Bool) -> Int32
@@ -979,6 +985,23 @@ pub impl Show for TextRole
 pub(all) struct TextRun {
   text : String
   class : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WebBaseCssOptions {
+  include_reset : Bool
+  include_base : Bool
+  include_uin_components : Bool
+  viewport_mode : WebViewportMode
+}
+pub fn WebBaseCssOptions::app_shell() -> Self
+pub fn WebBaseCssOptions::default() -> Self
+pub fn WebBaseCssOptions::document() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebViewportMode {
+  Document
+  AppShell
 }
 
 #derive(Eq, @debug.Debug)

@@ -603,12 +603,19 @@ fn upsert_style_element(
 }
 
 ///|
-fn ensure_theme_stylesheet(doc : @Dom.Document) -> Unit {
+fn ensure_theme_stylesheet(
+  doc : @Dom.Document,
+  viewport_mode~ : @UiHostCore.WebViewportMode = Document,
+) -> Unit {
   let existing = doc.get_element_by_id(DOM_STYLE_ELEMENT_ID) catch { _ => None }
   if existing is Some(_) {
     return
   }
-  upsert_style_element(doc, DOM_STYLE_ELEMENT_ID, dom_theme_css())
+  upsert_style_element(
+    doc,
+    DOM_STYLE_ELEMENT_ID,
+    dom_theme_css(viewport_mode~),
+  )
 }
 
 ///|
@@ -858,8 +865,9 @@ pub fn DomNativeSurface::new(
   doc : @Dom.Document,
   container : @Dom.Element,
   css_native~ : Bool = false,
+  viewport_mode~ : @UiHostCore.WebViewportMode = Document,
 ) -> DomNativeSurface {
-  ensure_theme_stylesheet(doc)
+  ensure_theme_stylesheet(doc, viewport_mode~)
   add_class(container, "uin-root")
   let root_node = new_dom_node(
     @UiHostCore.NativeKind::Root,
@@ -895,8 +903,14 @@ pub fn DomNativeSurface::new_css_native(
   doc : @Dom.Document,
   container : @Dom.Element,
   css? : String,
+  viewport_mode~ : @UiHostCore.WebViewportMode = Document,
 ) -> DomNativeSurface {
-  let surface = DomNativeSurface::new(doc, container, css_native=true)
+  let surface = DomNativeSurface::new(
+    doc,
+    container,
+    css_native=true,
+    viewport_mode~,
+  )
   match css {
     Some(sheet) => surface.apply_css_stylesheet(sheet)
     None => ()

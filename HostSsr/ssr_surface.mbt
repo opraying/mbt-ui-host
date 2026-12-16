@@ -1212,6 +1212,7 @@ pub fn SsrSurface::collect_css(
   self : SsrSurface,
   include_base_css~ : Bool = true,
   include_theme_vars~ : Bool = true,
+  viewport_mode~ : @UiHostCore.WebViewportMode = Document,
   design? : @TailwindTokens.DesignSystemSpec,
 ) -> String {
   let eff_design = match design {
@@ -1222,7 +1223,7 @@ pub fn SsrSurface::collect_css(
   self.collect_classes_into(sheet)
   let tw_css = sheet.to_css(include_theme_vars~)
   if include_base_css {
-    ssr_base_theme_css() + "\n" + tw_css
+    ssr_base_theme_css(viewport_mode~) + "\n" + tw_css
   } else {
     tw_css
   }
