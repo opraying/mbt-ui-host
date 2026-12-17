@@ -870,10 +870,24 @@ fn apply_uikit_border_sides(
 }
 
 ///|
+/// Host fallback dimming for a disabled pressable: `0.45` only when the style
+/// layer left opacity at `1.0`. A kit that styles its own disabled state
+/// (`disabled:opacity-*`) is not dimmed a second time.
+fn disabled_dim_factor(dimmable : Bool, style_opacity : Double) -> Double {
+  if dimmable && style_opacity >= 1.0 {
+    0.45
+  } else {
+    1.0
+  }
+}
+
+///|
 fn sync_node_alpha(node : UIKitNode) -> Unit {
-  let is_dimmed_disabled = node.disabled &&
-    (node.kind == RowButton || node.kind == Button)
-  let base = node.opacity * (if is_dimmed_disabled { 0.45 } else { 1.0 })
+  let base = node.opacity *
+    disabled_dim_factor(
+      node.disabled && (node.kind == RowButton || node.kind == Button),
+      node.opacity,
+    )
   let eff = if node.is_pressed && !node.disabled && node.pressed_opacity < 1.0 {
     base * node.pressed_opacity
   } else {
