@@ -40,3 +40,4 @@
 *.yaml
 *.supp
 /scratchpad/
+/.github/
