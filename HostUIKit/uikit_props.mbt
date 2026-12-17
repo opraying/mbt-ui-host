@@ -665,6 +665,12 @@ fn UIKitSurface::set_prop(
           Some(tf) => tf.set_secure_text_entry(secure)
           None => ()
         }
+      } else if val is Str(raw) && ck.has_prefix("ios") {
+        // `ios={…}` platform props (`iosTextContentType`, `iosKeyboardType`).
+        match node.field {
+          Some(tf) => ignore(apply_ios_text_field_prop(tf, ck, raw))
+          None => ()
+        }
       }
     ClassName(cls) =>
       if cls.is_empty() && node.props.get("chrome") is None {

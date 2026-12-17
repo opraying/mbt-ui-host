@@ -1072,6 +1072,12 @@ fn AppKitSurface::set_prop_on_node(
     | ScrollOffsetY(_)
     | ClassName(_)
     | Chrome(_) => ()
+    CustomProp(ck, Str(raw)) if ck.has_prefix("macos") =>
+      // `macos={…}` platform props (`macosKeyEquivalent`, `macosKeyModifiers`).
+      match node.button {
+        Some(btn) => ignore(apply_macos_button_prop(btn, ck, raw))
+        None => ()
+      }
     CustomProp(ck, Str(raw)) =>
       if ck == "__rich_resolved" && raw != node.rich_raw {
         node.rich_raw = raw
