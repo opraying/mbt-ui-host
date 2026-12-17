@@ -15,6 +15,12 @@ test "macos platform props set NSButton keyEquivalent and modifier mask" {
   assert_eq(btn.key_equivalent(), "\r")
   assert_eq(btn.key_equivalent_modifier_mask().bits(), 0L)
   assert_false(apply_macos_button_prop(btn, "macosUnknown", "x"))
+  // Every macos wire key the host protocol declares is applied here.
+  let declared = @UiHostCore.native_platform_prop_wires_for("macos")
+  assert_true(declared.length() > 0)
+  for key in declared {
+    assert_true(apply_macos_button_prop(btn, key, ""), msg=key)
+  }
   assert_eq(
     appkit_key_modifier_mask("cmd + alt+ctrl").bits(),
     @AppKit.NSEventModifierFlags::command().bits() |
