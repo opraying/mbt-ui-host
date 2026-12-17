@@ -76,7 +76,7 @@ fn expected_ssr_tag(
       }
     }
     Progress => "progress"
-    Custom("canvas") => "canvas"
+    Custom("canvas") | Custom("gpu") => "canvas"
     Custom("text_area") => "textarea"
     Custom(_) => "div"
   }

@@ -22,6 +22,8 @@ pub(all) struct UIKitGpuSurfaceEvent {
 priv struct UIKitGpuCallbacks {
   mut on_ready : ((UIKitGpuSurfaceEvent) -> Unit)?
   mut on_resize : ((UIKitGpuSurfaceEvent) -> Unit)?
+  mut on_gpu_ready : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
+  mut on_gpu_resize : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
   mut on_destroy : ((Int32, Int32) -> Unit)?
 }
 
@@ -387,6 +389,25 @@ pub fn UIKitGpuRegistry::set_surface_callbacks(
 }
 
 ///|
+/// Install or replace portable `@UiGpu.GpuSurfaceEvent` callbacks after registration.
+pub fn UIKitGpuRegistry::set_portable_callbacks(
+  self : UIKitGpuRegistry,
+  on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_destroy? : (Int32, Int32) -> Unit,
+) -> Unit {
+  if on_ready is Some(_) {
+    self.cbs.on_gpu_ready = on_ready
+  }
+  if on_resize is Some(_) {
+    self.cbs.on_gpu_resize = on_resize
+  }
+  if on_destroy is Some(_) {
+    self.cbs.on_destroy = on_destroy
+  }
+}
+
+///|
 /// Register the UIKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) on
 /// `session` backed by `surface`.
 pub fn register_gpu_view(
@@ -395,11 +416,15 @@ pub fn register_gpu_view(
   on_surface_ready? : (UIKitGpuSurfaceEvent) -> Unit,
   on_surface_resize? : (UIKitGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> UIKitGpuRegistry {
   let natives : Map[Int32, UIKitGpuNative] = Map([])
   let cbs : UIKitGpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
+    on_gpu_ready,
+    on_gpu_resize,
     on_destroy: on_surface_destroy,
   }
   let default_device = @Metal.mtl_create_system_default_device()
@@ -519,10 +544,40 @@ pub fn register_gpu_view(
           Some(cb) => cb(ev)
           None => ()
         }
+        match cbs.on_gpu_ready {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: MetalLayer(uikit_gpu_layer_ptr(n.metal_layer)),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
+          None => ()
+        }
       }
       if changed {
         match cbs.on_resize {
           Some(cb) => cb(ev)
+          None => ()
+        }
+        match cbs.on_gpu_resize {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: MetalLayer(uikit_gpu_layer_ptr(n.metal_layer)),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
           None => ()
         }
       }

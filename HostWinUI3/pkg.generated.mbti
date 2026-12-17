@@ -22,7 +22,7 @@ pub fn register_canvas_view(WinUI3Surface, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_default_plugins(WinUI3Surface, @UiHost.UiHostSession[Int32]) -> Unit
 
-pub fn register_gpu_view(WinUI3Surface, @UiHost.UiHostSession[Int32], on_surface_ready? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_resize? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> WinUI3GpuRegistry
+pub fn register_gpu_view(WinUI3Surface, @UiHost.UiHostSession[Int32], on_surface_ready? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_resize? : (WinUI3GpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit, on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit) -> WinUI3GpuRegistry
 
 pub let surface_slot : @UiHostCore.SurfaceSlot[WinUI3Surface]
 
@@ -49,6 +49,7 @@ pub fn WinUI3GpuRegistry::presents_of(Self, Int32) -> Int64
 pub fn WinUI3GpuRegistry::renderer_error_of(Self, Int32) -> String
 pub fn WinUI3GpuRegistry::renderer_of(Self, Int32) -> String?
 pub fn WinUI3GpuRegistry::set_backend(Self, Int32, String) -> Unit
+pub fn WinUI3GpuRegistry::set_portable_callbacks(Self, on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 pub fn WinUI3GpuRegistry::set_surface_callbacks(Self, on_ready? : (WinUI3GpuSurfaceEvent) -> Unit, on_resize? : (WinUI3GpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 pub fn WinUI3GpuRegistry::surface_size_of(Self, Int32) -> (Int32, Int32, Double)?
 pub fn WinUI3GpuRegistry::total_present_ms_of(Self, Int32) -> Double
@@ -95,6 +96,7 @@ pub fn WinUI3Surface::set_presentation_transform(Self, Int32, (Double, Double, D
 pub fn WinUI3Surface::set_relayout_callback(Self, (() -> Unit)?) -> Unit
 pub fn WinUI3Surface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn WinUI3Surface::snapshot_json(Self) -> @json.Json
+pub fn WinUI3Surface::start_frame_loop(Self, (Double) -> Unit) -> () -> Unit
 pub fn WinUI3Surface::text_by_testid(Self, String) -> String?
 pub impl @UiHostCore.NativeViewHost for WinUI3Surface
 pub impl @HostDriverCore.PresentationHost for WinUI3Surface

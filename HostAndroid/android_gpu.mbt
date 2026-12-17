@@ -35,6 +35,8 @@ pub(all) struct AndroidGpuSurfaceEvent {
 priv struct AndroidGpuCallbacks {
   on_ready : ((AndroidGpuSurfaceEvent) -> Unit)?
   on_resize : ((AndroidGpuSurfaceEvent) -> Unit)?
+  on_gpu_ready : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
+  on_gpu_resize : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
   on_destroy : ((Int32, Int32) -> Unit)?
 }
 
@@ -281,10 +283,40 @@ fn AndroidSurface::make_android_gpu_spec(
           Some(cb) => cb(ev)
           None => ()
         }
+        match cbs.on_gpu_ready {
+          Some(cb) =>
+            cb({
+              host_node_id: ev.host_node_id,
+              handle: ev.handle,
+              surface: AndroidNativeWindow(n.window),
+              width: ev.width,
+              height: ev.height,
+              pixel_width: ev.pixel_width,
+              pixel_height: ev.pixel_height,
+              scale: ev.scale,
+              format: ev.format,
+            })
+          None => ()
+        }
       }
       if changed {
         match cbs.on_resize {
           Some(cb) => cb(ev)
+          None => ()
+        }
+        match cbs.on_gpu_resize {
+          Some(cb) =>
+            cb({
+              host_node_id: ev.host_node_id,
+              handle: ev.handle,
+              surface: AndroidNativeWindow(n.window),
+              width: ev.width,
+              height: ev.height,
+              pixel_width: ev.pixel_width,
+              pixel_height: ev.pixel_height,
+              scale: ev.scale,
+              format: ev.format,
+            })
           None => ()
         }
       }
@@ -321,10 +353,14 @@ pub fn register_gpu_view(
   on_surface_ready? : (AndroidGpuSurfaceEvent) -> Unit,
   on_surface_resize? : (AndroidGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> Unit {
   let cbs : AndroidGpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
+    on_gpu_ready,
+    on_gpu_resize,
     on_destroy: on_surface_destroy,
   }
   session.define_view(@UiGpu.GPU_VIEW_NAME, surface.make_android_gpu_spec(cbs))

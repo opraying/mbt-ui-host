@@ -199,6 +199,30 @@ pub fn WinUI3Surface::request_frame(
 }
 
 ///|
+/// Start a continuous WinUI3 compositor/timer frame loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure.
+pub fn WinUI3Surface::start_frame_loop(
+  self : WinUI3Surface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  fn schedule_next() -> Unit {
+    if stopped.val || self.closed {
+      return
+    }
+    self.request_frame(fn(ts_ms) {
+      if stopped.val || self.closed {
+        return
+      }
+      cb(ts_ms)
+      schedule_next()
+    })
+  }
+  schedule_next()
+  fn() { stopped.val = true }
+}
+
+///|
 /// `"compositor"` once frames follow `CompositionTarget.Rendering`,
 /// `"timer"` for the 16 ms fallback.
 pub fn WinUI3Surface::frame_clock(_self : WinUI3Surface) -> String {

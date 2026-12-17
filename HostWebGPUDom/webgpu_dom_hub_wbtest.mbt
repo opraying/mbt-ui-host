@@ -16,3 +16,24 @@ test "dom hub reports WebGPU unavailable without navigator.gpu" {
   WebGpuDomHub::request(fn(_) { ready.val = true }, fn(e) { errors.push(e) })
   assert_false(ready.val)
 }
+
+///|
+test "dom engine surface base is disjoint from node slots" {
+  assert_true(WEBGPU_DOM_ENGINE_SURFACE_BASE > 0)
+}
+
+///|
+test "dom hub acquire_shared reports unavailability consistently across callers" {
+  let errors1 : Array[String] = []
+  let errors2 : Array[String] = []
+  let ready = Ref(false)
+  WebGpuDomHub::acquire_shared(fn(_) { ready.val = true }, fn(e) {
+    errors1.push(e)
+  })
+  WebGpuDomHub::acquire_shared(fn(_) { ready.val = true }, fn(e) {
+    errors2.push(e)
+  })
+  assert_false(ready.val)
+  assert_eq(errors1.length(), 1)
+  assert_eq(errors2.length(), 1)
+}

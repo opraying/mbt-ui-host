@@ -125,6 +125,8 @@ pub fn register_gpu_view(
   on_surface_ready? : (DomGpuSurfaceEvent) -> Unit,
   on_surface_resize? : (DomGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> Unit {
   let natives : Map[Int32, DomGpuNative] = Map([])
   let views_ref : Ref[@UiGpuView.GpuViews?] = Ref(None)
@@ -141,7 +143,7 @@ pub fn register_gpu_view(
     now_ms=dom_now_ms_js,
     size~,
     create=fn() {
-      let el = create_el_or_abort(surface.doc, "canvas")
+      let el = surface.take_adopted_or_create_el("canvas")
       let id = surface.register_view(el)
       dom_gpu_sync_canvas_js(el.as_any(), 0, 0, "bgra8unorm")
       let n : DomGpuNative = {
@@ -252,10 +254,40 @@ pub fn register_gpu_view(
           Some(cb) => cb(ev)
           None => ()
         }
+        match on_gpu_ready {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: DomCanvas(n.key),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
+          None => ()
+        }
       }
       if changed {
         match on_surface_resize {
           Some(cb) => cb(ev)
+          None => ()
+        }
+        match on_gpu_resize {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: DomCanvas(n.key),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
           None => ()
         }
       }

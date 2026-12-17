@@ -43,7 +43,7 @@ pub fn register_canvas_view(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
 pub fn register_default_plugins(AppKitSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
-pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> AppKitGpuRegistry
+pub fn register_gpu_view(AppKitSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit, on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit) -> AppKitGpuRegistry
 
 pub fn register_system_views(AppKitSurface) -> Unit
 
@@ -82,6 +82,7 @@ pub fn AppKitGpuRegistry::present_iosurface_id(Self, Int32, UInt32, contents_gra
 pub fn AppKitGpuRegistry::renderer_error_of(Self, Int32) -> String
 pub fn AppKitGpuRegistry::renderer_of(Self, Int32) -> String?
 pub fn AppKitGpuRegistry::set_backend(Self, Int32, String) -> Unit
+pub fn AppKitGpuRegistry::set_portable_callbacks(Self, on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 pub fn AppKitGpuRegistry::set_surface_callbacks(Self, on_ready? : (AppKitGpuSurfaceEvent) -> Unit, on_resize? : (AppKitGpuSurfaceEvent) -> Unit, on_destroy? : (Int32, Int32) -> Unit) -> Unit
 
 pub(all) struct AppKitGpuSurfaceEvent {
@@ -168,6 +169,7 @@ pub fn AppKitSurface::set_num_testid(Self, String, Double) -> Bool
 pub fn AppKitSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AppKitSurface::set_viewport_size(Self, Double, Double) -> Unit
 pub fn AppKitSurface::snapshot_json(Self) -> @json.Json
+pub fn AppKitSurface::start_frame_loop(Self, (Double) -> Unit) -> () -> Unit
 pub fn AppKitSurface::surface_view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::text_by_testid(Self, String) -> String?
 pub fn AppKitSurface::text_measure_cache_stats(Self) -> (Int64, Int64)

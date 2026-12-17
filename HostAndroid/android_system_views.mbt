@@ -730,6 +730,8 @@ fn AndroidSurface::register_system_views(self : AndroidSurface) -> Unit {
         self.make_android_gpu_spec({
           on_ready: None,
           on_resize: None,
+          on_gpu_ready: None,
+          on_gpu_resize: None,
           on_destroy: None,
         })
       },

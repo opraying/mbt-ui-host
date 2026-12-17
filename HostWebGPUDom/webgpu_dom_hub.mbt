@@ -60,10 +60,12 @@ priv struct DomHubSlot {
 ///|
 /// Shared browser WebGPU device + HDB1 renderer for a page's DOM views.
 pub struct WebGpuDomHub {
+  priv id : Int32
   priv exec : @browser.WebGpuExecutor
   priv context : @gpu.GpuContext
   priv device : @gpu.GpuDevice
-  priv renderer : @UiCanvasWebGPU.CanvasWebGpuRenderer
+  priv text : &@UiCanvas.CanvasTextRasterizer
+  priv mut renderer : @UiCanvasWebGPU.CanvasWebGpuRenderer?
   priv slots : Map[Int32, DomHubSlot]
   priv now_ms : () -> Double
   /// Last error (`""` when the last present succeeded)
@@ -78,6 +80,20 @@ pub struct WebGpuDomHub {
 }
 
 ///|
+let next_dom_hub_id : Ref[Int32] = Ref(0)
+
+///|
+priv enum SharedDomHubState {
+  Uninit
+  Pending(Array[((WebGpuDomHub) -> Unit, (String) -> Unit)])
+  Ready(WebGpuDomHub)
+  Failed(String)
+}
+
+///|
+let shared_dom_hub : Ref[SharedDomHubState] = Ref(Uninit)
+
+///|
 /// `true` when the page exposes `navigator.gpu`.
 pub fn webgpu_dom_available() -> Bool {
   @browser.WebGpuExecutor::is_webgpu_available()
@@ -85,19 +101,24 @@ pub fn webgpu_dom_available() -> Bool {
 
 ///|
 /// Build a hub on an acquired browser executor (`text` shapes and
-/// rasterizes `DrawText` glyphs; `DomCanvasText` by default).
+/// rasterizes `DrawText` glyphs; `DomCanvasText` by default). The HDB1
+/// `CanvasWebGpuRenderer` is created lazily on the first HDB1 `present` or
+/// `renderer()` call.
 pub fn WebGpuDomHub::new(
   exec : @browser.WebGpuExecutor,
   text~ : &@UiCanvas.CanvasTextRasterizer = DomCanvasText::new(),
 ) -> WebGpuDomHub raise @gpu.GpuError {
+  ignore(raise_type_guard())
   let context = @gpu.GpuContext::new(exec)
   let device = context.device()
-  let renderer = @UiCanvasWebGPU.CanvasWebGpuRenderer::new(device, text~)
+  next_dom_hub_id.val += 1
   {
+    id: next_dom_hub_id.val,
     exec,
     context,
     device,
-    renderer,
+    text,
+    renderer: None,
     slots: Map([]),
     now_ms: hub_now_ms_js,
     last_error: "",
@@ -105,6 +126,33 @@ pub fn WebGpuDomHub::new(
     last_ms: 0.0,
     last_stats: None,
     clear: { r: 0.0, g: 0.0, b: 0.0, a: 0.0, },
+  }
+}
+
+///|
+fn raise_type_guard() -> Unit raise @gpu.GpuError {
+  if false {
+    raise @gpu.GpuError::GpuError("")
+  }
+}
+
+///|
+fn WebGpuDomHub::ensure_renderer(
+  self : WebGpuDomHub,
+) -> Result[@UiCanvasWebGPU.CanvasWebGpuRenderer, String] {
+  match self.renderer {
+    Some(r) => Ok(r)
+    None =>
+      try {
+        let r = @UiCanvasWebGPU.CanvasWebGpuRenderer::new(
+          self.device,
+          text=self.text,
+        )
+        self.renderer = Some(r)
+        Ok(r)
+      } catch {
+        e => Err("renderer init failed: \{e.message()}")
+      }
   }
 }
 
@@ -128,6 +176,57 @@ pub fn WebGpuDomHub::request(
     },
     on_error,
   )
+}
+
+///|
+/// Single-flight shared browser WebGPU device acquisition: concurrent callers
+/// share one `request_default_async` flight and receive the same `WebGpuDomHub`.
+/// Calling `destroy()` resets the shared state so future mounts can re-acquire.
+pub fn WebGpuDomHub::acquire_shared(
+  on_ready : (WebGpuDomHub) -> Unit,
+  on_error : (String) -> Unit,
+  text~ : &@UiCanvas.CanvasTextRasterizer = DomCanvasText::new(),
+) -> Unit {
+  match shared_dom_hub.val {
+    Ready(hub) => on_ready(hub)
+    Failed(err) => on_error(err)
+    Pending(waiters) => waiters.push((on_ready, on_error))
+    Uninit => {
+      let waiters : Array[((WebGpuDomHub) -> Unit, (String) -> Unit)] = [
+        (on_ready, on_error),
+      ]
+      shared_dom_hub.val = Pending(waiters)
+      WebGpuDomHub::request(
+        fn(hub) {
+          let pending = match shared_dom_hub.val {
+            Pending(ws) => ws
+            _ => []
+          }
+          shared_dom_hub.val = Ready(hub)
+          for w in pending {
+            (w.0)(hub)
+          }
+        },
+        fn(err) {
+          let pending = match shared_dom_hub.val {
+            Pending(ws) => ws
+            _ => []
+          }
+          shared_dom_hub.val = Failed(err)
+          for w in pending {
+            (w.1)(err)
+          }
+        },
+        text~,
+      )
+    }
+  }
+}
+
+///|
+/// Shared browser `GPUDevice` owned by this `WebGpuDomHub`.
+pub fn WebGpuDomHub::raw_device(self : WebGpuDomHub) -> @jsgpu.GPUDevice {
+  self.exec.raw_device()
 }
 
 ///|
@@ -173,11 +272,21 @@ pub fn WebGpuDomHub::view_count(self : WebGpuDomHub) -> Int32 {
 }
 
 ///|
-/// The shared renderer (stats in `last`).
+/// The shared renderer (stats in `last`), created lazily if not yet allocated.
 pub fn WebGpuDomHub::renderer(
   self : WebGpuDomHub,
-) -> @UiCanvasWebGPU.CanvasWebGpuRenderer {
-  self.renderer
+) -> @UiCanvasWebGPU.CanvasWebGpuRenderer raise @gpu.GpuError {
+  match self.renderer {
+    Some(r) => r
+    None => {
+      let r = @UiCanvasWebGPU.CanvasWebGpuRenderer::new(
+        self.device,
+        text=self.text,
+      )
+      self.renderer = Some(r)
+      r
+    }
+  }
 }
 
 ///|
@@ -205,6 +314,13 @@ pub fn WebGpuDomHub::present(
   }
   guard @UiCanvas.draw_batch_decode(hdb1) is Some(cmds) else {
     return Err("webgpu present: not an HDB1 draw batch")
+  }
+  let renderer = match self.ensure_renderer() {
+    Ok(r) => r
+    Err(e) => {
+      self.last_error = e
+      return Err(e)
+    }
   }
   let result = try {
     let slot = match self.slots.get(node) {
@@ -258,7 +374,7 @@ pub fn WebGpuDomHub::present(
     }
     let view = slot.canvas.get_current_texture_view()
     let encoder = self.device.create_command_encoder(label="hdb1-present")
-    let stats = self.renderer.encode(
+    let stats = renderer.encode(
       encoder,
       view,
       slot.canvas.format(),
@@ -326,4 +442,8 @@ pub fn WebGpuDomHub::destroy(self : WebGpuDomHub) -> Unit {
     self.release(node)
   }
   self.exec.destroy()
+  match shared_dom_hub.val {
+    Ready(hub) if hub.id == self.id => shared_dom_hub.val = Uninit
+    _ => ()
+  }
 }

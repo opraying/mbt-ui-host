@@ -214,6 +214,8 @@ pub struct AndroidSurface {
   priv mut appearance : Bool?
   priv mut is_rtl : Bool
   priv mut safe_insets : @UiHostCore.Insets
+  // Last `status_bar_style` host effect; drives bar icons + bar backdrop.
+  priv mut status_bar_style : @UiHostCore.StatusBarStyle
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv env_listeners : Array[(Bool, Bool, @UiHostCore.Insets) -> Unit]
   priv mut share_handler : ((String) -> Bool)?
@@ -404,6 +406,36 @@ fn read_accessibility_state(
 }
 
 ///|
+/// Apply `style` to the system bars. Edge-to-edge is enforced from API 35
+/// (`setStatusBarColor` is a no-op there), so the bar backdrop is the root
+/// frame's background showing through its system-bar padding; the window bar
+/// colour is still set for older releases. `LightContent` = light icons on a
+/// black backdrop (full-bleed dark content such as a GPU canvas),
+/// `DarkContent` = dark icons on a light backdrop, `Default`/`Hidden` follow
+/// the theme surface for `dark`.
+fn apply_system_bars(
+  activity : @AndroidApp.Activity,
+  root_frame : @AndroidWidget.FrameLayout,
+  style : @UiHostCore.StatusBarStyle,
+  dark : Bool,
+) -> Unit {
+  let (color, light_icons) = match style {
+    LightContent => ((0xFF000000 : UInt32).reinterpret_as_int(), false)
+    DarkContent => ((0xFFF6F7F9 : UInt32).reinterpret_as_int(), true)
+    Hidden | Default => (surface_argb(Window, dark~), !dark)
+  }
+  root_frame.set_background_color(color)
+  let window = activity.window()
+  @AndroidView.configure_edge_to_edge(
+    window,
+    light_status_bar=light_icons,
+    light_nav_bar=light_icons,
+  )
+  window.set_status_bar_color(color)
+  window.set_navigation_bar_color(color)
+}
+
+///|
 /// Create a new `AndroidSurface` hosting a root `@AndroidWidget.FrameLayout`
 /// attached to `activity`.
 pub fn AndroidSurface::new(
@@ -422,12 +454,11 @@ pub fn AndroidSurface::new(
     )
     root_frame.set_layout_params(root_lp)
     root_frame.set_background_color(surface_argb(Window, dark=dark_mode))
-    @AndroidView.configure_edge_to_edge(
-      activity.window(),
-      light_status_bar=!dark_mode,
-      light_nav_bar=!dark_mode,
-    )
     activity.set_content_view(root_frame.as_view())
+    // After `set_content_view`: installing the decor applies the activity
+    // theme's bar appearance (e.g. a dark DeviceDefault theme's white icons),
+    // which would override an appearance configured before it.
+    apply_system_bars(activity, root_frame, Default, dark_mode)
 
     let root_node = new_android_node(AFrame(root_frame))
     root_node.surface = @UiHostCore.SurfaceToken::Window
@@ -446,6 +477,7 @@ pub fn AndroidSurface::new(
       appearance: None,
       is_rtl: direction == Rtl,
       safe_insets: @UiHostCore.Insets::zero(),
+      status_bar_style: Default,
       device_hub,
       env_listeners: [],
       share_handler: None,
@@ -868,13 +900,8 @@ pub fn AndroidSurface::set_appearance(
       return
     }
     self.dark_mode = d
-    self.root_frame.set_background_color(surface_argb(Window, dark=d))
     self.restyle_all()
-    @AndroidView.configure_edge_to_edge(
-      self.activity.window(),
-      light_status_bar=!d,
-      light_nav_bar=!d,
-    )
+    apply_system_bars(self.activity, self.root_frame, self.status_bar_style, d)
     match self.device_hub {
       Some(hub) => hub.set_color_scheme(if d { Dark } else { Light })
       None => ()

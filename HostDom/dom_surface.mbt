@@ -1478,3 +1478,31 @@ pub fn DomNativeSurface::close(self : DomNativeSurface) -> Unit {
   self.nodes.clear()
   self.testids.clear()
 }
+
+///|
+/// Start a continuous `requestAnimationFrame` loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure.
+pub fn DomNativeSurface::start_frame_loop(
+  self : DomNativeSurface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  fn schedule_next() -> Unit {
+    if stopped.val || self.closed {
+      return
+    }
+    ignore(
+      @JsRuntime.request_animation_frame(fn(ts_ms) {
+        if stopped.val || self.closed {
+          return
+        }
+        cb(ts_ms)
+        schedule_next()
+      }),
+    ) catch {
+      _ => stopped.val = true
+    }
+  }
+  schedule_next()
+  fn() { stopped.val = true }
+}

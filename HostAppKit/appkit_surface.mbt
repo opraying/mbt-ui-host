@@ -2071,3 +2071,24 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
   self.by_testid.clear()
   self.focused_node = None
 }
+
+///|
+/// Start a continuous vsync display-frame loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure that cancels the display-link subscription.
+pub fn AppKitSurface::start_frame_loop(
+  self : AppKitSurface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  let range = @QuartzCore.CAFrameRateRange::new(60.0, 120.0, 120.0)
+  let sub = self.root_view.on_display_frame(
+    fn(ts_ms) { if !stopped.val && !self.closed { cb(ts_ms) } },
+    preferred_frame_rate_range=range,
+  )
+  fn() {
+    if !stopped.val {
+      stopped.val = true
+      sub.cancel()
+    }
+  }
+}

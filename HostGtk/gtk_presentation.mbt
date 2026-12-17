@@ -205,6 +205,30 @@ pub fn GtkSurface::request_frame(
 }
 
 ///|
+/// Start a continuous GTK frame-clock loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure.
+pub fn GtkSurface::start_frame_loop(
+  self : GtkSurface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  fn schedule_next() -> Unit {
+    if stopped.val || self.closed {
+      return
+    }
+    self.request_frame(fn(ts_ms) {
+      if stopped.val || self.closed {
+        return
+      }
+      cb(ts_ms)
+      schedule_next()
+    })
+  }
+  schedule_next()
+  fn() { stopped.val = true }
+}
+
+///|
 /// Reduce motion: `GTK_REDUCE_MOTION=1` in the environment (GTK 4 has no
 /// portable reduced-motion setting; `gtk-enable-animations` only governs
 /// GTK's own widget animations).

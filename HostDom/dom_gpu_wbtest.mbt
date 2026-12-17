@@ -120,3 +120,73 @@ test "HostDom register_gpu_view fires surface lifecycle callbacks with element a
     "destroy:\{live_gpu}:7",
   ])
 }
+
+///|
+extern "js" fn enable_mock_hydration_dom_js(
+  doc : @JsRuntime.Any,
+  el : @JsRuntime.Any,
+) -> Unit =
+  #|(doc, el) => {
+  #|  const wire = (n) => {
+  #|    if (!n) return;
+  #|    n.nodeType = 1;
+  #|    if (!Object.getOwnPropertyDescriptor(n, "childNodes")) {
+  #|      Object.defineProperty(n, "childNodes", { get: () => n.children });
+  #|    }
+  #|    if (typeof n.replaceChild !== "function") {
+  #|      n.replaceChild = (next, prev) => {
+  #|        const i = n.children.indexOf(prev);
+  #|        if (i >= 0) {
+  #|          next.parentNode = n;
+  #|          prev.parentNode = null;
+  #|          n.children[i] = next;
+  #|        } else {
+  #|          n.appendChild(next);
+  #|        }
+  #|        return prev;
+  #|      };
+  #|    }
+  #|    if (Array.isArray(n.children)) {
+  #|      for (const c of n.children) wire(c);
+  #|    }
+  #|  };
+  #|  if (doc && typeof doc.createElement === "function" && !doc.__wiredHydrate) {
+  #|    const origCreate = doc.createElement.bind(doc);
+  #|    doc.createElement = (tag) => {
+  #|      const created = origCreate(tag);
+  #|      wire(created);
+  #|      return created;
+  #|    };
+  #|    doc.__wiredHydrate = true;
+  #|  }
+  #|  wire(el);
+  #|}
+
+///|
+test "HostDom hydration reconciles SSR gpu canvas into single live canvas element" {
+  let bundle = make_mock_canvas_dom_js()
+  let doc : @Dom.Document = @JsRuntime.from_any(bundle.get_prop("doc"))
+  let container : @Dom.Element = @JsRuntime.from_any(
+    bundle.get_prop("container"),
+  )
+  enable_mock_hydration_dom_js(doc.as_any(), container.as_any())
+  let ssr_canvas = create_el_or_abort(doc, "canvas")
+  ssr_canvas.set_class_name("uin-custom")
+  set_attr_safe(ssr_canvas, "data-gpu-surface", "true")
+  ignore(container.append_child(ssr_canvas.as_node())) catch {
+    _ => ()
+  }
+  let (surface, session) = hydrate_session(doc, container, fn(s, sess) {
+    register_gpu_view(s, sess)
+    let gpu = sess.create_node(Custom("gpu"))
+    sess.set_raw_prop(gpu, "width", Num(160.0))
+    sess.set_raw_prop(gpu, "height", Num(90.0))
+    sess.insert_before(0, gpu)
+  })
+  let kids = dom_child_elements_raw_js(container.as_any())
+  assert_eq(kids.length(), 1)
+  assert_eq(dom_tag_lower_js(kids[0].as_any()), "canvas")
+  assert_eq(kids[0].get_attribute("data-gpu-surface"), Some("true"))
+  session.dispose()
+  surface.close()
+}

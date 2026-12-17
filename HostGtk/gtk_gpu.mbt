@@ -37,6 +37,8 @@ pub(all) struct GtkGpuSurfaceEvent {
 priv struct GtkGpuCallbacks {
   mut on_ready : ((GtkGpuSurfaceEvent) -> Unit)?
   mut on_resize : ((GtkGpuSurfaceEvent) -> Unit)?
+  mut on_gpu_ready : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
+  mut on_gpu_resize : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
   mut on_destroy : ((Int32, Int32) -> Unit)?
 }
 
@@ -395,6 +397,25 @@ pub fn GtkGpuRegistry::set_surface_callbacks(
 }
 
 ///|
+/// Install or replace portable `@UiGpu.GpuSurfaceEvent` callbacks after registration.
+pub fn GtkGpuRegistry::set_portable_callbacks(
+  self : GtkGpuRegistry,
+  on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_destroy? : (Int32, Int32) -> Unit,
+) -> Unit {
+  if on_ready is Some(_) {
+    self.cbs.on_gpu_ready = on_ready
+  }
+  if on_resize is Some(_) {
+    self.cbs.on_gpu_resize = on_resize
+  }
+  if on_destroy is Some(_) {
+    self.cbs.on_destroy = on_destroy
+  }
+}
+
+///|
 /// Register the GTK 4 gpu surface plugin (`ui:custom:gpu`) on `session`
 /// backed by `surface`.
 pub fn register_gpu_view(
@@ -403,11 +424,15 @@ pub fn register_gpu_view(
   on_surface_ready? : (GtkGpuSurfaceEvent) -> Unit,
   on_surface_resize? : (GtkGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> GtkGpuRegistry {
   let natives : Map[Int32, GtkGpuNative] = Map([])
   let cbs : GtkGpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
+    on_gpu_ready,
+    on_gpu_resize,
     on_destroy: on_surface_destroy,
   }
   let driver = @UiGpuView.GpuViewDriver::new(
@@ -512,10 +537,40 @@ pub fn register_gpu_view(
           Some(cb) => cb(ev)
           None => ()
         }
+        match cbs.on_gpu_ready {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: Readback,
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
+          None => ()
+        }
       }
       if changed {
         match cbs.on_resize {
           Some(cb) => cb(ev)
+          None => ()
+        }
+        match cbs.on_gpu_resize {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: Readback,
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
           None => ()
         }
       }

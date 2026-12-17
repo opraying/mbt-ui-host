@@ -365,6 +365,12 @@ fn DomNativeSurface::sync_tracked_listeners(
           node.emit(PressIn)
         }
         if node.pan_enabled {
+          dom_input_capture_pointer_js(
+            el.as_any(),
+            @JsRuntime.any(ev),
+            true,
+            focus=false,
+          )
           node.emit(PointerDown(x, y, t))
         }
       }),
@@ -376,7 +382,7 @@ fn DomNativeSurface::sync_tracked_listeners(
             return
           }
           let (x, y, t) = dom_pointer_event_coords_js(@JsRuntime.any(ev))
-          let threshold = if node.pan_threshold > 0.0 {
+          let threshold = if node.pan_threshold >= 0.0 {
             node.pan_threshold
           } else {
             10.0
@@ -397,6 +403,12 @@ fn DomNativeSurface::sync_tracked_listeners(
           node.emit(PressOut)
         }
         if node.pan_enabled {
+          dom_input_capture_pointer_js(
+            el.as_any(),
+            @JsRuntime.any(ev),
+            false,
+            focus=false,
+          )
           node.emit(PointerUp(x, y, t))
         }
       }),

@@ -226,12 +226,8 @@ fn AndroidSurface::run_host_effect(
         let style = @UiHostCore.StatusBarStyle::from_token(arg).unwrap_or(
           @UiHostCore.StatusBarStyle::Default,
         )
-        let color = match style {
-          LightContent => (0xFF14161A : UInt32).reinterpret_as_int()
-          DarkContent => (0xFFF6F7F9 : UInt32).reinterpret_as_int()
-          Hidden | Default => surface_argb(Window, dark=self.dark_mode)
-        }
-        self.activity.window().set_status_bar_color(color)
+        self.status_bar_style = style
+        apply_system_bars(self.activity, self.root_frame, style, self.dark_mode)
         match self.device_hub {
           Some(hub) => hub.set_status_bar_style(style)
           None => ()

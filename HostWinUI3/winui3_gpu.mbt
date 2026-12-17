@@ -30,6 +30,8 @@ pub(all) struct WinUI3GpuSurfaceEvent {
 priv struct WinUI3GpuCallbacks {
   mut on_ready : ((WinUI3GpuSurfaceEvent) -> Unit)?
   mut on_resize : ((WinUI3GpuSurfaceEvent) -> Unit)?
+  mut on_gpu_ready : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
+  mut on_gpu_resize : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
   mut on_destroy : ((Int32, Int32) -> Unit)?
 }
 
@@ -282,6 +284,25 @@ pub fn WinUI3GpuRegistry::set_surface_callbacks(
 }
 
 ///|
+/// Install or replace portable `@UiGpu.GpuSurfaceEvent` callbacks after registration.
+pub fn WinUI3GpuRegistry::set_portable_callbacks(
+  self : WinUI3GpuRegistry,
+  on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_destroy? : (Int32, Int32) -> Unit,
+) -> Unit {
+  if on_ready is Some(_) {
+    self.cbs.on_gpu_ready = on_ready
+  }
+  if on_resize is Some(_) {
+    self.cbs.on_gpu_resize = on_resize
+  }
+  if on_destroy is Some(_) {
+    self.cbs.on_destroy = on_destroy
+  }
+}
+
+///|
 /// Register the WinUI 3 D3D11 `SwapChainPanel` GPU surface plugin
 /// (`ui:custom:gpu`) on `session` backed by `surface`.
 pub fn register_gpu_view(
@@ -290,11 +311,15 @@ pub fn register_gpu_view(
   on_surface_ready? : (WinUI3GpuSurfaceEvent) -> Unit,
   on_surface_resize? : (WinUI3GpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> WinUI3GpuRegistry {
   let panels : Map[Int32, WinUI3D2dPanel] = Map([])
   let cbs : WinUI3GpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
+    on_gpu_ready,
+    on_gpu_resize,
     on_destroy: on_surface_destroy,
   }
   let driver = @UiGpuView.GpuViewDriver::new(
@@ -397,6 +422,41 @@ pub fn register_gpu_view(
         match cbs.on_resize {
           Some(cb) => cb(ev)
           None => ()
+        }
+      }
+      let want_portable_ready = first && cbs.on_gpu_ready is Some(_)
+      let want_portable_resize = changed && cbs.on_gpu_resize is Some(_)
+      if want_portable_ready || want_portable_resize {
+        let native = match panels.get(v.id) {
+          Some(p) => c_d2d_panel_native(p.handle, v.scale)
+          None => 0UL
+        }
+        let portable : @UiGpu.GpuSurfaceEvent = {
+          host_node_id: v.id,
+          handle: v.handle,
+          surface: if native != 0UL {
+            SwapChainPanel(native)
+          } else {
+            Readback
+          },
+          width: w,
+          height: h,
+          pixel_width: v.px_w,
+          pixel_height: v.px_h,
+          scale: v.scale,
+          format: v.format,
+        }
+        if want_portable_ready {
+          match cbs.on_gpu_ready {
+            Some(cb) => cb(portable)
+            None => ()
+          }
+        }
+        if want_portable_resize {
+          match cbs.on_gpu_resize {
+            Some(cb) => cb(portable)
+            None => ()
+          }
         }
       }
     },

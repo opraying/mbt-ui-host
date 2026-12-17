@@ -30,6 +30,8 @@ pub(all) struct AppKitGpuSurfaceEvent {
 priv struct AppKitGpuCallbacks {
   mut on_ready : ((AppKitGpuSurfaceEvent) -> Unit)?
   mut on_resize : ((AppKitGpuSurfaceEvent) -> Unit)?
+  mut on_gpu_ready : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
+  mut on_gpu_resize : ((@UiGpu.GpuSurfaceEvent) -> Unit)?
   mut on_destroy : ((Int32, Int32) -> Unit)?
 }
 
@@ -59,6 +61,23 @@ fn appkit_gpu_layer_ptr(layer : @QuartzCore.CAMetalLayer) -> UInt64 {
 ///|
 fn appkit_now_ms() -> Double {
   @Foundation.NSProcessInfo::process_info().system_uptime() * 1000.0
+}
+
+///|
+/// Tag a GPU layer's contents as sRGB. A `CAMetalLayer` with a nil
+/// `colorspace` is not colour matched: its bytes go to the display as-is,
+/// so sRGB-authored engine output (cocos2d, three, TypeGPU, all writing
+/// display-encoded values into a non-sRGB `Bgra8Unorm` drawable) looks
+/// oversaturated on wide-gamut (Display P3) panels. Browsers colour-manage
+/// canvases as sRGB, so tagging keeps native and Web on-screen colours equal.
+fn appkit_gpu_tag_srgb(layer : @QuartzCore.CAMetalLayer) -> Unit {
+  match
+    @CoreGraphics.cg_color_space_create_with_name(
+      @CoreGraphics.k_cg_color_space_srgb(),
+    ) {
+    Some(space) => layer.set_colorspace(Some(space.raw()))
+    None => ()
+  }
 }
 
 ///|
@@ -131,6 +150,7 @@ fn AppKitGpuNative::batch_layer(
     Some(bl) => bl
     None => {
       let bl = @QuartzCore.CAMetalLayer::new()
+      appkit_gpu_tag_srgb(bl)
       bl.set_device(@Metal.mtl_create_system_default_device())
       bl.set_framebuffer_only(true)
       @QuartzCore.CATransaction::without_actions(fn() {
@@ -482,6 +502,25 @@ pub fn AppKitGpuRegistry::set_surface_callbacks(
 }
 
 ///|
+/// Install or replace portable `@UiGpu.GpuSurfaceEvent` callbacks after registration.
+pub fn AppKitGpuRegistry::set_portable_callbacks(
+  self : AppKitGpuRegistry,
+  on_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_destroy? : (Int32, Int32) -> Unit,
+) -> Unit {
+  if on_ready is Some(_) {
+    self.cbs.on_gpu_ready = on_ready
+  }
+  if on_resize is Some(_) {
+    self.cbs.on_gpu_resize = on_resize
+  }
+  if on_destroy is Some(_) {
+    self.cbs.on_destroy = on_destroy
+  }
+}
+
+///|
 /// Register the AppKit `CAMetalLayer` GPU Surface plugin (`ui:custom:gpu`) on
 /// `session` backed by `surface`.
 pub fn register_gpu_view(
@@ -490,11 +529,15 @@ pub fn register_gpu_view(
   on_surface_ready? : (AppKitGpuSurfaceEvent) -> Unit,
   on_surface_resize? : (AppKitGpuSurfaceEvent) -> Unit,
   on_surface_destroy? : (Int32, Int32) -> Unit,
+  on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit,
+  on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit,
 ) -> AppKitGpuRegistry {
   let natives : Map[Int32, AppKitGpuNative] = Map([])
   let cbs : AppKitGpuCallbacks = {
     on_ready: on_surface_ready,
     on_resize: on_surface_resize,
+    on_gpu_ready,
+    on_gpu_resize,
     on_destroy: on_surface_destroy,
   }
   let default_device = @Metal.mtl_create_system_default_device()
@@ -518,6 +561,7 @@ pub fn register_gpu_view(
       metal_layer.set_device(default_device)
       metal_layer.set_pixel_format(to_mtl_pixel_format(Bgra8Unorm))
       metal_layer.set_framebuffer_only(true)
+      appkit_gpu_tag_srgb(metal_layer)
       @QuartzCore.CATransaction::without_actions(fn() {
         match view.ensure_layer() {
           Some(host) => host.add_sublayer(metal_layer.as_calayer())
@@ -679,10 +723,40 @@ pub fn register_gpu_view(
           Some(cb) => cb(ev)
           None => ()
         }
+        match cbs.on_gpu_ready {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: MetalLayer(appkit_gpu_layer_ptr(n.metal_layer)),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
+          None => ()
+        }
       }
       if changed {
         match cbs.on_resize {
           Some(cb) => cb(ev)
+          None => ()
+        }
+        match cbs.on_gpu_resize {
+          Some(cb) =>
+            cb({
+              host_node_id: v.id,
+              handle: v.handle,
+              surface: MetalLayer(appkit_gpu_layer_ptr(n.metal_layer)),
+              width: w,
+              height: h,
+              pixel_width: v.px_w,
+              pixel_height: v.px_h,
+              scale: v.scale,
+              format: v.format,
+            })
           None => ()
         }
       }

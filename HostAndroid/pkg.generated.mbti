@@ -47,7 +47,7 @@ pub fn px_to_dp(Int32, Double) -> Double
 
 pub fn register_default_plugins(AndroidSurface, @UiHost.UiHostSession[Int32]) -> Unit
 
-pub fn register_gpu_view(AndroidSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_resize? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit) -> Unit
+pub fn register_gpu_view(AndroidSurface, @UiHost.UiHostSession[Int32], on_surface_ready? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_resize? : (AndroidGpuSurfaceEvent) -> Unit, on_surface_destroy? : (Int32, Int32) -> Unit, on_gpu_ready? : (@UiGpu.GpuSurfaceEvent) -> Unit, on_gpu_resize? : (@UiGpu.GpuSurfaceEvent) -> Unit) -> Unit
 
 pub fn sanitize_density(Double) -> Double
 
@@ -109,6 +109,7 @@ pub fn AndroidSurface::set_presentation_paint(Self, Int32, background? : (Double
 pub fn AndroidSurface::set_presentation_size(Self, Int32, (Double, Double)?) -> Unit
 pub fn AndroidSurface::set_presentation_transform(Self, Int32, (Double, Double, Double, Double, Double, Double)?) -> Unit
 pub fn AndroidSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
+pub fn AndroidSurface::start_frame_loop(Self, (Double) -> Unit) -> () -> Unit
 pub fn AndroidSurface::view_of(Self, Int32) -> @AndroidView.View?
 pub impl @UiHostCore.NativeViewHost for AndroidSurface
 pub impl @HostDriverCore.PresentationHost for AndroidSurface

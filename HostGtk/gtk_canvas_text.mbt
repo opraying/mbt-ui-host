@@ -61,6 +61,30 @@ pub impl @UiCanvas.CanvasTextRasterizer for PangoCanvasText with fn shape_text(
 }
 
 ///|
+/// Logical advance of the run, laid out at 16x size so Pango's integer
+/// pixel extents resolve to 1/16 DIP.
+pub impl @UiCanvas.CanvasTextRasterizer for PangoCanvasText with fn measure_text(
+  self,
+  text,
+  font_size,
+  weight,
+) {
+  if text == "" {
+    return Some(0.0)
+  }
+  let size = if font_size > 0.0 { font_size } else { 14.0 }
+  let layout = pango_text_layout(
+    self.scratch,
+    self.family,
+    text,
+    size * 16.0,
+    weight,
+  )
+  let (lw, _) = layout.pixel_size()
+  Some(lw.to_double() / 16.0)
+}
+
+///|
 /// A run drawn into an `A8` surface (grayscale coverage) at device scale
 /// `s`, its pen `subpixel_x` px right of column `pad` and its baseline on
 /// row `top`: `(surface, width, height, pad, top)`. Shared by the WebGPU

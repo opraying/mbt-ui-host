@@ -127,6 +127,30 @@ pub fn AndroidSurface::request_frame(
 }
 
 ///|
+/// Start a continuous choreographer frame loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure.
+pub fn AndroidSurface::start_frame_loop(
+  self : AndroidSurface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  fn schedule_next() -> Unit {
+    if stopped.val || self.closed {
+      return
+    }
+    self.request_frame(fn(ts_ms) {
+      if stopped.val || self.closed {
+        return
+      }
+      cb(ts_ms)
+      schedule_next()
+    })
+  }
+  schedule_next()
+  fn() { stopped.val = true }
+}
+
+///|
 /// Override the rendered opacity of `id` (`None` restores the model opacity
 /// from the last `apply_visuals`).
 pub fn AndroidSurface::set_presentation_opacity(

@@ -12,6 +12,11 @@
 pub const WEBGPU_HUB_SURFACE_BASE : Int32 = 0x40000000
 
 ///|
+/// Surface ids of external engine surfaces (`acquire_engine_surface`): disjoint
+/// from both HDB1 host node ids and `WEBGPU_HUB_SURFACE_BASE`.
+pub const WEBGPU_ENGINE_SURFACE_BASE : Int32 = 0x50000000
+
+///|
 /// Another owner's WebGPU device for the hub (holt's `WgpuService`): its
 /// runtime, opened on first use, and its surface host, where the hub binds
 /// each view's native surface under `WEBGPU_HUB_SURFACE_BASE` + node.
@@ -58,7 +63,12 @@ impl @gpu.GpuSurfaceHost for HubSurfaces with fn present_readback(
 ) {
   // `Readback` views (GTK 4: no native child surface) paint the frame
   // themselves; the host registered a sink for the view.
-  ignore(@UiGpu.deliver_gpu_readback(id, w, h, rgba))
+  let target = if id >= WEBGPU_ENGINE_SURFACE_BASE {
+    id - WEBGPU_ENGINE_SURFACE_BASE
+  } else {
+    id
+  }
+  ignore(@UiGpu.deliver_gpu_readback(target, w, h, rgba))
 }
 
 ///|
@@ -183,14 +193,11 @@ fn WebGpuCanvasHub::make(
 }
 
 ///|
-fn WebGpuCanvasHub::ensure(
+fn WebGpuCanvasHub::ensure_device(
   self : WebGpuCanvasHub,
-) -> Result[
-  (@native.WgpuRuntime, @gpu.GpuDevice, @UiCanvasWebGPU.CanvasWebGpuRenderer),
-  String,
-] {
-  match (self.runtime, self.device, self.renderer) {
-    (Some(rt), Some(dev), Some(r)) => return Ok((rt, dev, r))
+) -> Result[(@native.WgpuRuntime, @gpu.GpuDevice), String] {
+  match (self.runtime, self.device) {
+    (Some(rt), Some(dev)) => return Ok((rt, dev))
     _ => ()
   }
   if self.init_failed {
@@ -216,6 +223,26 @@ fn WebGpuCanvasHub::ensure(
       }
   }
   let device = rt.context().device()
+  self.runtime = Some(rt)
+  self.device = Some(device)
+  Ok((rt, device))
+}
+
+///|
+fn WebGpuCanvasHub::ensure(
+  self : WebGpuCanvasHub,
+) -> Result[
+  (@native.WgpuRuntime, @gpu.GpuDevice, @UiCanvasWebGPU.CanvasWebGpuRenderer),
+  String,
+] {
+  let (rt, device) = match self.ensure_device() {
+    Ok(pair) => pair
+    Err(e) => return Err(e)
+  }
+  match self.renderer {
+    Some(r) => return Ok((rt, device, r))
+    None => ()
+  }
   let r = @UiCanvasWebGPU.CanvasWebGpuRenderer::new(device, text=self.text) catch {
     e => {
       self.init_failed = true
@@ -223,8 +250,6 @@ fn WebGpuCanvasHub::ensure(
       return Err(self.last_error)
     }
   }
-  self.runtime = Some(rt)
-  self.device = Some(device)
   self.renderer = Some(r)
   Ok((rt, device, r))
 }
@@ -245,7 +270,7 @@ pub fn WebGpuCanvasHub::set_clear_color(
 /// `true` once a device exists (after the first present), or when one can
 /// be created now.
 pub fn WebGpuCanvasHub::has_device(self : WebGpuCanvasHub) -> Bool {
-  self.ensure() is Ok(_)
+  self.ensure_device() is Ok(_)
 }
 
 ///|
@@ -390,13 +415,9 @@ pub fn WebGpuCanvasHub::present(
       clear=Some(self.clear),
     )
     ignore(device.submit([encoder.finish()]))
-    // A shared device presents only this view: the guest may be halfway
-    // through its own frame.
-    if self.shared is Some(_) {
-      rt.present_region(canvas.region_handle())
-    } else {
-      rt.end_frame()
-    }
+    // Always present only this view's region so other views / engine surfaces
+    // on the shared runtime keep their in-flight command buffers and textures.
+    rt.present_region(canvas.region_handle())
     Ok(stats)
   } catch {
     e => Err("webgpu present failed: \{e.message()}")

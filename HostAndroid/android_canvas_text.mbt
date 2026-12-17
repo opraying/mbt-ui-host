@@ -117,6 +117,16 @@ fn android_run_mask(
 }
 
 ///|
+pub impl @UiCanvas.CanvasTextRasterizer for AndroidCanvasText with fn measure_text(
+  _self,
+  text,
+  font_size,
+  weight,
+) {
+  Some(android_text_advance(text, font_size, weight))
+}
+
+///|
 pub impl @UiCanvas.CanvasTextRasterizer for AndroidCanvasText with fn rasterize_glyph(
   self,
   id,

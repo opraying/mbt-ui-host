@@ -1163,3 +1163,24 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   self.free_node_ids.clear()
   self.root_view.remove_from_superview()
 }
+
+///|
+/// Start a continuous display-link frame loop calling `cb(timestamp_ms)`.
+/// Returns an idempotent stop closure that cancels the display-link subscription.
+pub fn UIKitSurface::start_frame_loop(
+  self : UIKitSurface,
+  cb : (Double) -> Unit,
+) -> () -> Unit {
+  let stopped = Ref(false)
+  let range = @QuartzCore.CAFrameRateRange::new(60.0, 120.0, 120.0)
+  let sub = self.root_view.on_display_frame(
+    fn(ts_ms) { if !stopped.val && !self.closed { cb(ts_ms) } },
+    preferred_frame_rate_range=range,
+  )
+  fn() {
+    if !stopped.val {
+      stopped.val = true
+      sub.cancel()
+    }
+  }
+}

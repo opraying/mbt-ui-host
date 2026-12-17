@@ -58,6 +58,26 @@ extern "js" fn dom_text_raster_js(
   #|}
 
 ///|
+/// `measureText(text).width` under the rasterizer's font (DIPs).
+extern "js" fn dom_text_measure_js(
+  text : String,
+  size : Double,
+  weight : Int32,
+) -> Double =
+  #|(text, size, weight) => {
+  #|  const g = globalThis;
+  #|  if (!g.__uhGlyphCv) {
+  #|    g.__uhGlyphCv = (typeof OffscreenCanvas === "function") ? new OffscreenCanvas(64, 64) : (typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: 64, height: 64 }) : null);
+  #|    g.__uhGlyphCtx = g.__uhGlyphCv ? g.__uhGlyphCv.getContext("2d", { willReadFrequently: true }) : null;
+  #|  }
+  #|  const c = g.__uhGlyphCtx;
+  #|  if (!c) return -1;
+  #|  c.setTransform(1, 0, 0, 1, 0, 0);
+  #|  c.font = `${weight || 400} ${size || 14}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  #|  return c.measureText(text).width;
+  #|}
+
+///|
 extern "js" fn dom_text_num_at_js(arr : @JsRuntime.Any, i : Int32) -> Double =
   #|(arr, i) => (+arr[i] || 0)
 
@@ -115,6 +135,21 @@ pub impl @UiCanvas.CanvasTextRasterizer for DomCanvasText with fn rasterize_glyp
     top: dom_text_num_at_js(r, 3).to_int(),
     coverage: dom_text_bytes_at_js(r, 4),
   })
+}
+
+///|
+pub impl @UiCanvas.CanvasTextRasterizer for DomCanvasText with fn measure_text(
+  _self,
+  text,
+  font_size,
+  weight,
+) {
+  let w = dom_text_measure_js(text, font_size, weight)
+  if w >= 0.0 {
+    Some(w)
+  } else {
+    None
+  }
 }
 
 ///|

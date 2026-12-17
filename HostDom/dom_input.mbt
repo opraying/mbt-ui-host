@@ -60,12 +60,13 @@ extern "js" fn dom_input_capture_pointer_js(
   el : @JsRuntime.Any,
   ev : @JsRuntime.Any,
   capture : Bool,
+  focus~ : Bool = true,
 ) -> Unit =
-  #|(el, ev, capture) => {
+  #|(el, ev, capture, focus) => {
   #|  try {
   #|    if (capture) {
   #|      if (typeof el.setPointerCapture === "function") el.setPointerCapture(ev.pointerId);
-  #|      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+  #|      if (focus && typeof el.focus === "function") el.focus({ preventScroll: true });
   #|    } else if (typeof el.releasePointerCapture === "function") {
   #|      el.releasePointerCapture(ev.pointerId);
   #|    }
