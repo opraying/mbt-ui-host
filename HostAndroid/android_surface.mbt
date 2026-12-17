@@ -414,6 +414,7 @@ pub fn AndroidSurface::new(
     let (density, dark_mode, direction, vw, vh) = read_activity_density_and_dark(
       activity,
     )
+    refine_platform_info(activity)
     let root_frame = @AndroidWidget.FrameLayout::new(activity)
     let root_lp = @AndroidWidget.FrameLayout_LayoutParams::new(
       @AndroidView.ViewGroup_LayoutParams_MATCH_PARENT,

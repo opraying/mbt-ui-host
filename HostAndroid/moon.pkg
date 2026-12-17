@@ -22,6 +22,7 @@ import {
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-core/UiHostCore",
+  "opraying/ui-core/UiPlatform",
   "opraying/ui-runtime/HostDriverCore",
   "opraying/ui-core/UiCanvas",
   "opraying/ui-core/UiGpu",
