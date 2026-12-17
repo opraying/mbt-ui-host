@@ -676,6 +676,13 @@ fn AndroidSurface::apply_prop_to_node(
             et.set_input_type(android_text_input_type(secure~, multiline=false))
           _ => ()
         }
+      } else if is_android_text_field_prop(key) && val is Str(raw) {
+        // `android={…}` platform props (`androidAutofillHints`, `androidImeAction`).
+        match node.widget {
+          AEditText(et, _) =>
+            ignore(apply_android_text_field_prop(et, key, raw))
+          _ => ()
+        }
       }
   }
 }

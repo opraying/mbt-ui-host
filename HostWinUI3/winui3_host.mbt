@@ -981,6 +981,13 @@ fn WinUI3Surface::set_prop(
       }
     CustomProp("input_enabled", Bool(en)) => self.set_input_enabled(id, en)
     CustomProp("input_wheel", Str(raw)) => self.set_input_wheel(id, raw)
+    CustomProp(key, Str(raw)) if is_windows_button_prop(key) =>
+      // `windows={…}` platform props (`windowsAccessKey`).
+      match node.widget {
+        WButton(ctrl, _) | WMenuButton(ctrl, _, _) =>
+          ignore(apply_windows_button_prop(ctrl, key, raw))
+        _ => ()
+      }
     CustomProp(key, val) =>
       match winui3_secure_prop(key, val) {
         Some(secure) => self.set_field_secure(id, node, secure)
