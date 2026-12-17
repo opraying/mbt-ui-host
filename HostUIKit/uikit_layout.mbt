@@ -189,13 +189,10 @@ fn UIKitSurface::measure_leaf(
   avail_h : Double?,
 ) -> (Double, Double) {
   guard self.nodes.get(node_id) is Some(node) else { return (0.0, 0.0) }
-  match node.kind {
-    Custom(name) =>
-      match self.custom_views.get(name) {
-        Some(spec) => return (spec.measure_leaf)(node_id, avail_w, avail_h)
-        None => return (0.0, 0.0)
-      }
-    _ => ()
+  // Registered custom views are measured by `UiHostSession` through
+  // `spec.measure_leaf`; an unregistered one is an empty view.
+  if node.kind is Custom(_) {
+    return (0.0, 0.0)
   }
   let pad_w = node.insets.left + node.insets.right
   let pad_h = node.insets.top + node.insets.bottom

@@ -6,15 +6,7 @@ fn UIKitSurface::set_prop(
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
   node.props[prop.key()] = prop
-
-  match node.kind {
-    Custom(name) =>
-      match self.custom_views.get(name) {
-        Some(spec) => (spec.set_prop)(node_id, prop)
-        None => ()
-      }
-    _ => ()
-  }
+  // A custom view's `spec.set_prop` runs in `UiHostSession`, not here.
 
   match prop {
     TestId(id_str) => {

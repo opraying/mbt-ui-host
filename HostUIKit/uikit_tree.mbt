@@ -3,24 +3,9 @@ fn UIKitSurface::create_node(
   self : UIKitSurface,
   kind : @UiHostCore.NativeKind,
 ) -> Int32 {
-  match kind {
-    Custom(name) =>
-      match self.custom_views.get(name) {
-        Some(spec) => {
-          let custom_id = (spec.create)()
-          if self.nodes.get(custom_id) is None {
-            let v = @UIKit.UIView::new_with_frame(
-              @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0),
-            )
-            self.nodes.set(custom_id, make_base_node(custom_id, kind, v))
-          }
-          return custom_id
-        }
-        None => ()
-      }
-    _ => ()
-  }
-
+  // `Custom(name)` is an empty host view here: `UiHostSession` is the only
+  // caller of `HostCustomViewSpec` hooks (it runs `spec.create` itself), so
+  // a plugin's `create` may call this without recursing.
   let id = self.alloc_node_id()
 
   let zero_rect = @CoreFoundation.CGRect::new(0.0, 0.0, 0.0, 0.0)
@@ -698,14 +683,7 @@ fn UIKitSurface::insert_before(
 ///|
 fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
-  match node.kind {
-    Custom(name) =>
-      match self.custom_views.get(name) {
-        Some(spec) => (spec.destroy)(node_id)
-        None => ()
-      }
-    _ => ()
-  }
+  // A custom view's `spec.destroy` already ran in `UiHostSession`.
   self.detach_node(node_id)
   self.clear_pending_scroll_for(node_id)
   if node.kind == Popover {
