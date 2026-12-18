@@ -861,9 +861,4 @@ fn WinUI3Surface::register_system_views(self : WinUI3Surface) -> Unit {
     winui3_class_available("Microsoft.UI.Xaml.Controls.ToggleSwitch") {
     self.custom_views["switch"] = self.make_winui3_switch_spec()
   }
-  // Direct2D on a SwapChainPanel (winui3_canvas.mbt); falls back to the
-  // "unavailable" label per node when the panel / device cannot be created.
-  if !self.custom_views.contains(@UiCanvas.CANVAS_VIEW_NAME) {
-    self.custom_views[@UiCanvas.CANVAS_VIEW_NAME] = self.make_winui3_canvas_spec()
-  }
 }

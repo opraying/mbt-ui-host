@@ -680,7 +680,8 @@ fn GtkSurface::make_gtk_switch_spec(
 ///|
 /// Register the GTK4-native system extended views (plus `ui:custom:switch`) on
 /// `self` (called by `GtkSurface::new`). Names already defined are left untouched,
-/// so a host `define_view` (before or after) always wins.
+/// so a host `define_view` (before or after) always wins. Media views (canvas,
+/// gpu) are plugins, installed by `register_default_plugins`.
 fn GtkSurface::register_system_views(self : GtkSurface) -> Unit {
   let specs : Array[(String, () -> @UiHostCore.HostCustomViewSpec[Int32])] = [
     ("text_area", fn() { self.make_gtk_text_area_spec() }),
@@ -690,7 +691,6 @@ fn GtkSurface::register_system_views(self : GtkSurface) -> Unit {
     ("color_well", fn() { self.make_gtk_color_well_spec() }),
     ("glass_view", fn() { self.make_gtk_glass_view_spec() }),
     ("switch", fn() { self.make_gtk_switch_spec() }),
-    (@UiCanvas.CANVAS_VIEW_NAME, fn() { self.make_gtk_canvas_spec() }),
   ]
   for entry in specs {
     if !self.custom_views.contains(entry.0) {

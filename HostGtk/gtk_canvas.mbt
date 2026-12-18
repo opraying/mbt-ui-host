@@ -2,8 +2,9 @@
 /// GTK4 Cairo 2D Canvas (`ui:custom:canvas`): a `GtkDrawingArea` whose draw
 /// function replays the node's canonical `"HDB1"` batch (`batch` prop or
 /// `set_batch` command) with Cairo and PangoCairo, or paints its `rgba`
-/// pixels. Registered with the system views by `GtkSurface::new`, so every
-/// HostGtk session has it; a session `define_view("canvas", …)` still wins.
+/// pixels. A default plugin: `register_canvas_view` / `register_default_plugins`
+/// install it (with the Pango text measurer); `UiGtk.mount_*` does so for
+/// every session. A session `define_view("canvas", …)` made earlier wins.
 
 ///|
 const GTK_CANVAS_PI : Double = 3.141592653589793

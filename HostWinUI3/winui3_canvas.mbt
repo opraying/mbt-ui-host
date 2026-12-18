@@ -7,8 +7,10 @@
 /// stretched over the view. The swap chain is sized in physical pixels
 /// (`dpi_scale`) and follows layout resizes and DPI changes. Same props,
 /// commands (`set_batch`, `flush`, `clear`, `stats`) and `rendered`
-/// event as the GTK Cairo canvas. Registered by `register_system_views`; a
-/// session `define_view("canvas", …)` still wins. When the swap chain panel
+/// event as the GTK Cairo canvas. A default plugin: `register_canvas_view` /
+/// `register_default_plugins` install it (with the DirectWrite text measurer);
+/// `UiWinUI3.mount_*` does so for every session. A session
+/// `define_view("canvas", …)` made earlier wins. When the swap chain panel
 /// or the D3D11 device is unavailable the view falls back to the
 /// `canvas_placeholder_spec` label.
 
