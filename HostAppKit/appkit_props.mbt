@@ -568,6 +568,12 @@ fn AppKitSurface::set_prop_on_node(
         if node.label_text != txt {
           node.label_text = txt
           sync_label_text(node)
+          // Static (field-less) labels paint from the attributed string
+          // placed by layout_static_label; without re-layout a text-only
+          // change on an unchanged frame keeps showing the old text.
+          if node.last_w > 0.0 || node.last_h > 0.0 {
+            layout_text_child(node, node.last_w, node.last_h)
+          }
           if node.parent_id > 0 {
             self.mark_ancestor_row_button_ax_dirty(node_id)
           }
