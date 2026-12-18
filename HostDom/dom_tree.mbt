@@ -238,12 +238,9 @@ fn DomNativeSurface::wire_widget_events(
             dom_bool_prop_js(ev_any, "shiftKey") ||
             dom_bool_prop_js(ev_any, "altKey")
           let has_dl = el.has_attribute("download") catch { _ => false }
-          let target_attr = el.get_attribute("target") catch { _ => None }
-          let non_self_target = match target_attr {
-            None => false
-            Some(t) => !t.is_empty() && t.to_lower() != "_self"
-          }
-          if btn != 0 || is_mod || has_dl || non_self_target {
+          // Middle / modified clicks and downloads stay with the browser
+          // (new tab, save link, ...): that is what the real `<a href>` buys.
+          if btn != 0 || is_mod || has_dl {
             return
           }
           if node.suppress_next_click {
@@ -251,18 +248,21 @@ fn DomNativeSurface::wire_widget_events(
             ignore(ev_any.call("preventDefault", []))
             return
           }
+          // App-handled link (router, open-with): a plain click goes to the
+          // app only, never also to the browser (no full-page load, no
+          // second tab for `target=_blank`).
+          if node.listener is Some(_) {
+            ignore(ev_any.call("preventDefault", []))
+            node.emit(Press)
+            return
+          }
+          // No handler: the browser follows href (and `target`); a dead
+          // link does nothing.
           let href = (el.get_attribute("href") catch { _ => None }).unwrap_or(
             "",
           )
           if href.is_empty() || href == "#" {
             ignore(ev_any.call("preventDefault", []))
-            if node.listener is Some(_) {
-              node.emit(Press)
-            }
-            return
-          }
-          if node.listener is Some(_) {
-            node.emit(Press)
           }
         }),
       )
