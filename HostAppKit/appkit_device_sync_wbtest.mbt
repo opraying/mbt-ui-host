@@ -29,3 +29,20 @@ test "attach_device_hub syncs layout direction; headless surfaces leave app_stat
   unsub()
   surface.close()
 }
+
+///|
+test "__dark_mode pins the appearance override; set_appearance(None) releases it" {
+  let surface = AppKitSurface::new_headless(width=200.0, height=100.0)
+  let hub = @UiHostCore.HostDeviceHub::new()
+  surface.attach_device_hub(hub)
+  assert_false(surface.has_appearance_override())
+  // The session's dark effect forces Dark Aqua: later effective-appearance
+  // notifications are echoes of this override, not system transitions.
+  ignore((surface.host_ops().run_host_effect)("__dark_mode", None, "1"))
+  assert_true(surface.has_appearance_override())
+  assert_true(surface.is_dark_mode())
+  assert_eq(hub.state().color_scheme, Dark)
+  surface.set_appearance(None)
+  assert_false(surface.has_appearance_override())
+  surface.close()
+}

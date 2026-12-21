@@ -561,7 +561,14 @@ pub fn bind_window_lifecycle(
     surface.root_view.on_effective_appearance_change(fn(_v, is_dark) {
       if !surface.closed {
         surface.sync_device_hub()
-        on_dark_mode(is_dark)
+        // A pinned window (`set_appearance(Some(_))`, driven by the session's
+        // `__dark_mode` effect) only reports echoes of the app's own choice,
+        // often stale and out of order; forwarding them as host transitions
+        // would clear the app's appearance override (boot `--dark` on a
+        // light system flipped back to light).
+        if !surface.has_appearance_override() {
+          on_dark_mode(is_dark)
+        }
         on_reduce_motion(@AppKit.is_reduce_motion_enabled())
       }
     }),
@@ -575,7 +582,9 @@ pub fn bind_window_lifecycle(
         if !surface.closed {
           surface.sync_device_hub()
           on_reduce_motion(@AppKit.is_reduce_motion_enabled())
-          on_dark_mode(surface.is_dark_mode())
+          if !surface.has_appearance_override() {
+            on_dark_mode(surface.is_dark_mode())
+          }
         }
       },
     ),

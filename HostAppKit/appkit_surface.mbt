@@ -402,6 +402,9 @@ pub struct AppKitSurface {
   priv mut batch_frame_len : Int32
   priv mut flushing_batched_frames : Bool
   priv mut has_pending_popovers : Bool
+  /// Last `set_appearance` override (`None` = following the system). While
+  /// pinned, the window's effective appearance only echoes our own setting.
+  priv mut appearance_override : Bool?
   priv mut closed : Bool
 }
 
@@ -709,6 +712,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    appearance_override: None,
     closed: false,
   }
   register_system_views(surface)
@@ -800,6 +804,7 @@ pub fn AppKitSurface::new_headless(
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    appearance_override: None,
     closed: false,
   }
   register_system_views(surface)
@@ -1370,6 +1375,15 @@ fn AppKitSurface::emit_event(
 }
 
 ///|
+/// `true` while `set_appearance` pins the window to an explicit Aqua / Dark
+/// Aqua appearance (e.g. the session's `__dark_mode` effect applying an app
+/// override). System appearance changes no longer reach a pinned window, so
+/// its effective-appearance notifications are echoes of that override.
+pub fn AppKitSurface::has_appearance_override(self : AppKitSurface) -> Bool {
+  self.appearance_override is Some(_)
+}
+
+///|
 /// Return `true` when the surface's root view is currently resolving a Dark Aqua
 /// effective appearance.
 pub fn AppKitSurface::is_dark_mode(self : AppKitSurface) -> Bool {
@@ -1383,6 +1397,7 @@ pub fn AppKitSurface::set_appearance(
   self : AppKitSurface,
   dark : Bool?,
 ) -> Unit {
+  self.appearance_override = dark
   let ap : @AppKit.NSAppearance? = match dark {
     None => None
     Some(false) =>
