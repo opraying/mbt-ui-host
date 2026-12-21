@@ -43,6 +43,8 @@ pub fn UIKitSurface::host_ops(
     set_popover_frame=fn(id, pop_w, pop_h) {
       self.set_popover_frame(id, pop_w, pop_h)
     },
+    set_top_layer=fn(id, on) { self.set_top_layer(id, on) },
+    set_handled_events=fn(id, mask) { self.set_handled_events(id, mask) },
     apply_visuals=fn(id, vis, patch) { self.apply_visuals(id, vis, patch) },
     apply_layout=fn(id, layout) { self.apply_layout(id, layout) },
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
@@ -346,6 +348,9 @@ pub fn UIKitSurface::press_key_testid(
 ) -> Bool {
   guard self.by_testid.get(testid) is Some(id) else { return false }
   guard self.nodes.get(id) is Some(_) else { return false }
+  if key == "Escape" && self.route_overlay_escape() {
+    return true
+  }
   self.emit_event(id, KeyDown(key))
   true
 }

@@ -460,6 +460,7 @@ fn AndroidSurface::create_node(
         new_android_node(ARefresh(pb))
       }
     }
+    node.kind = kind
     self.nodes.set(id, node)
     id
   })
@@ -507,7 +508,21 @@ fn AndroidSurface::insert_before(
             let lp = @AndroidWidget.FrameLayout_LayoutParams::new(w_px, h_px)
             lp.set_gravity(@AndroidView.Gravity_TOP | @AndroidView.Gravity_LEFT)
             lp.set_margins(self.px(child.frame_x), self.px(child.frame_y), 0, 0)
-            fl.add_view_int_layout_params(child.outer_view(), idx, lp)
+            if child.top_layer {
+              self.root_frame.add_view_layout_params(child.outer_view(), lp)
+            } else {
+              let mut android_idx = 0
+              for i = 0; i < idx; i = i + 1 {
+                match self.nodes.get(parent.children[i]) {
+                  Some(sib) => if !sib.top_layer { android_idx += 1 }
+                  None => ()
+                }
+              }
+              fl.add_view_int_layout_params(child.outer_view(), android_idx, lp)
+              if parent_id == 0 {
+                self.raise_top_layer()
+              }
+            }
             // Ensure Scroll parent listens to touch gestures if a RefreshControl is added
             match (parent.widget, child.widget) {
               (AScroll(_, _, _, _, _), ARefresh(_)) =>
@@ -541,12 +556,23 @@ fn AndroidSurface::detach_from_parent(
       for cid in next_children {
         parent.children.push(cid)
       }
-      match parent.container_frame() {
-        Some(fl) => fl.remove_view(child.outer_view())
-        None => ()
+      if child.top_layer {
+        child.top_layer = false
+        remove_android_id(self.top_layer_ids, child_id)
+        self.root_frame.remove_view(child.outer_view())
+      } else {
+        match parent.container_frame() {
+          Some(fl) => fl.remove_view(child.outer_view())
+          None => ()
+        }
       }
     }
-    None => ()
+    None =>
+      if child.top_layer {
+        child.top_layer = false
+        remove_android_id(self.top_layer_ids, child_id)
+        self.root_frame.remove_view(child.outer_view())
+      }
   }
   child.parent_id = None
 }
@@ -558,7 +584,12 @@ fn AndroidSurface::detach_node(self : AndroidSurface, child_id : Int32) -> Unit 
       Some(child) =>
         match child.parent_id {
           Some(pid) => self.detach_from_parent(pid, child_id, child)
-          None => ()
+          None =>
+            if child.top_layer {
+              child.top_layer = false
+              remove_android_id(self.top_layer_ids, child_id)
+              self.root_frame.remove_view(child.outer_view())
+            }
         }
       None => ()
     }
@@ -580,6 +611,17 @@ fn AndroidSurface::destroy_node(self : AndroidSurface, id : Int32) -> Unit {
             Some(existing) if existing == id => self.testids.remove(node.testid)
             _ => ()
           }
+        }
+        if node.top_layer {
+          node.top_layer = false
+          remove_android_id(self.top_layer_ids, id)
+          self.root_frame.remove_view(node.outer_view())
+        }
+        node.handled_events = 0U
+        node.press_listener_bound = false
+        node.press_active = false
+        if self.focused_node == Some(id) {
+          self.focused_node = None
         }
         match node.parent_id {
           Some(pid) => self.detach_from_parent(pid, id, node)

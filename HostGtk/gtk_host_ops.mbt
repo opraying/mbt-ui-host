@@ -201,6 +201,8 @@ pub fn GtkSurface::host_ops(
       self.bring_to_front(parent_id, child_id)
     },
     set_popover_frame=fn(id, w, h) { self.set_popover_frame(id, w, h) },
+    set_top_layer=fn(id, on) { self.set_top_layer(id, on) },
+    set_handled_events=fn(id, mask) { self.set_handled_events(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
     surface=surface_slot.pack(self),

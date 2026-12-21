@@ -1005,8 +1005,12 @@ fn UIKitSurface::apply_visuals(
     node.gradient_spec = visuals.view.gradient
   }
   if full || !(patch.pointer_events is Keep) {
-    let pe_none = visuals.view.pointer_events ==
-      Some(@FabricStyle.PointerEventsMode::None_)
+    let pe_mode = visuals.view.pointer_events.unwrap_or(
+      @FabricStyle.PointerEventsMode::Auto,
+    )
+    let pe_none = pe_mode == @FabricStyle.PointerEventsMode::None_
+    let has_press_handler = is_plain_container_kind(node.kind) &&
+      (node.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U
     let passthrough_leaf = (
         node.kind == Label ||
         node.kind == Paragraph ||
@@ -1016,8 +1020,13 @@ fn UIKitSurface::apply_visuals(
       ) &&
       !node.pan_enabled &&
       !node.hover_enabled &&
+      !has_press_handler &&
       visuals.view.pointer_events != Some(@FabricStyle.PointerEventsMode::Auto)
-    if full || node.pointer_events_none != pe_none || passthrough_leaf {
+    if full ||
+      node.pointer_events != pe_mode ||
+      node.pointer_events_none != pe_none ||
+      passthrough_leaf {
+      node.pointer_events = pe_mode
       node.pointer_events_none = pe_none
       node.view.set_user_interaction_enabled(!pe_none && !passthrough_leaf)
     }

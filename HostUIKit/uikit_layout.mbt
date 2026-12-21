@@ -669,10 +669,16 @@ fn UIKitSurface::bring_to_front(
 ) -> Unit {
   guard self.nodes.get(parent_id) is Some(parent) else { return }
   guard self.nodes.get(child_id) is Some(child) else { return }
+  if child.top_layer {
+    return
+  }
   parent.content_view.bring_subview_to_front(child.view)
   if child.parent_id == parent_id {
     remove_child_id(parent.children, child_id)
     parent.children.push(child_id)
+  }
+  if parent_id == 0 {
+    self.raise_top_layer()
   }
 }
 

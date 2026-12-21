@@ -119,6 +119,7 @@ fn GtkSurface::create_node(
     Progress => WProgress(@Gtk.ProgressBar::new())
   }
   let node = new_gtk_node(widget)
+  node.kind = kind
   // Wire native GTK4 signals once; callbacks inspect `node.listener` and `node.syncing`.
   match widget {
     WScroll(sw, _) => {
@@ -249,6 +250,16 @@ fn GtkSurface::detach_node(self : GtkSurface, child_id : Int32) -> Unit {
   if idx >= 0 {
     ignore(parent.children.remove(idx))
   }
+  if child.top_layer {
+    child.top_layer = false
+    remove_gtk_id(self.top_layer_ids, child_id)
+    let w = child.outer_widget()
+    match w.parent() {
+      Some(_) => self.root_fixed.remove(w)
+      None => ()
+    }
+    return
+  }
   match GtkSurface::container_fixed_of(parent) {
     Some(fixed) => {
       let w = child.outer_widget()
@@ -305,24 +316,51 @@ fn GtkSurface::insert_before(
   }
   parent.children.insert(insert_idx, child_id)
   child.parent_id = Some(parent_id)
+  if child.top_layer {
+    if !same_parent {
+      self.root_fixed.put(child.outer_widget(), child.frame_x, child.frame_y)
+    }
+    return
+  }
   match GtkSurface::container_fixed_of(parent) {
     Some(fixed) => {
       let child_w = child.outer_widget()
       if !same_parent {
         fixed.put(child_w, child.frame_x, child.frame_y)
       }
-      if insert_idx > 0 {
-        match self.nodes.get(parent.children[insert_idx - 1]) {
+      let mut prev_w : @Gtk.Widget? = None
+      for i = insert_idx - 1; i >= 0; i = i - 1 {
+        match self.nodes.get(parent.children[i]) {
           Some(prev_n) =>
-            child_w.insert_after(fixed, previous_sibling=prev_n.outer_widget())
+            if !prev_n.top_layer {
+              prev_w = Some(prev_n.outer_widget())
+              break
+            }
           None => ()
         }
-      } else if insert_idx + 1 < parent.children.length() {
-        match self.nodes.get(parent.children[insert_idx + 1]) {
-          Some(next_n) =>
-            child_w.insert_before(fixed, next_sibling=next_n.outer_widget())
-          None => ()
+      }
+      match prev_w {
+        Some(pw) => child_w.insert_after(fixed, previous_sibling=pw)
+        None => {
+          let mut next_w : @Gtk.Widget? = None
+          for i = insert_idx + 1; i < parent.children.length(); i = i + 1 {
+            match self.nodes.get(parent.children[i]) {
+              Some(next_n) =>
+                if !next_n.top_layer {
+                  next_w = Some(next_n.outer_widget())
+                  break
+                }
+              None => ()
+            }
+          }
+          match next_w {
+            Some(nw) => child_w.insert_before(fixed, next_sibling=nw)
+            None => ()
+          }
         }
+      }
+      if parent_id == 0 {
+        self.raise_top_layer()
       }
     }
     None => ()
@@ -341,6 +379,19 @@ fn GtkSurface::destroy_node(self : GtkSurface, id : Int32) -> Unit {
   }
   node.disposed = true
   node.listener = None
+  if node.top_layer {
+    node.top_layer = false
+    remove_gtk_id(self.top_layer_ids, id)
+    let w = node.outer_widget()
+    match w.parent() {
+      Some(_) => self.root_fixed.remove(w)
+      None => ()
+    }
+  }
+  node.handled_events = 0U
+  if self.focused_node == Some(id) {
+    self.focused_node = None
+  }
   stop_progress_pulse(node)
   for sub in node.subs {
     sub.cancel()

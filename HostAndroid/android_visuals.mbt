@@ -263,6 +263,11 @@ fn AndroidSurface::apply_visuals_to_node(
   visuals : @FabricStyle.NodeVisuals,
 ) -> Unit {
   node.visuals = Some(visuals)
+  node.is_hidden = visuals.view.hidden
+  node.pointer_events = visuals.view.pointer_events.unwrap_or(
+    @FabricStyle.PointerEventsMode::Auto,
+  )
+  sync_android_overlay_clickability(node)
   let v = node.outer_view()
   v.set_visibility(
     if visuals.view.hidden {

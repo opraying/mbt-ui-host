@@ -28,6 +28,7 @@ priv enum GtkWidgetKind {
 ///|
 priv struct GtkNode {
   widget : GtkWidgetKind
+  mut kind : @UiHostCore.NativeKind
   mut parent_id : Int32?
   children : Array[Int32]
   mut listener : ((@UiHostCore.HostEvent) -> Unit)?
@@ -68,6 +69,16 @@ priv struct GtkNode {
   mut last_visual_css : String
   mut last_font_css : String
   mut pointer_events_none : Bool
+  mut pointer_events : @FabricStyle.PointerEventsMode
+  mut disabled : Bool
+  mut is_hidden : Bool
+  /// The widget lives in `root_fixed` (`position: fixed`), not under its
+  /// logical parent's `GtkFixed`.
+  mut top_layer : Bool
+  /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
+  mut handled_events : UInt32
+  mut overlay_click_ctrl : @Gtk.GestureClick?
+  overlay_click_subs : Array[@LinuxRuntime.Subscription]
   mut pres_interactive : Bool?
   mut hover_enabled : Bool
   mut pan_enabled : Bool
@@ -199,6 +210,9 @@ pub struct GtkSurface {
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv resize_subs : Array[@LinuxRuntime.Subscription]
   priv device_subs : Array[@LinuxRuntime.Subscription]
+  /// Nodes whose widgets are hoisted into `root_fixed`, bottom to top.
+  priv top_layer_ids : Array[Int32]
+  priv mut focused_node : Int32?
   priv mut scheme_unsub : (() -> Unit)?
   priv mut closed : Bool
 }
@@ -315,6 +329,7 @@ fn GtkNode::emit(self : GtkNode, ev : @UiHostCore.HostEvent) -> Unit {
 fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
   {
     widget,
+    kind: @UiHostCore.NativeKind::Custom("external"),
     parent_id: None,
     children: [],
     listener: None,
@@ -353,6 +368,13 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     last_visual_css: "",
     last_font_css: "",
     pointer_events_none: false,
+    pointer_events: @FabricStyle.PointerEventsMode::Auto,
+    disabled: false,
+    is_hidden: false,
+    top_layer: false,
+    handled_events: 0U,
+    overlay_click_ctrl: None,
+    overlay_click_subs: [],
     pres_interactive: None,
     hover_enabled: false,
     pan_enabled: false,
@@ -740,6 +762,7 @@ pub fn GtkSurface::new(
   root_clip.set_child(Some(root_viewport))
   root_box.append(root_clip)
   let root_node = new_gtk_node(WFixed(root_fixed))
+  root_node.kind = Root
   let nodes = GtkNodeTable::new()
   nodes.set(0, root_node)
   let surface : GtkSurface = {
@@ -756,9 +779,12 @@ pub fn GtkSurface::new(
     device_hub: None,
     resize_subs: [],
     device_subs: [],
+    top_layer_ids: [],
+    focused_node: None,
     scheme_unsub: None,
     closed: false,
   }
+  surface.bind_overlay_escape()
   surface.register_system_views()
   surface
 }
@@ -1072,6 +1098,8 @@ pub fn GtkSurface::close(self : GtkSurface) -> Unit {
     }
   })
   self.nodes.clear()
+  self.top_layer_ids.clear()
+  self.focused_node = None
   self.free_node_ids.clear()
   self.testids.clear()
 }

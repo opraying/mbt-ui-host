@@ -546,7 +546,112 @@ fn UIKitSurface::detach_node(self : UIKitSurface, node_id : Int32) -> Unit {
       None => ()
     }
   }
+  if child.top_layer {
+    child.top_layer = false
+    remove_child_id(self.top_layer_ids, node_id)
+  }
   child.view.remove_from_superview()
+}
+
+///|
+/// Add a top-layer node's view as the front-most subview of the window root.
+fn UIKitSurface::attach_top_layer_view(
+  self : UIKitSurface,
+  node : UIKitNode,
+) -> Unit {
+  guard self.nodes.get(0) is Some(root) else { return }
+  root.content_view.add_subview(node.view)
+}
+
+///|
+/// Keep hoisted views above root children attached or raised after them.
+fn UIKitSurface::raise_top_layer(self : UIKitSurface) -> Unit {
+  for id in self.top_layer_ids {
+    match self.nodes.get(id) {
+      Some(n) =>
+        if n.view.superview() is Some(_) {
+          self.attach_top_layer_view(n)
+        }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Attach `child.view` into `parent.content_view` at `logical_idx`, skipping
+/// siblings currently hoisted to the top layer.
+fn UIKitSurface::attach_child_view_to_parent(
+  self : UIKitSurface,
+  parent : UIKitNode,
+  child : UIKitNode,
+  logical_idx : Int32,
+) -> Unit {
+  if child.top_layer {
+    self.attach_top_layer_view(child)
+    return
+  }
+  let mut before_view : @UIKit.UIView? = None
+  for i = logical_idx + 1; i < parent.children.length(); i = i + 1 {
+    match self.nodes.get(parent.children[i]) {
+      Some(next_node) =>
+        if !next_node.top_layer && next_node.view.superview() is Some(_) {
+          before_view = Some(next_node.view)
+          break
+        }
+      None => ()
+    }
+  }
+  match before_view {
+    Some(bv) => parent.content_view.insert_subview_below_subview(child.view, bv)
+    None => parent.content_view.add_subview(child.view)
+  }
+  if parent.id == 0 {
+    self.raise_top_layer()
+  }
+}
+
+///|
+/// `HostOps::set_top_layer`: move a `position: fixed` node's view into the
+/// window-level top layer (frames then arrive in window coordinates), or back
+/// under its logical parent.
+fn UIKitSurface::set_top_layer(
+  self : UIKitSurface,
+  node_id : Int32,
+  on : Bool,
+) -> Bool {
+  guard node_id > 0 && self.nodes.get(node_id) is Some(node) else {
+    return false
+  }
+  if node.top_layer == on {
+    return true
+  }
+  node.top_layer = on
+  remove_child_id(self.top_layer_ids, node_id)
+  if on {
+    self.top_layer_ids.push(node_id)
+  }
+  let attached = node.view.superview() is Some(_)
+  if attached {
+    node.view.remove_from_superview()
+    if on {
+      self.attach_top_layer_view(node)
+    } else {
+      match self.nodes.get(node.parent_id) {
+        Some(parent) => {
+          let mut idx = parent.children.length()
+          for i in 0..<parent.children.length() {
+            if parent.children[i] == node_id {
+              idx = i
+              break
+            }
+          }
+          self.attach_child_view_to_parent(parent, node, idx)
+        }
+        None => ()
+      }
+    }
+  }
+  true
 }
 
 ///|
@@ -635,34 +740,26 @@ fn UIKitSurface::insert_before(
     }
   }
 
+  let mut insert_idx = parent.children.length()
   match before_id {
     Some(bid) => {
-      let mut idx = -1
       for i in 0..<parent.children.length() {
         if parent.children[i] == bid {
-          idx = i
+          insert_idx = i
           break
         }
       }
-      if idx >= 0 {
-        parent.children.insert(idx, child_id)
-        match self.nodes.get(bid) {
-          Some(before_node) =>
-            parent.content_view.insert_subview_below_subview(
-              child.view,
-              before_node.view,
-            )
-          None => parent.content_view.add_subview(child.view)
-        }
+      if insert_idx < parent.children.length() {
+        parent.children.insert(insert_idx, child_id)
       } else {
         parent.children.push(child_id)
-        parent.content_view.add_subview(child.view)
       }
     }
-    None => {
-      parent.children.push(child_id)
-      parent.content_view.add_subview(child.view)
-    }
+    None => parent.children.push(child_id)
+  }
+  self.attach_child_view_to_parent(parent, child, insert_idx)
+  if child.top_layer {
+    return
   }
   let mut cur_id = parent_id
   let mut depth = 0
@@ -683,6 +780,12 @@ fn UIKitSurface::insert_before(
 ///|
 fn UIKitSurface::destroy_node(self : UIKitSurface, node_id : Int32) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.top_layer {
+    node.top_layer = false
+    remove_child_id(self.top_layer_ids, node_id)
+  }
+  clear_uikit_press_gesture(node)
+  node.handled_events = 0U
   // A custom view's `spec.destroy` already ran in `UiHostSession`.
   self.detach_node(node_id)
   self.clear_pending_scroll_for(node_id)

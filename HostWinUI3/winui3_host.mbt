@@ -368,6 +368,25 @@ fn WinUI3Surface::parent_children_vec(
 ///|
 fn WinUI3Surface::detach_node(self : WinUI3Surface, child_id : Int32) -> Unit {
   guard self.nodes.get(child_id) is Some(child) else { return }
+  let was_top_layer = child.top_layer
+  if was_top_layer {
+    child.top_layer = false
+    remove_winui3_id(self.top_layer_ids, child_id)
+    match self.parent_children_vec(0) {
+      Some(root_kids) =>
+        match
+          (@Microsoft_UI_Xaml.ivector_index_of(root_kids, child.outer.as_com()) catch {
+            _ => None
+          }) {
+          Some(idx) =>
+            @Microsoft_UI_Xaml.ivector_remove_at(root_kids, idx) catch {
+              _ => ()
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
   match child.parent_id {
     Some(pid) => {
       match self.nodes.get(pid) {
@@ -378,19 +397,21 @@ fn WinUI3Surface::detach_node(self : WinUI3Surface, child_id : Int32) -> Unit {
           }
         None => ()
       }
-      match self.parent_children_vec(pid) {
-        Some(kids) =>
-          match
-            (@Microsoft_UI_Xaml.ivector_index_of(kids, child.outer.as_com()) catch {
-              _ => None
-            }) {
-            Some(idx) =>
-              @Microsoft_UI_Xaml.ivector_remove_at(kids, idx) catch {
-                _ => ()
-              }
-            None => ()
-          }
-        None => ()
+      if !was_top_layer {
+        match self.parent_children_vec(pid) {
+          Some(kids) =>
+            match
+              (@Microsoft_UI_Xaml.ivector_index_of(kids, child.outer.as_com()) catch {
+                _ => None
+              }) {
+              Some(idx) =>
+                @Microsoft_UI_Xaml.ivector_remove_at(kids, idx) catch {
+                  _ => ()
+                }
+              None => ()
+            }
+          None => ()
+        }
       }
       child.parent_id = None
     }
@@ -405,48 +426,69 @@ fn WinUI3Surface::insert_before(
   child_id : Int32,
   anchor_id : Int32?,
 ) -> Unit {
-  self.detach_node(child_id)
+  let keep_top = match self.nodes.get(child_id) {
+    Some(c) => c.top_layer && c.parent_id is None
+    None => false
+  }
+  if !keep_top {
+    self.detach_node(child_id)
+  }
   guard self.nodes.get(parent_id) is Some(parent) else { return }
   guard self.nodes.get(child_id) is Some(child) else { return }
   child.parent_id = Some(parent_id)
   child.has_frame = false
-  match self.parent_children_vec(parent_id) {
-    Some(kids) => {
-      let mut inserted = false
-      match anchor_id {
-        Some(aid) =>
-          match self.nodes.get(aid) {
-            Some(anchor) =>
-              match
-                (@Microsoft_UI_Xaml.ivector_index_of(
-                  kids,
-                  anchor.outer.as_com(),
-                ) catch {
-                  _ => None
-                }) {
-                Some(idx) => {
-                  @Microsoft_UI_Xaml.ivector_insert_at(
-                    kids,
-                    idx,
-                    child.outer.as_com(),
-                  ) catch {
-                    _ => ()
-                  }
-                  inserted = true
-                }
-                None => ()
-              }
-            None => ()
-          }
-        None => ()
-      }
-      if !inserted {
-        @Microsoft_UI_Xaml.ivector_append(kids, child.outer.as_com()) catch {
+  if child.top_layer {
+    match self.parent_children_vec(0) {
+      Some(root_kids) => {
+        @Microsoft_UI_Xaml.ivector_append(root_kids, child.outer.as_com()) catch {
           _ => ()
         }
+        self.apply_node_position(child)
       }
+      None => ()
     }
-    None => ()
+  } else {
+    match self.parent_children_vec(parent_id) {
+      Some(kids) => {
+        let mut inserted = false
+        match anchor_id {
+          Some(aid) =>
+            match self.nodes.get(aid) {
+              Some(anchor) if !anchor.top_layer =>
+                match
+                  (@Microsoft_UI_Xaml.ivector_index_of(
+                    kids,
+                    anchor.outer.as_com(),
+                  ) catch {
+                    _ => None
+                  }) {
+                  Some(idx) => {
+                    @Microsoft_UI_Xaml.ivector_insert_at(
+                      kids,
+                      idx,
+                      child.outer.as_com(),
+                    ) catch {
+                      _ => ()
+                    }
+                    inserted = true
+                  }
+                  None => ()
+                }
+              _ => ()
+            }
+          None => ()
+        }
+        if !inserted {
+          @Microsoft_UI_Xaml.ivector_append(kids, child.outer.as_com()) catch {
+            _ => ()
+          }
+        }
+        if parent_id == 0 {
+          self.raise_top_layer()
+        }
+      }
+      None => ()
+    }
   }
   match anchor_id {
     Some(aid) =>
@@ -481,6 +523,11 @@ fn WinUI3Surface::emit_event(
 fn WinUI3Surface::destroy_node(self : WinUI3Surface, id : Int32) -> Unit {
   guard self.nodes.get(id) is Some(node) else { return }
   self.input_teardown(id)
+  clear_winui3_overlay_press(node)
+  node.handled_events = 0U
+  if self.focused_node == Some(id) {
+    self.focused_node = None
+  }
   for cb_id in node.event_cb_ids {
     event_callbacks.remove(cb_id)
   }
@@ -960,6 +1007,7 @@ fn WinUI3Surface::set_prop(
       }
     }
     Vertical(v) => node.vertical = v
+    Disabled(d) => node.disabled = d
     TestId(tid) => {
       if !node.testid.is_empty() &&
         node.testid != tid &&
@@ -1140,6 +1188,7 @@ fn WinUI3Surface::apply_visuals(
   guard self.nodes.get(id) is Some(node) else { return }
   let collapsed = visuals.view.hidden ||
     (node.kind == Popover && !node.popover_open)
+  node.is_hidden = visuals.view.hidden
   node.outer.set_visibility(
     if collapsed {
       @Microsoft_UI_Xaml.Visibility::Collapsed
@@ -1153,8 +1202,11 @@ fn WinUI3Surface::apply_visuals(
   node.outer.set_opacity(node.visual_opacity) catch {
     _ => ()
   }
-  let pe_none = visuals.view.pointer_events ==
-    Some(@FabricStyle.PointerEventsMode::None_)
+  let pe_mode = visuals.view.pointer_events.unwrap_or(
+    @FabricStyle.PointerEventsMode::Auto,
+  )
+  node.pointer_events = pe_mode
+  let pe_none = pe_mode == @FabricStyle.PointerEventsMode::None_
   if node.pointer_events_none != pe_none {
     node.pointer_events_none = pe_none
     if node.pres_interactive is None {
@@ -1675,8 +1727,15 @@ pub fn WinUI3Surface::host_ops(
       self.set_scroll_content_size(id, w, h)
     },
     set_scroll_offset=fn(id, x, y) { self.set_scroll_offset(id, x, y) },
-    bring_to_front=fn(p, c) { self.insert_before(p, c, None) },
+    bring_to_front=fn(p, c) {
+      match self.nodes.get(c) {
+        Some(cn) if cn.top_layer => ()
+        _ => self.insert_before(p, c, None)
+      }
+    },
     set_popover_frame=fn(_id, _w, _h) { () },
+    set_top_layer=fn(id, on) { self.set_top_layer(id, on) },
+    set_handled_events=fn(id, mask) { self.set_handled_events(id, mask) },
     custom_views=self.custom_views,
     motion?=self.motion_ops,
     surface=surface_slot.pack(self),

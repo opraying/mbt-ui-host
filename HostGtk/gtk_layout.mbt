@@ -103,27 +103,31 @@ fn GtkSurface::apply_node_frame(self : GtkSurface, node : GtkNode) -> Unit {
     WRowButton(_, inner) => inner.set_size_request(wi, hi)
     _ => ()
   }
-  match node.parent_id {
-    Some(pid) =>
-      match self.nodes.get(pid) {
-        Some(parent) =>
-          match GtkSurface::container_fixed_of(parent) {
-            Some(fixed) =>
-              match outer.parent() {
-                Some(_) =>
-                  match node.pres_affine {
-                    // Motion affine (node-local, top-left origin) on top of
-                    // the model position: a render transform, no relayout.
-                    Some(m) =>
-                      fixed.set_child_transform(
-                        outer,
-                        transform?=gtk_presentation_transform(x, y, m),
-                      )
-                    None => fixed.move_(outer, x, y)
-                  }
-                None => ()
-              }
-            None => ()
+  let target_fixed : @Gtk.Fixed? = if node.top_layer {
+    Some(self.root_fixed)
+  } else {
+    match node.parent_id {
+      Some(pid) =>
+        match self.nodes.get(pid) {
+          Some(parent) => GtkSurface::container_fixed_of(parent)
+          None => None
+        }
+      None => None
+    }
+  }
+  match target_fixed {
+    Some(fixed) =>
+      match outer.parent() {
+        Some(_) =>
+          match node.pres_affine {
+            // Motion affine (node-local, top-left origin) on top of
+            // the model position: a render transform, no relayout.
+            Some(m) =>
+              fixed.set_child_transform(
+                outer,
+                transform?=gtk_presentation_transform(x, y, m),
+              )
+            None => fixed.move_(outer, x, y)
           }
         None => ()
       }
@@ -211,16 +215,21 @@ fn GtkSurface::bring_to_front(
 ) -> Unit {
   match (self.nodes.get(parent_id), self.nodes.get(child_id)) {
     (Some(parent), Some(child)) =>
-      match GtkSurface::container_fixed_of(parent) {
-        Some(fixed) => {
-          let outer = child.outer_widget()
-          match fixed.last_child() {
-            Some(last) =>
-              outer.insert_after(fixed.as_gtk_widget(), previous_sibling=last)
-            None => ()
+      if !child.top_layer {
+        match GtkSurface::container_fixed_of(parent) {
+          Some(fixed) => {
+            let outer = child.outer_widget()
+            match fixed.last_child() {
+              Some(last) =>
+                outer.insert_after(fixed.as_gtk_widget(), previous_sibling=last)
+              None => ()
+            }
+            if parent_id == 0 {
+              self.raise_top_layer()
+            }
           }
+          None => ()
         }
-        None => ()
       }
     _ => ()
   }

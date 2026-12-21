@@ -551,7 +551,11 @@ fn AndroidSurface::apply_prop_to_node(
         _ => ()
       }
     }
-    Disabled(d) => outer.set_enabled(!d)
+    Disabled(d) => {
+      node.disabled = d
+      outer.set_enabled(!d)
+      sync_android_overlay_clickability(node)
+    }
     TestId(tid) => {
       if !node.testid.is_empty() {
         match self.testids.get(node.testid) {
@@ -641,7 +645,7 @@ fn AndroidSurface::apply_prop_to_node(
       }
     HoverEnabled(en) => {
       node.hover_enabled = en
-      self.sync_tracked_listeners(node)
+      self.sync_tracked_listeners(id, node)
     }
     // Layout props are owned by UiNativeReconciler's Taffy engine (`engine_layout = true`).
     Spacing(_)

@@ -391,7 +391,10 @@ fn GtkSurface::apply_prop_to_node(
         }
         _ => ()
       }
-    Disabled(d) => outer.set_sensitive(!d)
+    Disabled(d) => {
+      node.disabled = d
+      outer.set_sensitive(!d)
+    }
     TestId(tid) => {
       if !node.testid.is_empty() {
         match self.testids.get(node.testid) {
@@ -770,6 +773,7 @@ fn cleanup_gtk_node_tracked_and_css(node : GtkNode) -> Unit {
     }
     None => ()
   }
+  clear_gtk_overlay_click(node)
   for sub in node.click_subs {
     sub.cancel()
   }
@@ -842,6 +846,7 @@ fn GtkSurface::apply_visuals_to_node(
   visuals : @FabricStyle.NodeVisuals,
 ) -> Unit {
   let w = node.outer_widget()
+  node.is_hidden = visuals.view.hidden
   w.set_visible(!visuals.view.hidden)
   let op = if visuals.view.opacity < 0.0 {
     0.0
@@ -854,8 +859,11 @@ fn GtkSurface::apply_visuals_to_node(
   if node.pres_opacity is None {
     w.set_opacity(op)
   }
-  let pe_none = visuals.view.pointer_events ==
-    Some(@FabricStyle.PointerEventsMode::None_)
+  let pe_mode = visuals.view.pointer_events.unwrap_or(
+    @FabricStyle.PointerEventsMode::Auto,
+  )
+  node.pointer_events = pe_mode
+  let pe_none = pe_mode == @FabricStyle.PointerEventsMode::None_
   if node.pointer_events_none != pe_none {
     node.pointer_events_none = pe_none
     if node.pres_interactive is None {

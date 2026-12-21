@@ -60,6 +60,7 @@ priv enum AndroidWidgetKind {
 ///|
 priv struct AndroidNode {
   widget : AndroidWidgetKind
+  mut kind : @UiHostCore.NativeKind
   mut parent_id : Int32?
   children : Array[Int32]
   listener : @ref.Ref[((@UiHostCore.HostEvent) -> Unit)?]
@@ -118,6 +119,16 @@ priv struct AndroidNode {
   mut text_watcher : @AndroidText.TextWatcher?
   /// Last Fabric visuals, re-applied by `restyle_all`.
   mut visuals : @FabricStyle.NodeVisuals?
+  /// The view lives in the root-level top layer (`position: fixed`), not
+  /// under its logical parent's `FrameLayout`.
+  mut top_layer : Bool
+  /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
+  mut handled_events : UInt32
+  mut disabled : Bool
+  mut is_hidden : Bool
+  mut pointer_events : @FabricStyle.PointerEventsMode
+  mut press_listener_bound : Bool
+  mut press_active : Bool
 }
 
 ///|
@@ -225,6 +236,9 @@ pub struct AndroidSurface {
   priv mut relayout_cb : (() -> Unit)?
   priv mut back_callback : @AndroidWindow.OnBackInvokedCallback?
   priv mut window_focus_listener : @AndroidView.ViewTreeObserver_OnWindowFocusChangeListener?
+  /// Nodes whose views are hoisted into the root top layer, bottom to top.
+  priv top_layer_ids : Array[Int32]
+  priv mut focused_node : Int32?
   priv mut closed : Bool
 }
 
@@ -284,6 +298,7 @@ fn emit_node_event(
 fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
   {
     widget,
+    kind: @UiHostCore.NativeKind::Custom("external"),
     parent_id: None,
     children: [],
     listener: @ref.Ref(None),
@@ -337,6 +352,13 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     pull_triggered: false,
     text_watcher: None,
     visuals: None,
+    top_layer: false,
+    handled_events: 0U,
+    disabled: false,
+    is_hidden: false,
+    pointer_events: @FabricStyle.PointerEventsMode::Auto,
+    press_listener_bound: false,
+    press_active: false,
   }
 }
 
@@ -461,6 +483,7 @@ pub fn AndroidSurface::new(
     apply_system_bars(activity, root_frame, Default, dark_mode)
 
     let root_node = new_android_node(AFrame(root_frame))
+    root_node.kind = Root
     root_node.surface = @UiHostCore.SurfaceToken::Window
     let nodes = AndroidNodeTable::new()
     nodes.set(0, root_node)
@@ -486,6 +509,8 @@ pub fn AndroidSurface::new(
       relayout_cb: None,
       back_callback: None,
       window_focus_listener: None,
+      top_layer_ids: [],
+      focused_node: None,
       closed: false,
     }
     match device_hub {
@@ -501,6 +526,7 @@ pub fn AndroidSurface::new(
       None => ()
     }
     surface.attach_system_listeners()
+    surface.bind_overlay_escape()
     surface.register_system_views()
     surface
   })
@@ -956,6 +982,8 @@ pub fn AndroidSurface::close(self : AndroidSurface) -> Unit {
       }
     })
     self.root_frame.remove_all_views()
+    self.top_layer_ids.clear()
+    self.focused_node = None
     self.nodes.clear()
     self.free_node_ids.clear()
     self.testids.clear()

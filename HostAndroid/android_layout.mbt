@@ -181,6 +181,9 @@ fn AndroidSurface::bring_to_front(
   with_jni_frame(fn() {
     match (self.nodes.get(parent_id), self.nodes.get(child_id)) {
       (Some(parent), Some(child)) => {
+        if child.top_layer {
+          return
+        }
         child.outer_view().bring_to_front()
         let reordered : Array[Int32] = []
         for cid in parent.children {
@@ -192,6 +195,9 @@ fn AndroidSurface::bring_to_front(
         parent.children.clear()
         for cid in reordered {
           parent.children.push(cid)
+        }
+        if parent_id == 0 {
+          self.raise_top_layer()
         }
       }
       _ => ()

@@ -231,6 +231,17 @@ priv struct WinUI3Node {
   // Model opacity from the last `apply_visuals` (motion presentation restores it).
   mut visual_opacity : Double
   mut pointer_events_none : Bool
+  mut pointer_events : @FabricStyle.PointerEventsMode
+  mut disabled : Bool
+  mut is_hidden : Bool
+  /// The element lives in the root `Canvas` (`position: fixed`), not under
+  /// its logical parent's `UIElementCollection`.
+  mut top_layer : Bool
+  /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
+  mut handled_events : UInt32
+  press_regs : Array[(UInt64, Int32, Int64)]
+  press_cb_ids : Array[Int32]
+  mut press_active : Bool
   mut pres_interactive : Bool?
 }
 
@@ -293,6 +304,14 @@ fn new_winui3_node(
     testid: "",
     visual_opacity: 1.0,
     pointer_events_none: false,
+    pointer_events: @FabricStyle.PointerEventsMode::Auto,
+    disabled: false,
+    is_hidden: false,
+    top_layer: false,
+    handled_events: 0U,
+    press_regs: [],
+    press_cb_ids: [],
+    press_active: false,
     pres_interactive: None,
   }
 }
@@ -419,6 +438,11 @@ pub struct WinUI3Surface {
   priv testids : Map[String, Int32]
   // `input_enabled` nodes (`winui3_input.mbt`).
   priv inputs : Map[Int32, WinUI3Input]
+  /// Nodes whose elements are hoisted into root (node 0), bottom to top.
+  priv top_layer_ids : Array[Int32]
+  priv mut focused_node : Int32?
+  priv overlay_key_regs : Array[(UInt64, Int32, Int64)]
+  priv overlay_key_cb_ids : Array[Int32]
 }
 
 ///|
@@ -753,11 +777,16 @@ pub fn WinUI3Surface::new(
     on_closed: None,
     testids: Map([]),
     inputs: Map([]),
+    top_layer_ids: [],
+    focused_node: None,
+    overlay_key_regs: [],
+    overlay_key_cb_ids: [],
   }
   surf.apply_semantic_surface(root_node)
   surf.register_system_views()
   surf.install_frame_clock()
   surf.bind_window_env()
+  surf.bind_overlay_escape()
   surf
 }
 
@@ -1012,6 +1041,16 @@ pub fn WinUI3Surface::close(self : WinUI3Surface) -> Unit {
   }
   self.closed = true
   c_unhook_window(self.hwnd)
+  for reg in self.overlay_key_regs {
+    c_unsubscribe_input(reg.0, reg.1, reg.2)
+  }
+  self.overlay_key_regs.clear()
+  for cb_id in self.overlay_key_cb_ids {
+    event_callbacks.remove(cb_id)
+  }
+  self.overlay_key_cb_ids.clear()
+  self.top_layer_ids.clear()
+  self.focused_node = None
   for cb_id in self.window_cb_ids {
     event_callbacks.remove(cb_id)
   }

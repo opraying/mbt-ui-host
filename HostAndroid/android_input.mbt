@@ -59,12 +59,20 @@ fn AndroidSurface::ensure_touch_listener(
             self.density,
           )
           let t_ms = ev.event_time().to_double()
+          let has_handled_press = is_plain_container_kind(n.kind) &&
+            (n.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U
+          let accepts_handled_press = has_handled_press &&
+            android_node_accepts_press(n)
           let is_pressable = match n.widget {
             AButton(_) | ARowButton(_) => true
             _ => n.pressed_surface is Some(_) || n.pressed_opacity is Some(_)
           }
           let mut consume_touch = false
           if action == @AndroidView.MotionEvent_ACTION_DOWN {
+            if accepts_handled_press {
+              n.press_active = true
+              emit_node_event(n.disposed, n.syncing, n.listener, PressIn)
+            }
             if is_pressable {
               n.pressed = true
               self.apply_background(n)
@@ -173,6 +181,10 @@ fn AndroidSurface::ensure_touch_listener(
               _ => ()
             }
           } else if action == @AndroidView.MotionEvent_ACTION_UP {
+            if n.press_active {
+              n.press_active = false
+              emit_node_event(n.disposed, n.syncing, n.listener, PressOut)
+            }
             if is_pressable && n.pressed {
               n.pressed = false
               self.apply_background(n)
@@ -210,6 +222,10 @@ fn AndroidSurface::ensure_touch_listener(
             n.pull_start_y = None
             n.pull_triggered = false
           } else if action == @AndroidView.MotionEvent_ACTION_CANCEL {
+            if n.press_active {
+              n.press_active = false
+              emit_node_event(n.disposed, n.syncing, n.listener, PressOut)
+            }
             if is_pressable && n.pressed {
               n.pressed = false
               self.apply_background(n)
@@ -253,6 +269,7 @@ fn AndroidSurface::ensure_touch_listener(
 ///|
 fn AndroidSurface::sync_tracked_listeners(
   self : AndroidSurface,
+  node_id : Int32,
   node : AndroidNode,
 ) -> Unit {
   if self.closed || node.disposed.val {
@@ -298,6 +315,11 @@ fn AndroidSurface::sync_tracked_listeners(
         _v,
         has_focus,
       ) {
+        if has_focus {
+          self.focused_node = Some(node_id)
+        } else if self.focused_node == Some(node_id) {
+          self.focused_node = None
+        }
         emit_node_event(disp, sync, lis, Focus(has_focus))
       })
       outer.set_on_focus_change_listener(fl)
@@ -317,7 +339,7 @@ fn AndroidSurface::set_tracked_states(
     Some(node) =>
       if node.tracked_states != mask {
         node.tracked_states = mask
-        with_jni_frame(fn() { self.sync_tracked_listeners(node) })
+        with_jni_frame(fn() { self.sync_tracked_listeners(id, node) })
       }
     None => ()
   }

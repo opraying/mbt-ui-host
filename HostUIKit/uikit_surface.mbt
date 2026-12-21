@@ -103,6 +103,14 @@ priv struct UIKitNode {
   mut transform_ops : Array[@TailwindTokens.TransformOp]
   mut transform_origin : String?
   mut pointer_events_none : Bool
+  mut pointer_events : @FabricStyle.PointerEventsMode
+  /// The view lives in the window-level top layer (`position: fixed`), not
+  /// under its logical parent's view.
+  mut top_layer : Bool
+  /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
+  mut handled_events : UInt32
+  mut press_gr : @UIKit.UITapGestureRecognizer?
+  mut press_sub : @Objc2Runtime.Subscription?
   mut border_sides_spec : @TailwindTokens.BorderSides?
   mut border_layers : FixedArray[@QuartzCore.CALayer?]?
   mut shadows_spec : Array[@TailwindTokens.BoxShadowSpec]
@@ -286,6 +294,8 @@ pub struct UIKitSurface {
   priv mut style_sub_attached : Bool
   priv window_subs : Array[@Objc2Runtime.Subscription]
   priv pending_scrolls : Array[(Int32, Double, Double)]
+  /// Nodes whose views are hoisted into the top layer, bottom to top.
+  priv top_layer_ids : Array[Int32]
   priv open_popovers : Array[Int32]
   priv mut display_scale_val : Double
   priv mut text_measure_hot : Map[UIKitTextMeasureKey, (Double, Double)]
@@ -395,6 +405,11 @@ fn make_base_node(
     transform_ops: [],
     transform_origin: None,
     pointer_events_none: false,
+    pointer_events: @FabricStyle.PointerEventsMode::Auto,
+    top_layer: false,
+    handled_events: 0U,
+    press_gr: None,
+    press_sub: None,
     border_sides_spec: None,
     border_layers: None,
     shadows_spec: [],
@@ -513,6 +528,7 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     style_sub_attached: false,
     window_subs: [],
     pending_scrolls: [],
+    top_layer_ids: [],
     open_popovers: [],
     display_scale_val: 0.0,
     text_measure_hot: Map([]),
@@ -1169,6 +1185,7 @@ pub fn UIKitSurface::close(self : UIKitSurface) -> Unit {
   }
   self.closed = true
   self.pending_scrolls.clear()
+  self.top_layer_ids.clear()
   self.open_popovers.clear()
   self.flush_cb = None
   match self.flush_waker {
