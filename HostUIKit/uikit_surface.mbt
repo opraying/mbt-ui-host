@@ -270,7 +270,8 @@ pub struct UIKitSurface {
   priv mut last_shared : String
   priv mut vibrate_count : Int32
   priv mut status_bar_style : @UiHostCore.StatusBarStyle
-  priv mut appearance_override : Bool?
+  /// Last system appearance reported to env listeners.
+  priv mut last_system_dark : Bool?
   priv mut focused_node : Int32?
   priv mut flush_cb : (() -> Unit)?
   priv mut flush_waker : @Objc2Runtime.MainLoopWaker?
@@ -497,7 +498,7 @@ pub fn UIKitSurface::new(window : @UIKit.UIWindow) -> UIKitSurface {
     last_shared: "",
     vibrate_count: 0,
     status_bar_style: Default,
-    appearance_override: None,
+    last_system_dark: None,
     focused_node: None,
     flush_cb: None,
     flush_waker: None,
@@ -731,10 +732,8 @@ fn UIKitSurface::notify_env_change(self : UIKitSurface) -> Unit {
     return
   }
   let snap = self.root_view.trait_snapshot()
-  let dark = match self.appearance_override {
-    Some(d) => d
-    None => snap.is_dark
-  }
+  let dark = self.is_dark_mode()
+  self.last_system_dark = Some(dark)
   let reduce = @UIKit.is_reduce_motion_enabled()
   let safe = insets_from_ui_edge_insets(
     self.root_view.safe_area_insets_or_zero(),
@@ -871,11 +870,31 @@ fn UIKitSurface::sync_device_hub_lifecycle(self : UIKitSurface) -> Unit {
 }
 
 ///|
-/// Override the window's `UIUserInterfaceStyle` (`None` = Unspecified/System,
-/// `Some(false)` = Light, `Some(true)` = Dark), refresh resolved `CALayer`
-/// borders, and synchronize any attached `DeviceHub` and mounted reconciler root.
+/// Set the app's appearance preference (`None` = System, `Some(false)` =
+/// Light, `Some(true)` = Dark): applies it to the window and hands it to the
+/// session through the attached device hub (Component Authoring Spec v11
+/// §0.4). The system appearance the host reports is unaffected.
 pub fn UIKitSurface::set_appearance(self : UIKitSurface, dark : Bool?) -> Unit {
-  self.appearance_override = dark
+  self.apply_window_style(dark)
+  match self.device_hub {
+    Some(hub) =>
+      hub.request_app_appearance(
+        match dark {
+          None => None
+          Some(true) => Some(Dark)
+          Some(false) => Some(Light)
+        },
+      )
+    None => ()
+  }
+  self.sync_device_hub()
+  self.notify_env_change()
+}
+
+///|
+/// Pin (`Some`) or release (`None`) the window's `UIUserInterfaceStyle` and
+/// refresh resolved `CALayer` borders.
+fn UIKitSurface::apply_window_style(self : UIKitSurface, dark : Bool?) -> Unit {
   let style = match dark {
     None => @UIKit.UIUserInterfaceStyle::unspecified()
     Some(false) => @UIKit.UIUserInterfaceStyle::light()
@@ -884,8 +903,19 @@ pub fn UIKitSurface::set_appearance(self : UIKitSurface, dark : Bool?) -> Unit {
   self.window.as_uiview().set_override_user_interface_style(style)
   self.root_view.set_override_user_interface_style(style)
   self.refresh_all_chrome()
-  self.sync_device_hub()
-  self.notify_env_change()
+}
+
+///|
+/// Apply the session's effective appearance (`__dark_mode`): release the
+/// window while it equals the system one (so system changes keep reaching
+/// it), pin it otherwise. A system change missed while pinned is reported.
+fn UIKitSurface::apply_effective_dark(self : UIKitSurface, dark : Bool) -> Unit {
+  let system = self.is_dark_mode()
+  self.apply_window_style(if dark == system { None } else { Some(dark) })
+  if self.last_system_dark is Some(last) && last != system {
+    self.sync_device_hub()
+    self.notify_env_change()
+  }
 }
 
 ///|
@@ -922,14 +952,16 @@ pub fn UIKitSurface::attach_device_hub(
 }
 
 ///|
-/// Return whether dark mode is currently active on `self`, honoring any
-/// explicit `set_appearance` override before falling back to the root view's
-/// trait collection.
+/// The system appearance (what the host reports; spec v11 §0.4), read from
+/// the screen's trait collection so a pinned window style does not leak in.
 pub fn UIKitSurface::is_dark_mode(self : UIKitSurface) -> Bool {
-  match self.appearance_override {
-    Some(d) => d
-    None => self.root_view.trait_snapshot().is_dark
+  if !is_uikit_available() {
+    return self.root_view.trait_snapshot().is_dark
   }
+  @UIKit.UIScreen::main_screen()
+  .as_uitraitenvironment()
+  .trait_collection()
+  .snapshot().is_dark
 }
 
 ///|

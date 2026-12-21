@@ -1198,8 +1198,8 @@ fn AppKitSurface::run_host_effect(
     }
     "__dark_mode" => {
       let dark = arg == "1" || arg == "true"
-      if self.is_dark_mode() != dark {
-        self.set_appearance(Some(dark))
+      if self.window_is_dark() != dark {
+        self.apply_window_appearance(Some(dark))
       }
       "ok"
     }

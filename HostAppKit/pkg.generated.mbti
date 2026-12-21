@@ -65,6 +65,8 @@ pub fn setup_standard_menus(@AppKit.NSApplication, app_name? : String, on_reload
 
 pub let surface_slot : @UiHostCore.SurfaceSlot[AppKitSurface]
 
+pub fn system_appearance_is_dark() -> Bool
+
 // Errors
 
 // Types and methods
@@ -142,7 +144,6 @@ pub fn AppKitSurface::dispatch_window_event(Self, @UiHostCore.WindowKey, Int32, 
 pub fn AppKitSurface::drag_testid(Self, String, (Double, Double), (Double, Double), steps? : Int32, mods? : @UiHostCore.InputModifiers) -> Bool
 pub fn AppKitSurface::edit_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::frame_by_testid(Self, String) -> @Taffy.Rect?
-pub fn AppKitSurface::has_appearance_override(Self) -> Bool
 pub fn AppKitSurface::has_custom_view(Self, String) -> Bool
 pub fn AppKitSurface::host_ops(Self) -> @HostDriverCore.HostOps[Int32]
 pub fn AppKitSurface::is_dark_mode(Self) -> Bool
@@ -154,6 +155,7 @@ pub fn AppKitSurface::last_shared(Self) -> String
 pub fn AppKitSurface::new(@AppKit.NSWindow) -> Self
 pub fn AppKitSurface::new_headless(width? : Double, height? : Double) -> Self
 pub fn AppKitSurface::node_by_testid(Self, String) -> Int32?
+pub fn AppKitSurface::on_app_appearance(Self, (Bool?) -> Unit) -> Unit
 pub fn AppKitSurface::press_key_testid(Self, String, String) -> Bool
 pub fn AppKitSurface::publish_window_iosurface(Self, AppKitIOSurfacePublisher) -> AppKitIOSurfaceFrame?
 pub fn AppKitSurface::register_view(Self, @AppKit.NSView) -> Int32
@@ -179,6 +181,7 @@ pub fn AppKitSurface::trim_caches(Self) -> Unit
 pub fn AppKitSurface::vibrate_count(Self) -> Int32
 pub fn AppKitSurface::view_of(Self, Int32) -> @AppKit.NSView?
 pub fn AppKitSurface::window(Self) -> @AppKit.NSWindow
+pub fn AppKitSurface::window_is_dark(Self) -> Bool
 pub fn AppKitSurface::window_key(Self) -> @UiHostCore.WindowKey
 pub fn AppKitSurface::window_point_in_testid(Self, String, Double, Double) -> @CoreFoundation.CGPoint?
 pub fn AppKitSurface::zoom_node(Self, Int32, @UiHostCore.ZoomGesture) -> Bool

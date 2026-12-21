@@ -365,6 +365,8 @@ pub struct AppKitSurface {
   priv key_view_loop_members : Array[Int32]
   priv dirty_ax_buttons : Array[Int32]
   priv mut last_hub_dims : (Double, Double, Double)?
+  /// `on_app_appearance` listeners (app preference requests).
+  priv app_appearance_listeners : Array[(Bool?) -> Unit]
   priv font_cache : Map[AppKitFontKey, @AppKit.NSFont]
   priv mut text_measure_hot : Map[
     AppKitTextMeasureKey,
@@ -402,9 +404,6 @@ pub struct AppKitSurface {
   priv mut batch_frame_len : Int32
   priv mut flushing_batched_frames : Bool
   priv mut has_pending_popovers : Bool
-  /// Last `set_appearance` override (`None` = following the system). While
-  /// pinned, the window's effective appearance only echoes our own setting.
-  priv mut appearance_override : Bool?
   priv mut closed : Bool
 }
 
@@ -681,6 +680,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     key_view_loop_members: [],
     dirty_ax_buttons: [],
     last_hub_dims: None,
+    app_appearance_listeners: [],
     font_cache: Map([]),
     text_measure_hot: Map([]),
     text_measure_warm: Map([]),
@@ -712,7 +712,6 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
-    appearance_override: None,
     closed: false,
   }
   register_system_views(surface)
@@ -773,6 +772,7 @@ pub fn AppKitSurface::new_headless(
     key_view_loop_members: [],
     dirty_ax_buttons: [],
     last_hub_dims: None,
+    app_appearance_listeners: [],
     font_cache: Map([]),
     text_measure_hot: Map([]),
     text_measure_warm: Map([]),
@@ -804,7 +804,6 @@ pub fn AppKitSurface::new_headless(
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
-    appearance_override: None,
     closed: false,
   }
   register_system_views(surface)
@@ -1375,29 +1374,65 @@ fn AppKitSurface::emit_event(
 }
 
 ///|
-/// `true` while `set_appearance` pins the window to an explicit Aqua / Dark
-/// Aqua appearance (e.g. the session's `__dark_mode` effect applying an app
-/// override). System appearance changes no longer reach a pinned window, so
-/// its effective-appearance notifications are echoes of that override.
-pub fn AppKitSurface::has_appearance_override(self : AppKitSurface) -> Bool {
-  self.appearance_override is Some(_)
+/// The system appearance (Component Authoring Spec v11 §0.4: what the host
+/// reports), independent of any appearance this app pinned on the window
+/// (`__dark_mode`) or on `NSApp` (`set_app_appearance`).
+pub fn AppKitSurface::is_dark_mode(_self : AppKitSurface) -> Bool {
+  system_appearance_is_dark()
 }
 
 ///|
-/// Return `true` when the surface's root view is currently resolving a Dark Aqua
-/// effective appearance.
-pub fn AppKitSurface::is_dark_mode(self : AppKitSurface) -> Bool {
+/// Whether the window currently resolves a Dark Aqua appearance (the applied
+/// result, possibly pinned by `__dark_mode`).
+pub fn AppKitSurface::window_is_dark(self : AppKitSurface) -> Bool {
   self.root_view.is_dark_mode()
 }
 
 ///|
-/// Override the window's effective `NSAppearance` (`None` = System,
-/// `Some(false)` = Light Aqua, `Some(true)` = Dark Aqua).
+/// Set the app's appearance preference (`None` = System, `Some(false)` =
+/// Light, `Some(true)` = Dark; Component Authoring Spec v11 §0.4): applies it
+/// to the window and hands it to the session through the attached device hub
+/// and `on_app_appearance` listeners. The system appearance the host reports
+/// (`is_dark_mode`) is unaffected.
 pub fn AppKitSurface::set_appearance(
   self : AppKitSurface,
   dark : Bool?,
 ) -> Unit {
-  self.appearance_override = dark
+  self.apply_window_appearance(dark)
+  match self.device_hub {
+    Some(hub) =>
+      hub.request_app_appearance(
+        match dark {
+          None => None
+          Some(true) => Some(Dark)
+          Some(false) => Some(Light)
+        },
+      )
+    None => ()
+  }
+  for f in self.app_appearance_listeners.copy() {
+    f(dark)
+  }
+}
+
+///|
+/// Call `f` with each app appearance preference request (`set_appearance`,
+/// the app-wide `set_app_appearance`); wire it to the session's / root's
+/// `set_appearance` when the surface has no device hub.
+pub fn AppKitSurface::on_app_appearance(
+  self : AppKitSurface,
+  f : (Bool?) -> Unit,
+) -> Unit {
+  self.app_appearance_listeners.push(f)
+  register_app_appearance_surface(self)
+}
+
+///|
+/// Pin (`Some`) or release (`None`) the window's `NSAppearance`.
+fn AppKitSurface::apply_window_appearance(
+  self : AppKitSurface,
+  dark : Bool?,
+) -> Unit {
   let ap : @AppKit.NSAppearance? = match dark {
     None => None
     Some(false) =>
@@ -1432,6 +1467,7 @@ pub fn AppKitSurface::attach_device_hub(
   hub : @UiHostCore.HostDeviceHub,
 ) -> Unit {
   self.device_hub = Some(hub)
+  register_app_appearance_surface(self)
   self.sync_device_hub()
 }
 
@@ -2032,6 +2068,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
     return
   }
   self.closed = true
+  unregister_app_appearance_surface(self)
   ignore(appkit_window_slots.close(self.window_key_val))
   self.flush_cb = None
   match self.flush_waker {

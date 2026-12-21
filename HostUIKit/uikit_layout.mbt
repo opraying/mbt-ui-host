@@ -757,6 +757,10 @@ fn UIKitSurface::run_host_effect(
       self.set_window_title(arg)
       "ok"
     }
+    "__dark_mode" => {
+      self.apply_effective_dark(arg == "1" || arg == "true")
+      "ok"
+    }
     "copy_clipboard" => {
       self.last_clipboard = arg
       @UIKit.set_clipboard_text(arg)

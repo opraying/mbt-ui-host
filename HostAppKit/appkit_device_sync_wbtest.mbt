@@ -31,18 +31,52 @@ test "attach_device_hub syncs layout direction; headless surfaces leave app_stat
 }
 
 ///|
-test "__dark_mode pins the appearance override; set_appearance(None) releases it" {
+test "__dark_mode applies the effective appearance; the hub keeps reporting the system one" {
   let surface = AppKitSurface::new_headless(width=200.0, height=100.0)
   let hub = @UiHostCore.HostDeviceHub::new()
   surface.attach_device_hub(hub)
-  assert_false(surface.has_appearance_override())
-  // The session's dark effect forces Dark Aqua: later effective-appearance
-  // notifications are echoes of this override, not system transitions.
-  ignore((surface.host_ops().run_host_effect)("__dark_mode", None, "1"))
-  assert_true(surface.has_appearance_override())
-  assert_true(surface.is_dark_mode())
-  assert_eq(hub.state().color_scheme, Dark)
+  let system : @UiHostCore.ColorScheme = if system_appearance_is_dark() {
+    Dark
+  } else {
+    Light
+  }
+  assert_eq(hub.state().color_scheme, system)
+  // The session's effect pins the window to the opposite of the system; the
+  // window shows it, while what the host reports stays the system appearance.
+  let pinned = !system_appearance_is_dark()
+  ignore(
+    (surface.host_ops().run_host_effect)(
+      "__dark_mode",
+      None,
+      if pinned {
+        "1"
+      } else {
+        "0"
+      },
+    ),
+  )
+  assert_eq(surface.window_is_dark(), pinned)
+  assert_eq(surface.is_dark_mode(), system_appearance_is_dark())
+  assert_eq(hub.state().color_scheme, system)
   surface.set_appearance(None)
-  assert_false(surface.has_appearance_override())
   surface.close()
+}
+
+///|
+test "set_app_appearance requests reach attached hubs as the app preference" {
+  let surface = AppKitSurface::new_headless(width=200.0, height=100.0)
+  let hub = @UiHostCore.HostDeviceHub::new()
+  surface.attach_device_hub(hub)
+  let seen : Array[@UiHostCore.ColorScheme?] = []
+  let unsub = hub.on_app_appearance(fn(p) { seen.push(p) })
+  let app = @AppKit.NSApplication::shared_application()
+  set_app_appearance(app, Some(true))
+  set_app_appearance(app, None)
+  assert_eq(seen, [Some(Dark), None])
+  // A closed surface's hub no longer receives requests.
+  surface.close()
+  set_app_appearance(app, Some(false))
+  assert_eq(seen, [Some(Dark), None])
+  set_app_appearance(app, None)
+  unsub()
 }

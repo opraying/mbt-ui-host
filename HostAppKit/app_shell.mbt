@@ -341,10 +341,64 @@ pub fn make_vibrant_window(
 }
 
 ///|
-/// Switch `app`'s effective appearance (`None` = System, `Some(false)` = Light,
-/// `Some(true)` = Dark). Visible windows redraw lazily without forcing synchronous
-/// display flushes on offscreen windows.
+/// The system (OS) appearance. `NSApp.effectiveAppearance` follows the
+/// system while the app has not pinned `NSApp.appearance`; once pinned (see
+/// `set_app_appearance`), the user's `AppleInterfaceStyle` default is read.
+pub fn system_appearance_is_dark() -> Bool {
+  let app = @AppKit.NSApplication::shared_application()
+  match app.appearance() {
+    None => app.is_dark_mode()
+    Some(_) => {
+      let style = @Foundation.NSUserDefaults::standard_user_defaults().string_value_for_key(
+        key="AppleInterfaceStyle",
+      )
+      style == Some("Dark")
+    }
+  }
+}
+
+///|
+/// Live surfaces with a session to tell (a device hub or `on_app_appearance`
+/// listeners): `set_app_appearance` requests reach them as the app preference.
+let app_appearance_surfaces : Array[AppKitSurface] = []
+
+///|
+/// The last `set_app_appearance` request, replayed to surfaces registered later.
+let app_appearance_request : Ref[Bool??] = Ref(None)
+
+///|
+fn register_app_appearance_surface(surface : AppKitSurface) -> Unit {
+  if !app_appearance_surfaces.iter().any(fn(s) { physical_equal(s, surface) }) {
+    app_appearance_surfaces.push(surface)
+  }
+  // Replay an explicit choice only: new surfaces already follow the system.
+  match app_appearance_request.val {
+    Some(Some(dark)) => surface.set_appearance(Some(dark))
+    _ => ()
+  }
+}
+
+///|
+fn unregister_app_appearance_surface(surface : AppKitSurface) -> Unit {
+  match
+    app_appearance_surfaces.search_by(fn(s) { physical_equal(s, surface) }) {
+    Some(i) => ignore(app_appearance_surfaces.remove(i))
+    None => ()
+  }
+}
+
+///|
+/// Set the app's appearance preference (`None` = System, `Some(false)` =
+/// Light, `Some(true)` = Dark): pins `NSApp` and its windows (system chrome
+/// such as alerts and menus follows) and hands the preference to every live
+/// surface's session through its device hub (Component Authoring Spec v11
+/// §0.4). Visible windows redraw lazily without forcing synchronous display
+/// flushes on offscreen windows.
 pub fn set_app_appearance(app : @AppKit.NSApplication, dark : Bool?) -> Unit {
+  app_appearance_request.val = Some(dark)
+  for surface in app_appearance_surfaces.copy() {
+    surface.set_appearance(dark)
+  }
   let ap : @AppKit.NSAppearance? = match dark {
     None => None
     Some(false) =>
@@ -558,18 +612,25 @@ pub fn bind_window_lifecycle(
   on_window_active~ : (Bool) -> Unit,
 ) -> Unit {
   surface.add_window_sub(
-    surface.root_view.on_effective_appearance_change(fn(_v, is_dark) {
+    surface.root_view.on_effective_appearance_change(fn(_v, _window_dark) {
       if !surface.closed {
         surface.sync_device_hub()
-        // A pinned window (`set_appearance(Some(_))`, driven by the session's
-        // `__dark_mode` effect) only reports echoes of the app's own choice,
-        // often stale and out of order; forwarding them as host transitions
-        // would clear the app's appearance override (boot `--dark` on a
-        // light system flipped back to light).
-        if !surface.has_appearance_override() {
-          on_dark_mode(is_dark)
-        }
+        // Always the system appearance, never the window's (possibly pinned
+        // by `__dark_mode`) one: the session derives the effective value.
+        on_dark_mode(surface.is_dark_mode())
         on_reduce_motion(@AppKit.is_reduce_motion_enabled())
+      }
+    }),
+  )
+  // A window pinned by `__dark_mode` no longer sees system changes; the
+  // distributed theme notification still reports them.
+  surface.add_window_sub(
+    @Foundation.NSDistributedNotificationCenter::default_center()
+    .as_nsnotificationcenter()
+    .on_notification("AppleInterfaceThemeChangedNotification", fn(_) {
+      if !surface.closed {
+        surface.sync_device_hub()
+        on_dark_mode(surface.is_dark_mode())
       }
     }),
   )
@@ -582,9 +643,7 @@ pub fn bind_window_lifecycle(
         if !surface.closed {
           surface.sync_device_hub()
           on_reduce_motion(@AppKit.is_reduce_motion_enabled())
-          if !surface.has_appearance_override() {
-            on_dark_mode(surface.is_dark_mode())
-          }
+          on_dark_mode(surface.is_dark_mode())
         }
       },
     ),
@@ -792,6 +851,14 @@ pub fn mount_session(
     window_key=surface.window_key(),
   )
   session.set_dark_mode(surface.is_dark_mode())
+  surface.on_app_appearance(fn(dark) {
+    session.set_appearance(
+      match dark {
+        None => System
+        Some(d) => @UiHost.Appearance::of_dark(d)
+      },
+    )
+  })
   session.set_reduce_motion(@AppKit.is_reduce_motion_enabled())
   session.set_safe_area(@UiHostCore.Insets::zero())
   bind_window_lifecycle(
