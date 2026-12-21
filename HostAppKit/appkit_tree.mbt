@@ -878,13 +878,17 @@ fn AppKitSurface::attach_child_view_to_parent(
   hint_relative~ : @AppKit.NSView? = None,
   check_wants_layer~ : Bool = true,
 ) -> Unit {
+  if child.top_layer {
+    self.attach_top_layer_view(child)
+    return
+  }
   let host = node_children_host(parent)
   let mut relative_view : @AppKit.NSView? = hint_relative
   if relative_view is None {
     for i = logical_idx + 1; i < parent.children.length(); i = i + 1 {
       match self.nodes.get(parent.children[i]) {
         Some(next_node) =>
-          if next_node.view.superview() is Some(_) {
+          if !next_node.top_layer && next_node.view.superview() is Some(_) {
             relative_view = Some(next_node.view)
             break
           }
@@ -915,6 +919,88 @@ fn AppKitSurface::attach_child_view_to_parent(
     host.set_wants_layer(true)
   }
   self.mark_subtree_needs_display(child)
+  if parent.id == 0 {
+    self.raise_top_layer()
+  }
+}
+
+///|
+/// Add a top-layer node's view as the front-most subview of the window root.
+fn AppKitSurface::attach_top_layer_view(
+  self : AppKitSurface,
+  node : AppKitNode,
+) -> Unit {
+  guard self.nodes.get(0) is Some(root) else { return }
+  let host = node_children_host(root)
+  host.add_subview(node.view)
+  if !host.wants_layer() {
+    host.set_wants_layer(true)
+  }
+  self.mark_subtree_needs_display(node)
+}
+
+///|
+/// Keep hoisted views above root children attached or raised after them.
+fn AppKitSurface::raise_top_layer(self : AppKitSurface) -> Unit {
+  for id in self.top_layer_ids {
+    match self.nodes.get(id) {
+      Some(n) =>
+        if n.view.superview() is Some(_) {
+          self.attach_top_layer_view(n)
+        }
+      None => ()
+    }
+  }
+}
+
+///|
+/// `HostOps::set_top_layer`: move a `position: fixed` node's view into the
+/// window-level top layer (frames then arrive in window coordinates), or back
+/// under its logical parent.
+fn AppKitSurface::set_top_layer(
+  self : AppKitSurface,
+  node_id : Int32,
+  on : Bool,
+) -> Bool {
+  guard node_id > 0 && self.nodes.get(node_id) is Some(node) else {
+    return false
+  }
+  if node.top_layer == on {
+    return true
+  }
+  self.flush_batched_frames()
+  node.top_layer = on
+  remove_child_id(self.top_layer_ids, node_id)
+  if on {
+    self.top_layer_ids.push(node_id)
+  }
+  self.invalidate_scroll_ancestor_subtree(node_id)
+  node.scroll_ancestor_id = -1
+  let attached = node.view.superview() is Some(_)
+  if attached {
+    node.view.remove_from_superview()
+    if on {
+      self.attach_top_layer_view(node)
+    } else {
+      match self.nodes.get(node.parent_id) {
+        Some(parent) => {
+          let mut idx = parent.children.length()
+          for i in 0..<parent.children.length() {
+            if parent.children[i] == node_id {
+              idx = i
+              break
+            }
+          }
+          self.attach_child_view_to_parent(parent, node, idx)
+        }
+        None => ()
+      }
+    }
+  }
+  if node.parent_id > 0 {
+    self.mark_overflow_hit_dirty(node.parent_id)
+  }
+  true
 }
 
 ///|
@@ -1086,6 +1172,10 @@ fn AppKitSurface::destroy_node_inner(
   node_id : Int32,
   node : AppKitNode,
 ) -> Unit {
+  if node.top_layer {
+    node.top_layer = false
+    remove_child_id(self.top_layer_ids, node_id)
+  }
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
@@ -1332,6 +1422,10 @@ fn AppKitSurface::prepare_for_recycle(
 ) -> Unit {
   self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.top_layer {
+    node.top_layer = false
+    remove_child_id(self.top_layer_ids, node_id)
+  }
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)

@@ -366,7 +366,9 @@ fn child_overflows_parent_frame(
   parent : AppKitNode,
   child : AppKitNode,
 ) -> Bool {
-  if child.is_hidden || child.pointer_events == @AppKit.PointerEvents::None_ {
+  if child.top_layer ||
+    child.is_hidden ||
+    child.pointer_events == @AppKit.PointerEvents::None_ {
     return false
   }
   if child.has_overflow_hit_descendant {
@@ -490,6 +492,10 @@ fn AppKitSurface::find_enclosing_scroll_id(
   if node.scroll_ancestor_id != -1 {
     return node.scroll_ancestor_id
   }
+  if node.top_layer {
+    node.scroll_ancestor_id = -2
+    return -2
+  }
   let mut pid = node.parent_id
   for _ in 0..<256 {
     if pid <= 0 {
@@ -503,6 +509,10 @@ fn AppKitSurface::find_enclosing_scroll_id(
     if p.kind == Scroll {
       node.scroll_ancestor_id = pid
       return pid
+    }
+    if p.top_layer {
+      node.scroll_ancestor_id = -2
+      return -2
     }
     if p.scroll_ancestor_id != -1 {
       node.scroll_ancestor_id = p.scroll_ancestor_id
@@ -1063,6 +1073,9 @@ fn AppKitSurface::flush_pending_scrolls(self : AppKitSurface) -> Unit {
 ///|
 #inline(never)
 fn bring_to_front_nodes(parent : AppKitNode, child : AppKitNode) -> Unit {
+  if child.top_layer {
+    return
+  }
   // Re-adding a subview to the children host raises it to the front z-order for pinned sticky headers.
   let host = node_children_host(parent)
   if parent.clip_container is None && parent.kind != Scroll {
@@ -1093,6 +1106,9 @@ fn AppKitSurface::bring_to_front(
   guard self.nodes.get(parent_id) is Some(parent) else { return }
   guard self.nodes.get(child_id) is Some(child) else { return }
   bring_to_front_nodes(parent, child)
+  if parent_id == 0 {
+    self.raise_top_layer()
+  }
 }
 
 ///|

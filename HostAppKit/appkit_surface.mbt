@@ -134,6 +134,9 @@ priv struct AppKitNode {
   mut tab_index_focusable : Bool
   mut tab_index_val : Int32?
   mut has_key_view_link : Bool
+  /// The view lives in the window-level top layer (`position: fixed`), not
+  /// under its logical parent's view.
+  mut top_layer : Bool
   mut aria_role : String
   mut aria_label : String
   mut aria_checked : String
@@ -384,6 +387,8 @@ pub struct AppKitSurface {
   priv mut device_hub : @UiHostCore.HostDeviceHub?
   priv window_subs : Array[@Objc2Runtime.Subscription]
   priv pending_attaches : Array[(Int32, Int32)]
+  /// Nodes whose views are hoisted into the top layer, bottom to top.
+  priv top_layer_ids : Array[Int32]
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
   priv mut dirty_overflow_nodes : Array[Int32]
@@ -537,6 +542,7 @@ fn make_base_node(
     tab_index_focusable: false,
     tab_index_val: None,
     has_key_view_link: false,
+    top_layer: false,
     aria_role: "",
     aria_label: "",
     aria_checked: "",
@@ -692,6 +698,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     device_hub: None,
     window_subs: [],
     pending_attaches: [],
+    top_layer_ids: [],
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -784,6 +791,7 @@ pub fn AppKitSurface::new_headless(
     device_hub: None,
     window_subs: [],
     pending_attaches: [],
+    top_layer_ids: [],
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
