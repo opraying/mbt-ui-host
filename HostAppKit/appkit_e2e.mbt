@@ -49,6 +49,7 @@ pub fn AppKitSurface::host_ops(
       self.set_popover_frame(id, pop_w, pop_h)
     },
     set_top_layer=fn(id, on) { self.set_top_layer(id, on) },
+    set_handled_events=fn(id, mask) { self.set_handled_events(id, mask) },
     apply_visuals=fn(id, vis, patch) { self.apply_visuals(id, vis, patch) },
     apply_layout=fn(id, layout) { self.apply_layout(id, layout) },
     set_tracked_states=fn(id, mask) { self.set_tracked_states(id, mask) },
@@ -206,8 +207,10 @@ pub fn AppKitSurface::click_testid(
 /// it), after scrolling it into view. Anything stacked above it that is not
 /// `pointer-events-none` (a texture overlay, a scrim) makes this return
 /// `false` without clicking. A
-/// pressable row then receives a synthesized mouse-down / mouse-up pair at that
-/// point; controls are clicked as in `click_testid`.
+/// pressable row or plain container then receives a synthesized mouse-down /
+/// mouse-up pair at that point (a container without a press handler passes it
+/// up the responder chain, as AppKit does); controls are clicked as in
+/// `click_testid`.
 pub fn AppKitSurface::click_through_window_testid(
   self : AppKitSurface,
   testid : String,
@@ -253,7 +256,7 @@ pub fn AppKitSurface::click_through_window_testid(
   if !hit.is_descendant_of(target) {
     return false
   }
-  if node.kind == RowButton {
+  if node.kind == RowButton || is_plain_container_kind(node.kind) {
     if node.disabled {
       return false
     }

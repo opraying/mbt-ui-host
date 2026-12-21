@@ -1009,11 +1009,13 @@ fn AppKitSurface::set_prop_on_node(
             )
           } else {
             set_view_pan_handler(node.view, None)
-            ignore(
-              node.view.set_first_mouse_behavior(
-                @AppKit.FirstMouseBehavior::PropagateToSuperview,
-              ),
-            )
+            if !view_has_press_handler(node.view) {
+              ignore(
+                node.view.set_first_mouse_behavior(
+                  @AppKit.FirstMouseBehavior::PropagateToSuperview,
+                ),
+              )
+            }
           }
         Custom(_) =>
           if en {

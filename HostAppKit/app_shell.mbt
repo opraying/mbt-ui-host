@@ -649,6 +649,7 @@ pub fn bind_window_lifecycle(
     ),
   )
   guard surface.window is Some(window) else { return }
+  surface.bind_overlay_escape(window)
   let auto_focus_cleared = Ref(false)
   surface.add_window_sub(
     @Foundation.NSNotificationCenter::default_center().on_notification(

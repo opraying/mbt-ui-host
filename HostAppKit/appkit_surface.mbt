@@ -137,6 +137,8 @@ priv struct AppKitNode {
   /// The view lives in the window-level top layer (`position: fixed`), not
   /// under its logical parent's view.
   mut top_layer : Bool
+  /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
+  mut handled_events : UInt32
   mut aria_role : String
   mut aria_label : String
   mut aria_checked : String
@@ -389,6 +391,10 @@ pub struct AppKitSurface {
   priv pending_attaches : Array[(Int32, Int32)]
   /// Nodes whose views are hoisted into the top layer, bottom to top.
   priv top_layer_ids : Array[Int32]
+  /// `(anchor group node, mouse-down timestamp)` of the click that just
+  /// dismissed a transient popover inside that group (see
+  /// `note_popover_dismiss_click`).
+  priv mut popover_dismiss_guard : (Int32, Double)?
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
   priv mut dirty_overflow_nodes : Array[Int32]
@@ -543,6 +549,7 @@ fn make_base_node(
     tab_index_val: None,
     has_key_view_link: false,
     top_layer: false,
+    handled_events: 0U,
     aria_role: "",
     aria_label: "",
     aria_checked: "",
@@ -699,6 +706,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     window_subs: [],
     pending_attaches: [],
     top_layer_ids: [],
+    popover_dismiss_guard: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -792,6 +800,7 @@ pub fn AppKitSurface::new_headless(
     window_subs: [],
     pending_attaches: [],
     top_layer_ids: [],
+    popover_dismiss_guard: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -1369,6 +1378,10 @@ fn AppKitSurface::emit_event(
   event : @UiHostCore.HostEvent,
 ) -> Unit {
   if self.closed {
+    return
+  }
+  if self.popover_dismiss_guard is Some(_) &&
+    self.swallow_popover_reopen_press(node_id, event) {
     return
   }
   match self.nodes.get(node_id) {

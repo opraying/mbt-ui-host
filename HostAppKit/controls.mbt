@@ -49,6 +49,19 @@ priv struct PanContainerMouseState {
 let pan_container_handlers : Map[Int64, PanContainerMouseState] = Map([])
 
 ///|
+priv struct PressContainerMouseState {
+  handler : (@UiHostCore.HostEvent) -> Unit
+  /// Whether a mouse-down may start a press now (not disabled, hit-testable).
+  accepts : () -> Bool
+  mut active : Bool
+  mut inside : Bool
+}
+
+///|
+/// Plain container views whose node has its own `click` / `press` handler.
+let press_container_handlers : Map[Int64, PressContainerMouseState] = Map([])
+
+///|
 let active_pan_container_count : Ref[Int32] = { val: 0, }
 
 ///|
@@ -266,6 +279,92 @@ fn set_view_pan_handler(
     }
     None => pan_container_handlers.remove(key)
   }
+}
+
+///|
+/// Make a plain container view the press target for clicks inside it (its
+/// node has its own `click` / `press` handler; `HostOps::set_handled_events`).
+/// Mouse-down / mouse-up then emit `PressIn` / `PressOut` / `Press` and the
+/// click is consumed here instead of travelling up the responder chain to an
+/// ancestor button (native dispatch is target-only, like React Native).
+fn set_view_press_handler(
+  view : @AppKit.NSView,
+  handler : ((@UiHostCore.HostEvent) -> Unit)?,
+  accepts? : () -> Bool,
+) -> Unit {
+  if handler is None && press_container_handlers.is_empty() {
+    return
+  }
+  let key = view.as_object().raw_ptr().addr()
+  match handler {
+    Some(cb) => {
+      ensure_callback_container_class(view)
+      press_container_handlers[key] = {
+        handler: cb,
+        accepts: accepts.unwrap_or(fn() { true }),
+        active: false,
+        inside: false,
+      }
+    }
+    None => press_container_handlers.remove(key)
+  }
+}
+
+///|
+fn view_has_press_handler(view : @AppKit.NSView) -> Bool {
+  !press_container_handlers.is_empty() &&
+  press_container_handlers.contains(view.as_object().raw_ptr().addr())
+}
+
+///|
+/// Drive a press-target container's press cycle (`phase`: 0 down, 1 drag,
+/// 2 up). Returns `true` when the view consumed the mouse event.
+fn dispatch_container_press_mouse(
+  view : @AppKit.NSView,
+  ev : @AppKit.NSEvent,
+  phase : Int32,
+) -> Bool {
+  if press_container_handlers.is_empty() {
+    return false
+  }
+  let key = view.as_object().raw_ptr().addr()
+  guard press_container_handlers.get(key) is Some(st) else { return false }
+  let pt = view.convert_layer_point_from_view(ev.location_in_window())
+  match phase {
+    0 => {
+      if !(st.accepts)() {
+        return false
+      }
+      st.active = true
+      st.inside = true
+      (st.handler)(PressIn)
+    }
+    1 => {
+      if !st.active {
+        return false
+      }
+      let now_in = point_in_view_bounds(view, pt)
+      if now_in != st.inside {
+        st.inside = now_in
+        (st.handler)(if now_in { PressIn } else { PressOut })
+      }
+    }
+    _ => {
+      if !st.active {
+        return false
+      }
+      st.active = false
+      let was_in = st.inside
+      st.inside = false
+      if was_in {
+        (st.handler)(PressOut)
+      }
+      if point_in_view_bounds(view, pt) {
+        (st.handler)(Press)
+      }
+    }
+  }
+  true
 }
 
 ///|
@@ -905,21 +1004,26 @@ fn get_callback_container_class() -> @Objc2Runtime.Class? {
             |> @AppKit.NSResponder::on_mouse_down(fn(r, ev) {
               let view = @AppKit.NSView::from_object(r.as_object())
               dispatch_view_input_mouse(view, ev, 0)
-              if !handle_window_drag_event(view, ev) &&
-                !dispatch_container_pan_mouse(view, ev, 0) {
-                if flipped_container_decl.val is Some(cls) {
-                  cls.call_super_void_id(
-                    r.as_object(),
-                    "mouseDown:",
-                    Some(ev.as_object()),
-                  )
+              if !handle_window_drag_event(view, ev) {
+                let panned = dispatch_container_pan_mouse(view, ev, 0)
+                let pressed = dispatch_container_press_mouse(view, ev, 0)
+                if !panned && !pressed {
+                  if flipped_container_decl.val is Some(cls) {
+                    cls.call_super_void_id(
+                      r.as_object(),
+                      "mouseDown:",
+                      Some(ev.as_object()),
+                    )
+                  }
                 }
               }
             })
             |> @AppKit.NSResponder::on_mouse_dragged(fn(r, ev) {
               let view = @AppKit.NSView::from_object(r.as_object())
               dispatch_view_input_mouse(view, ev, 1)
-              if !dispatch_container_pan_mouse(view, ev, 1) {
+              let panned = dispatch_container_pan_mouse(view, ev, 1)
+              let pressed = dispatch_container_press_mouse(view, ev, 1)
+              if !panned && !pressed {
                 if flipped_container_decl.val is Some(cls) {
                   cls.call_super_void_id(
                     r.as_object(),
@@ -932,7 +1036,9 @@ fn get_callback_container_class() -> @Objc2Runtime.Class? {
             |> @AppKit.NSResponder::on_mouse_up(fn(r, ev) {
               let view = @AppKit.NSView::from_object(r.as_object())
               dispatch_view_input_mouse(view, ev, 2)
-              if !dispatch_container_pan_mouse(view, ev, 2) {
+              let panned = dispatch_container_pan_mouse(view, ev, 2)
+              let pressed = dispatch_container_press_mouse(view, ev, 2)
+              if !panned && !pressed {
                 if flipped_container_decl.val is Some(cls) {
                   cls.call_super_void_id(
                     r.as_object(),

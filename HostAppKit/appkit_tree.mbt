@@ -356,6 +356,7 @@ fn AppKitSurface::create_node(
                 }
                 None => ()
               }
+              self.note_popover_dismiss_click(id)
               self.emit_event(id, Dismiss)
             }
           },
@@ -1179,6 +1180,8 @@ fn AppKitSurface::destroy_node_inner(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_press_handler(node.view, None)
+  node.handled_events = 0U
   set_view_input_handler(node.view, None)
   set_view_cursor(node.view, None)
   set_view_drag_cursor(node.view, None)
@@ -1429,6 +1432,8 @@ fn AppKitSurface::prepare_for_recycle(
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
   set_view_pan_handler(node.view, None)
+  set_view_press_handler(node.view, None)
+  node.handled_events = 0U
   set_view_input_handler(node.view, None)
   set_view_cursor(node.view, None)
   set_view_drag_cursor(node.view, None)
