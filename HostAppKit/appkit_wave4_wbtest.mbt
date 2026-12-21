@@ -265,7 +265,8 @@ test "Wave4 Issue 2: scrolled chromeless RowButton drag +250px down clears hover
   }
   assert_true(hover_false_idx >= 0 && press_out_idx > hover_false_idx)
 
-  // mouseUp at +250px emits ZERO Press, ZERO PressIn, ZERO extra Hover events!
+  // mouseUp at +250px emits ZERO Press, ZERO PressIn, ZERO extra Hover events
+  // (only the PointerUp that ends the pointer stream).
   let count_before_up = btn_events.length()
   lbl_v
   .as_nsresponder()
@@ -277,7 +278,11 @@ test "Wave4 Issue 2: scrolled chromeless RowButton drag +250px down clears hover
       win,
     ),
   )
-  assert_eq(btn_events.length(), count_before_up)
+  // The raw pointer stream still closes (PointerDown/Move -> PointerUp, like
+  // DOM pointer capture) so pan recognizers release; only gesture-level
+  // events (Press / PressIn / Hover) are suppressed after the drag-out.
+  assert_eq(btn_events.length(), count_before_up + 1)
+  assert_true(btn_events[count_before_up] is PointerUp(_, _, _))
   assert_false(btn_events.contains(Press))
   assert_false(btn_node.is_hovered)
 
