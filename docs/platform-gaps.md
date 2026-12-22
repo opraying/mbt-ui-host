@@ -33,6 +33,8 @@ the browser itself.
 | Page Up, Page Down for the current list | yes | ? | ? | ? | no | ? | The selection moves one row at a time |
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
+| `edit_keys` prop (Tab and Escape of a focused field as `keydown`; Escape also without it, outside dialogs) | yes | no | n/a | no | no | yes (the browser reports both) | Tab leaves the cell being edited, Escape does nothing |
+| Return, and Option with Up or Down, for the current list | yes | no | no | no | no | ? | Return does not open the cell of the chosen row, rows are moved by dragging only |
 | Escape during a drag (`PointerCancel`, so `pan_cancel`) | yes | n/a | n/a | no | no | no | A drag can only be taken back where the component handles the key itself |
 | A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
@@ -45,6 +47,7 @@ the browser itself.
 | `native_focus` effect | yes | yes | yes | yes | no | yes | Dialogs and popovers do not focus their first field |
 | Focusing a field in a popover moves the keyboard to the popover's window | yes | ? | ? | ? | no | n/a | The field looks focused and gets no keys |
 | `pan_scrolls` prop (a drag scrolls at the edge; in `opraying/ui-runtime`, needs `schedule_frame` and `set_scroll_offset`) | yes | ? | ? | ? | ? | ? | Only what is in view can be reached by a drag |
+| `pan_hold` prop (event once a drag rests; in `opraying/ui-runtime`, needs `schedule_frame`) | yes | ? | ? | ? | ? | ? | A closed folder does not open under a drag |
 | Programmatic scroll while the user is scrolling | yes | no (dropped) | ? | ? | ? | ? | Content jumps or stays where it was |
 
 ## Overlays
@@ -63,6 +66,7 @@ the browser itself.
 | `animate_presence_exit` (leave animation of a node that stays mounted) | yes | no | no | no | no | no | It disappears at once |
 | `cursor` prop | yes | n/a | n/a | yes | no | yes | The arrow stays over links and column edges |
 | Text outside a clip is drawn before a transform brings it in | yes | ? | ? | ? | ? | n/a | Blank text after scrolling sideways |
+| Text of a field that is edited where a transform brought it | yes | ? | ? | ? | ? | n/a | The field looks empty while it is edited |
 | `__multiline` on a `TextField` | yes | no | no | no | no | yes | One line only |
 | View recycling (`should_recycle` and its two hooks) | yes | no | no | no | no | no | Slower long lists, nothing visible |
 | `leaf_baseline` | yes | yes | no | no | no | n/a | `items-baseline` falls back to the bottom of the box |

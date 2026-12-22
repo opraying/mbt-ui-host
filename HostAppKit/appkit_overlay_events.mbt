@@ -469,6 +469,48 @@ fn AppKitSurface::route_list_key(
 }
 
 ///|
+/// Return for the current list, unless something in it has the focus itself.
+fn AppKitSurface::route_list_return(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  (self.focused_node is None || self.focused_node == self.key_scope) &&
+  self.route_list_key(ev)
+}
+
+///|
+/// Tab or Escape in a focused field that listens for keys: Tab only with
+/// `edit_keys`, Escape also without in a field outside dialogs (there it closes
+/// the dialog). The field editor reports neither.
+fn AppKitSurface::route_edit_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    node.kind is (TextField | SearchField) &&
+    self.node_handles_key(id) &&
+    (node.edit_keys || (ev.key_code() == 53 && self.top_layer_ids.is_empty())) else {
+    return false
+  }
+  // Escape ends a composition first.
+  if ev.window() is Some(win) &&
+    win.first_responder() is Some(r) &&
+    responder_has_marked_text(r) {
+    return false
+  }
+  self.emit_event(id, KeyDown(input_key_name(ev)))
+  // Without `edit_keys` the field still does what it does with Escape itself
+  // (a search field empties).
+  node.edit_keys
+}
+
+///|
+fn only_option(ev : @AppKit.NSEvent) -> Bool {
+  input_mods_of(ev) == { shift: false, control: false, alt: true, meta: false, }
+}
+
+///|
 fn only_shift(ev : @AppKit.NSEvent) -> Bool {
   input_mods_of(ev) == { shift: true, control: false, alt: false, meta: false, }
 }
@@ -642,6 +684,9 @@ fn AppKitSurface::bind_overlay_escape(
       if self.closed {
         return Some(ev)
       }
+      if code == 48 && self.route_edit_key(ev) {
+        return None
+      }
       if code == 48 {
         // Tab leaves an open menu: it closes and the focus moves on.
         while self.popup_key_list() is Some(_) && self.dismiss_top_popover() {
@@ -738,9 +783,14 @@ fn AppKitSurface::bind_overlay_escape(
         if !confirm && only_shift(ev) && self.route_list_key(ev) {
           return None
         }
+        // Option with Up or Down moves what is chosen.
+        if code is (125 | 126) && only_option(ev) && self.route_list_key(ev) {
+          return None
+        }
         return if plain &&
           (
             self.route_overlay_return(ev) ||
+            (code is (36 | 76) && self.route_list_return(ev)) ||
             (
               !confirm &&
               (
@@ -755,7 +805,9 @@ fn AppKitSurface::bind_overlay_escape(
           Some(ev)
         }
       }
-      if cancel_press_with_key() || self.dismiss_top_popover() {
+      if cancel_press_with_key() ||
+        self.dismiss_top_popover() ||
+        self.route_edit_key(ev) {
         return None
       }
       if self.top_layer_ids.is_empty() {
