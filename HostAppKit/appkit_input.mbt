@@ -36,6 +36,17 @@ fn input_mods_of(ev : @AppKit.NSEvent) -> @UiHostCore.InputModifiers {
 }
 
 ///|
+/// `click_count` is only there for a mouse button event.
+fn current_event_clicks() -> Int32 {
+  match @AppKit.NSApplication::shared_application().current_event() {
+    Some(ev) if ev.type_() == @AppKit.NSEventType::left_mouse_up() ||
+      ev.type_() == @AppKit.NSEventType::left_mouse_down() =>
+      ev.click_count().to_int()
+    _ => 1
+  }
+}
+
+///|
 fn current_event_modifiers() -> @UiHostCore.InputModifiers {
   match @AppKit.NSApplication::shared_application().current_event() {
     Some(ev) => input_mods_of(ev)
@@ -167,12 +178,40 @@ fn input_wheel_phase(ev : @AppKit.NSEvent) -> (@UiHostCore.ZoomPhase, Bool) {
 }
 
 ///|
+/// Views that only listen to the wheel (prop `wheel_enabled`): no keyboard
+/// focus on mouse-down, no pointer events. Horizontal wheels are theirs, the
+/// others scroll the view around them.
+let view_wheel_handlers : Map[Int64, @UiHostCore.InputStream] = Map([])
+
+///|
+fn set_view_wheel_handler(
+  view : @AppKit.NSView,
+  emit : ((@UiHostCore.HostEvent) -> Unit)?,
+) -> Unit {
+  let key = view.as_object().raw_ptr().addr()
+  match emit {
+    Some(cb) => {
+      ensure_callback_container_class(view)
+      view_wheel_handlers[key] = @UiHostCore.InputStream::new(cb)
+    }
+    None => view_wheel_handlers.remove(key)
+  }
+}
+
+///|
 /// Returns `true` when the wheel event was taken by the input view.
 fn dispatch_view_input_wheel(
   view : @AppKit.NSView,
   ev : @AppKit.NSEvent,
 ) -> Bool {
-  guard view_input_state(view) is Some(st) else { return false }
+  let stream = match view_input_state(view) {
+    Some(st) => st.stream
+    None =>
+      match view_wheel_handlers.get(view.as_object().raw_ptr().addr()) {
+        Some(stream) => stream
+        None => return false
+      }
+  }
   let precise = ev.has_precise_scrolling_deltas()
   // Line-based wheels report lines; scale to points.
   let scale = if precise { 1.0 } else { 10.0 }
@@ -181,7 +220,7 @@ fn dispatch_view_input_wheel(
   let mods = input_mods_of(ev)
   let (phase, momentum) = input_wheel_phase(ev)
   let pt = input_event_point(view, ev)
-  st.stream.wheel(
+  stream.wheel(
     pt.x,
     pt.y,
     dx,

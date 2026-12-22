@@ -1236,6 +1236,20 @@ fn AppKitSurface::set_prop_on_node(
         } else {
           set_view_input_handler(node.view, None)
         }
+      } else if ck == "wheel_enabled" {
+        set_view_wheel_handler(
+          node.view,
+          if b {
+            Some(fn(ev) {
+              match self.nodes.get(node_id) {
+                Some(n) => if !n.disabled { self.emit_event(node_id, ev) }
+                None => ()
+              }
+            })
+          } else {
+            None
+          },
+        )
       } else if ck == "zoom_enabled" {
         node.zoom_enabled = b
         let zview = if node.kind == Scroll {

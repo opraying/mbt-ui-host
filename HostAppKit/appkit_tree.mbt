@@ -1166,6 +1166,7 @@ fn AppKitSurface::destroy_node_inner(
   set_view_press_handler(node.view, None)
   node.handled_events = 0U
   set_view_input_handler(node.view, None)
+  set_view_wheel_handler(node.view, None)
   set_view_cursor(node.view, None)
   set_view_drag_cursor(node.view, None)
   set_view_zoom_handler(
@@ -1419,6 +1420,7 @@ fn AppKitSurface::prepare_for_recycle(
   set_view_press_handler(node.view, None)
   node.handled_events = 0U
   set_view_input_handler(node.view, None)
+  set_view_wheel_handler(node.view, None)
   set_view_cursor(node.view, None)
   set_view_drag_cursor(node.view, None)
   set_view_zoom_handler(
