@@ -115,3 +115,31 @@ test "an open popover without a trigger is no Tab stop" {
   surface.commit()
   assert_eq(surface.key_view_loop_members, [button])
 }
+
+///|
+test "menu bar titles: one Tab stop, Left and Right move without opening" {
+  let surface = AppKitSurface::new_headless(width=320.0, height=240.0)
+  let bar = surface.create_node(HStack)
+  surface.insert_before(0, bar, None)
+  surface.nodes.get(bar).unwrap().aria_role = "menubar"
+  let both = @HostDriverCore.HOST_HANDLES_PRESS |
+    @HostDriverCore.HOST_HANDLES_KEY
+  let titles = [0, 1, 2].map(fn(_) {
+    let id = surface.create_node(RowButton)
+    surface.insert_before(bar, id, None)
+    surface.nodes.get(id).unwrap().aria_role = "menuitem"
+    surface.set_handled_events(id, both)
+    id
+  })
+  let popover = surface.create_node(Popover)
+  surface.insert_before(bar, popover, None)
+  let row = surface.create_node(RowButton)
+  surface.insert_before(popover, row, None)
+  surface.nodes.get(row).unwrap().aria_role = "menuitem"
+  surface.commit()
+  assert_eq(surface.roving_group(titles[1]), Some(bar))
+  assert_eq(surface.roving_group(row), None)
+  assert_eq(surface.group_target(titles[0], "ArrowRight"), Some(titles[1]))
+  assert_eq(surface.group_target(titles[0], "ArrowLeft"), Some(titles[2]))
+  assert_eq(surface.group_target(titles[0], "ArrowDown"), None)
+}

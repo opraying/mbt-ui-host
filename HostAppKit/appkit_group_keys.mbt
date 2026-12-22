@@ -1,4 +1,4 @@
-// Radio groups, tab lists and toggle groups: one stop in the Tab loop, the arrow
+// Radio groups, tab lists, toggle groups and menu bars: one stop in the Tab loop, the arrow
 // keys move inside (WAI-ARIA roving focus). Works from the roles alone.
 
 ///|
@@ -6,10 +6,13 @@
 fn AppKitSurface::roving_group(self : AppKitSurface, id : Int32) -> Int32? {
   guard self.nodes.get(id) is Some(node) &&
     node.kind is (RowButton | Button) &&
-    !self.node_handles_key(id) else {
+    (node.aria_role == "menuitem" || !self.node_handles_key(id)) else {
     return None
   }
-  let role = if node.aria_role == "radio" {
+  let role = if node.aria_role == "menuitem" {
+    // The titles of a menu bar. They answer to Down themselves.
+    "menubar"
+  } else if node.aria_role == "radio" {
     "radiogroup"
   } else if node.aria_role == "tab" {
     "tablist"
@@ -25,7 +28,8 @@ fn AppKitSurface::roving_group(self : AppKitSurface, id : Int32) -> Int32? {
     if p.aria_role == role {
       return Some(up)
     }
-    if p.parent_id == up {
+    // The rows of an open menu are no titles of the bar it hangs from.
+    if p.parent_id == up || p.kind == Popover {
       return None
     }
     cur = p
@@ -89,7 +93,8 @@ fn AppKitSurface::group_target(
 }
 
 ///|
-/// Moves the focus; a radio or a tab is chosen by it, a toggle waits for Space.
+/// Moves the focus; a radio or a tab is chosen by it, a toggle waits for Space
+/// and a menu title for Down.
 fn AppKitSurface::route_group_key(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
@@ -100,7 +105,10 @@ fn AppKitSurface::route_group_key(
     self.nodes.get(next) is Some(node) else {
     return false
   }
-  if next != id && focus_key_stop(node, win) && node.aria_pressed.is_empty() {
+  if next != id &&
+    focus_key_stop(node, win) &&
+    node.aria_pressed.is_empty() &&
+    node.aria_role != "menuitem" {
     self.emit_event(next, Press)
   }
   true
