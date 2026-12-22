@@ -650,6 +650,7 @@ pub fn bind_window_lifecycle(
   )
   guard surface.window is Some(window) else { return }
   surface.bind_overlay_escape(window)
+  surface.bind_copy_command(window)
   surface.bind_popover_dismiss()
   let auto_focus_cleared = Ref(false)
   surface.add_window_sub(

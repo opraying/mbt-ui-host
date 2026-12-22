@@ -480,6 +480,89 @@ fn is_select_all(ev : @AppKit.NSEvent) -> Bool {
 }
 
 ///|
+fn is_copy(ev : @AppKit.NSEvent) -> Bool {
+  input_mods_of(ev) == { shift: false, control: false, alt: false, meta: true, } &&
+  ev.characters_ignoring_modifiers() == Some("c")
+}
+
+///|
+/// The innermost node with a `copy` handler around what has the keyboard.
+fn AppKitSurface::copy_node(self : AppKitSurface) -> Int32? {
+  let scope = match self.key_scope {
+    Some(_) => self.key_scope
+    None => self.focused_node
+  }
+  guard scope is Some(from) else { return None }
+  let mut cur = from
+  while self.nodes.get(cur) is Some(n) {
+    if (n.handled_events & @HostDriverCore.HOST_HANDLES_COPY) != 0U {
+      return Some(cur)
+    }
+    if n.parent_id == cur {
+      return None
+    }
+    cur = n.parent_id
+  }
+  None
+}
+
+///|
+/// The Copy command for a list, table or anything else that is not text.
+fn AppKitSurface::route_copy(self : AppKitSurface) -> Bool {
+  guard !self.closed && self.copy_node() is Some(id) else { return false }
+  self.emit_event(id, Custom("copy", []))
+  true
+}
+
+///|
+/// Text with the keyboard copies its own selection.
+fn responder_copies(responder : @AppKit.NSResponder) -> Bool {
+  @Objc2Runtime.object_responds_to_selector(
+    responder.as_object(),
+    @Objc2Runtime.sel_register(b"copy:"),
+  )
+}
+
+///|
+/// Answer the menu's Copy at the end of the window's responder chain. AppKit
+/// greys the item out while `copy_node` finds nothing.
+fn AppKitSurface::bind_copy_command(
+  self : AppKitSurface,
+  window : @AppKit.NSWindow,
+) -> Unit {
+  let made = @Objc2Runtime.ClassDecl::deriving_anonymous(
+      @AppKit.NSResponder::static_class(),
+    )
+    .action("copy:", fn(_, _) { ignore(self.route_copy()) })
+    .with_methods(fn(m) {
+      m.add_bool_id("validateMenuItem:", fn(_, _) {
+        !self.closed && self.copy_node() is Some(_)
+      })
+    })
+    .instance()
+  guard made is Some(obj) else { return }
+  let link = @AppKit.NSResponder::from_object(obj)
+  let own = window.as_nsresponder()
+  link.set_next_responder(own.next_responder())
+  own.set_next_responder(Some(link))
+  // The chain does not keep its members.
+  let kept : Ref[@AppKit.NSResponder?] = Ref(Some(link))
+  self.add_window_sub(
+    @Objc2Runtime.Subscription::with_active(
+      fn() {
+        if kept.val is Some(link) {
+          kept.val = None
+          if own.next_responder() is Some(r) && r == link {
+            own.set_next_responder(link.next_responder())
+          }
+        }
+      },
+      fn() { kept.val is Some(_) },
+    ),
+  )
+}
+
+///|
 fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
   ev
   .modifier_flags()
@@ -522,8 +605,11 @@ fn AppKitSurface::bind_overlay_escape(
       // Command+A in a list where several rows can be chosen, instead of the
       // menu's Select All.
       let all = is_select_all(ev)
+      let copy = is_copy(ev)
       // Escape, the arrows, Home, End; Return, Enter and Space for a menu.
-      if !all && !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
+      if !all &&
+        !copy &&
+        !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
         return Some(ev)
       }
       guard ev.window() is Some(key_win) else { return Some(ev) }
@@ -534,6 +620,15 @@ fn AppKitSurface::bind_overlay_escape(
       match key_win.first_responder() {
         Some(r) if responder_has_marked_text(r) => return Some(ev)
         _ => ()
+      }
+      if copy {
+        // Also without an Edit menu.
+        return if !(key_win.first_responder() is Some(r) && responder_copies(r)) &&
+          self.route_copy() {
+          None
+        } else {
+          Some(ev)
+        }
       }
       if all {
         return if self.key_scope is Some(id) &&
