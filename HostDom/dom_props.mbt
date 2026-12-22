@@ -125,6 +125,12 @@ fn DomNativeSurface::set_prop(
       set_attr_safe(panel, "data-offset", n.to_string())
       place_popover_panel_js(wrap.as_any(), panel.as_any())
     }
+    CustomProp("grow_to_anchor", Bool(b)) if node.widget
+      is DPopover(wrap, _, panel) =>
+      if b {
+        set_attr_safe(panel, "data-grow-to-anchor", "")
+        place_popover_panel_js(wrap.as_any(), panel.as_any())
+      }
     CustomProp("hint", Bool(b)) if node.widget is DPopover(_, _, panel) =>
       set_style(panel, "pointerEvents", if b { "none" } else { "" })
     Align(a) =>

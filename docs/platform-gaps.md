@@ -40,6 +40,7 @@ the browser itself.
 | `elapse_ms` prop and `elapse` event (session frames, no host work) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | Messages of a `toaster` stay until they are closed |
 | `animate_layout` prop (a new value moves what the change moves; needs the host's `animate_frame`) | yes | yes | ? | ? | ? | no | Folding sections open and close at once |
 | `edit_keys` prop (Tab and Escape of a focused field as `keydown`; Escape also without it, outside dialogs) | yes | no | n/a | no | no | yes (the browser reports both) | Tab leaves the cell being edited, Escape does nothing |
+| `arrow_keys` prop (Left and Right of a focused field as `keydown`, the caret stays) | yes | no | n/a | no | no | yes (the browser reports both) | The emoji picker goes up and down only |
 | Return, and Option with Up or Down, for the current list | yes | no | no | no | no | ? | Return does not open the cell of the chosen row, rows are moved by dragging only |
 | Escape during a drag (`PointerCancel`, so `pan_cancel`) | yes | n/a | n/a | no | no | no | A drag can only be taken back where the component handles the key itself |
 | A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
@@ -86,6 +87,7 @@ the browser itself.
 | Popover in a layer of its own, placed at its anchor | yes | yes | yes | yes | no (`set_popover_frame` does nothing) | yes | The panel is laid out in place |
 | `anchor_x` (open at the pointer, for context menus) | yes | no | no | no | no | no | A context menu opens at the edge of the element |
 | `placement` prop | yes | yes | yes | yes | no | yes | Always the default side |
+| `grow_to_anchor` prop (no narrower than what it opens from) | yes | yes (untried) | yes (untried) | yes (untried) | no | yes (untried) | The list of a select is narrower than its field |
 | Anchor position includes the transforms above it | yes | ? | ? | ? | ? | n/a | The popover opens where the anchor would be without the scroll |
 
 ## Drawing and motion

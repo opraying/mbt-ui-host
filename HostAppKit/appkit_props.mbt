@@ -1257,6 +1257,8 @@ fn AppKitSurface::set_prop_on_node(
         node.type_select = b
       } else if ck == "edit_keys" {
         node.edit_keys = b
+      } else if ck == "arrow_keys" {
+        node.arrow_keys = b
       } else if ck == "wheel_enabled" {
         set_view_wheel_handler(
           node.view,

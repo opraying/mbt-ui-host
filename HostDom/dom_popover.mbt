@@ -17,6 +17,7 @@ extern "js" fn place_popover_panel_js(
   #|    const own = wrap.firstElementChild;
   #|    const trigger = own && own !== panel && own.offsetHeight > 0 ? own : wrap.previousElementSibling || wrap;
   #|    const t = trigger.getBoundingClientRect(), o = wrap.getBoundingClientRect();
+  #|    if (panel.hasAttribute("data-grow-to-anchor")) panel.style.minWidth = t.width + "px";
   #|    const w = panel.offsetWidth, h = panel.offsetHeight, m = 8;
   #|    const raw = parseFloat(panel.getAttribute("data-offset"));
   #|    const gap = Number.isFinite(raw) ? raw : 4;

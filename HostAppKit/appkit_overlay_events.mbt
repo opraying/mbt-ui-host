@@ -254,7 +254,8 @@ fn AppKitSurface::insert_field_newline(self : AppKitSurface) -> Bool {
 ///|
 /// Up / Down in a focused single-line input that listens for keys (a search box
 /// over a list). The field editor would only jump the caret with them and never
-/// reports them. Returns `true` when delivered.
+/// reports them. With `arrow_keys` also Left and Right, which then leave the
+/// caret alone. Returns `true` when delivered.
 fn AppKitSurface::route_field_arrow(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
@@ -262,11 +263,14 @@ fn AppKitSurface::route_field_arrow(
   let key = match ev.key_code() {
     125 => "ArrowDown"
     126 => "ArrowUp"
+    123 => "ArrowLeft"
+    124 => "ArrowRight"
     _ => return false
   }
   guard self.focused_node is Some(id) &&
     self.nodes.get(id) is Some(node) &&
     (node.kind == TextField || node.kind == SearchField) &&
+    (node.arrow_keys || key is ("ArrowDown" | "ArrowUp")) &&
     self.node_handles_key(id) else {
     return false
   }

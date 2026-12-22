@@ -160,6 +160,9 @@ priv struct AppKitNode {
   mut type_select : Bool
   /// A field that gets Tab and Escape itself (prop `edit_keys`).
   mut edit_keys : Bool
+  /// A field that gets Left and Right instead of moving its caret (prop
+  /// `arrow_keys`).
+  mut arrow_keys : Bool
   mut aria_label : String
   mut aria_checked : String
   mut aria_selected : String
@@ -598,6 +601,7 @@ fn make_base_node(
     aria_multiselectable: false,
     type_select: false,
     edit_keys: false,
+    arrow_keys: false,
     aria_label: "",
     aria_checked: "",
     aria_selected: "",

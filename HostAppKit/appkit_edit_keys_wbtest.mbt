@@ -113,3 +113,21 @@ test "a stepped field takes the keyboard when it is pressed, and what is typed" 
   surface.focused_node = Some(slider)
   assert_false(surface.route_typed(pressed_key(18)))
 }
+
+///|
+test "Left and Right go to a field that asks for them" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let field = surface.create_node(TextField)
+  surface.insert_before(0, field, None)
+  surface.set_handled_events(field, @HostDriverCore.HOST_HANDLES_KEY)
+  let seen : Array[@UiHostCore.HostEvent] = []
+  surface.nodes.get(field).unwrap().listener = Some(fn(ev) { seen.push(ev) })
+  surface.focused_node = Some(field)
+  let right = pressed_key(124)
+  assert_false(surface.route_field_arrow(right))
+  surface.set_prop(field, CustomProp("arrow_keys", Bool(true)))
+  assert_true(surface.route_field_arrow(right))
+  surface.set_prop(field, CustomProp("arrow_keys", Bool(false)))
+  assert_false(surface.route_field_arrow(right))
+  assert_eq(seen, [KeyDown("ArrowRight")])
+}
