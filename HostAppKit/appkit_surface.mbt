@@ -1953,7 +1953,7 @@ fn AppKitSurface::attach_field_focus_notifications(
   // B-P0-13 / APPKIT-04: emit immediate Focus(true) when NSTextField/NSSearchField
   // becomes first responder (before any keystroke / NSControlTextDidBeginEditing).
   node.field_subs.push(
-    tf.on_become_first_responder(fn(field) {
+    tf.on_become_first_responder(fn(_) {
       if self.focused_node != Some(id) {
         match self.focused_node {
           Some(prev) => self.emit_event(prev, Focus(false))
@@ -1962,8 +1962,7 @@ fn AppKitSurface::attach_field_focus_notifications(
         self.focused_node = Some(id)
         self.emit_event(id, Focus(true))
       }
-      let fv = field.as_nsview()
-      ignore(fv.scroll_rect_to_visible(fv.bounds()))
+      ignore(self.reveal_node(id, None))
     }),
   )
   match @AppKit.ns_control_text_did_begin_editing_notification() {

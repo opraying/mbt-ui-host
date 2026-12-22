@@ -1041,7 +1041,8 @@ fn nearest_scroll_y(
 ///|
 /// Scroll the nearest enclosing `Scroll` so `node_id` starts `margin` points
 /// below the top of the viewport (CSS `scrollIntoView()` + `scroll-margin-top`).
-/// Without a margin it scrolls only as far as it has to (`block: "nearest"`).
+/// Without a margin it scrolls only as far as it has to (`block: "nearest"`),
+/// and the scrolls around that one as well.
 fn AppKitSurface::reveal_node(
   self : AppKitSurface,
   node_id : Int32,
@@ -1051,10 +1052,11 @@ fn AppKitSurface::reveal_node(
   self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return false }
   let mut pid = node.parent_id
+  let mut done = false
   for _ in 0..<256 {
-    guard self.nodes.get(pid) is Some(p) else { return false }
+    guard self.nodes.get(pid) is Some(p) else { return done }
     if p.kind == Scroll {
-      guard p.clip_view is Some(clip) else { return false }
+      guard p.clip_view is Some(clip) else { return done }
       let r = node.view.convert_rect_to_view(
         node.view.bounds(),
         view=p.content_view,
@@ -1070,19 +1072,24 @@ fn AppKitSurface::reveal_node(
             r.size.height,
           )
       }
-      self.set_scroll_offset_on_node(p, cur.x, y)
-      return true
+      if margin is Some(_) || y != cur.y {
+        self.set_scroll_offset_on_node(p, cur.x, y)
+      }
+      if margin is Some(_) {
+        return true
+      }
+      done = true
     }
     if p.kind == Popover {
       // It floats in its own window: what is around its trigger stays put.
-      return false
+      return done
     }
     if p.parent_id == pid {
-      return false
+      return done
     }
     pid = p.parent_id
   }
-  false
+  done
 }
 
 ///|

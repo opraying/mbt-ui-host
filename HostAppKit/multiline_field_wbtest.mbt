@@ -35,6 +35,47 @@ test "field: natural width fits the placeholder and does not follow the text" {
 }
 
 ///|
+test "focus: a field below the fold is scrolled into view, through nested scrolls" {
+  let win = make_vibrant_window(
+    title="reveal",
+    width=400.0,
+    height=300.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  session.begin_batch()
+  let scroll = fn(id : String, cls : String, parent : Int32) {
+    let sc = session.create_node(Scroll)
+    session.set_prop(sc, TestId(id))
+    session.set_class(sc, cls)
+    session.insert_before(parent, sc)
+    let gap = session.create_node(VStack)
+    session.set_class(gap, "w-full h-[900px] shrink-0")
+    session.insert_before(sc, gap)
+    sc
+  }
+  let outer = scroll(
+    "outer",
+    "w-full h-full flex flex-col",
+    session.root_node().id,
+  )
+  let inner = scroll("inner", "w-full h-[200px] shrink-0 flex flex-col", outer)
+  let field = session.create_node(TextField)
+  session.set_prop(field, TestId("deep"))
+  session.set_class(field, "w-[200px] h-[32px] shrink-0")
+  session.insert_before(inner, field)
+  session.end_batch()
+  let node = fn(id : String) {
+    surface.nodes.get(surface.node_by_testid(id).unwrap()).unwrap()
+  }
+  assert_true(focus_key_stop(node("deep"), win))
+  for id in ["inner", "outer"] {
+    let y = node(id).clip_view.unwrap().as_nsview().bounds().origin.y
+    assert_true(y > 600.0)
+  }
+}
+
+///|
 test "text area: Return adds a line, Tab puts the caret at the end; a secure field stays on one line" {
   let win = make_vibrant_window(
     title="multiline",

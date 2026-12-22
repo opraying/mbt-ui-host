@@ -540,7 +540,7 @@ fn AppKitSurface::key_focus_changed(
         @AppKit.NSFocusRingType::default()
       },
     )
-    ignore(node.view.scroll_rect_to_visible(node.view.bounds()))
+    ignore(self.reveal_node(id, None))
   }
 }
 
