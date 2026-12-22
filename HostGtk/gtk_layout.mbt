@@ -236,6 +236,59 @@ fn GtkSurface::bring_to_front(
 }
 
 ///|
+/// Point `pop` at its trigger: the sibling right before the node
+/// (`[trigger, popover]`), else the node's own button. GTK flips and slides it
+/// to stay on screen.
+fn GtkSurface::place_popover(
+  self : GtkSurface,
+  node : GtkNode,
+  id : Int32,
+  pop : @Gtk.Popover,
+) -> Unit {
+  let mut anchor = node
+  if node.parent_id is Some(pid) && self.nodes.get(pid) is Some(parent) {
+    for cid in parent.children {
+      if cid == id {
+        break
+      }
+      if self.nodes.get(cid) is Some(n) &&
+        !(n.widget is WPopover(_, _, _)) &&
+        n.frame_h > 0.0 {
+        anchor = n
+      }
+    }
+  }
+  let px = fn(v : Double) { v.round().to_int() }
+  pop.set_pointing_to(
+    Some(
+      @Gdk.Rectangle::new(
+        x=px(anchor.frame_x - node.frame_x),
+        y=px(anchor.frame_y - node.frame_y),
+        width=px(anchor.frame_w).max(1),
+        height=px(anchor.frame_h).max(1),
+      ),
+    ),
+  )
+  pop.set_position(node.popover_side)
+  let align = match node.popover_align {
+    Start => @Gtk.Align::Start
+    End => @Gtk.Align::End
+    _ => @Gtk.Align::Center
+  }
+  let gap = px(node.popover_offset)
+  match node.popover_side {
+    Left | Right => {
+      pop.set_valign(align)
+      pop.set_offset(if node.popover_side is Left { -gap } else { gap }, 0)
+    }
+    _ => {
+      pop.set_halign(align)
+      pop.set_offset(0, if node.popover_side is Top { -gap } else { gap })
+    }
+  }
+}
+
+///|
 fn GtkSurface::set_popover_frame(
   self : GtkSurface,
   id : Int32,
@@ -250,6 +303,7 @@ fn GtkSurface::set_popover_frame(
           let hi = h.round().to_int().max(0)
           inner.set_size_request(wi, hi)
           pop.set_size_request(wi, hi)
+          self.place_popover(node, id, pop)
         }
         _ => ()
       }

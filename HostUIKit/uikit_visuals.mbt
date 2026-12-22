@@ -366,14 +366,13 @@ fn UIKitSurface::apply_node_chrome(
   } else if node.kind == Divider {
     target.set_background_color(Some(@UIKit.UIColor::separator_color()))
   } else if node.kind == Popover {
-    let bg = resolve_surface_uicolor(
-      if effective_surface == None {
-        Popover
-      } else {
-        effective_surface
+    // Unstyled unless the node asks for a surface.
+    target.set_background_color(
+      match resolve_surface_uicolor(effective_surface) {
+        Some(bg) => Some(bg)
+        None => Some(@UIKit.UIColor::clear_color())
       },
     )
-    target.set_background_color(bg)
   } else if node.kind != TextField && node.kind != SearchField {
     match resolve_surface_uicolor(effective_surface) {
       Some(bg) => target.set_background_color(Some(bg))
@@ -390,9 +389,7 @@ fn UIKitSurface::apply_node_chrome(
   }
 
   let layer = target.layer()
-  let raw_radius = if node.kind == Popover && node.corner_radius <= 0.0 {
-    12.0
-  } else if node.kind == Button &&
+  let raw_radius = if node.kind == Button &&
     node.corner_radius <= 0.0 &&
     node.button_variant != "plain" &&
     node.button_variant != "ghost" &&
@@ -412,8 +409,7 @@ fn UIKitSurface::apply_node_chrome(
   )
 
   clear_uikit_border_layers(node)
-  let want_border = node.has_border || node.kind == Popover
-  if want_border {
+  if node.has_border {
     layer.set_border_width(1.0)
     if is_uikit_available() {
       let sep = @UIKit.UIColor::separator_color().resolved_color_with_trait_collection(
@@ -617,9 +613,7 @@ fn sync_uikit_corner_radius(node : UIKitNode, w : Double, h : Double) -> Unit {
   if node.kind == Spacer {
     return
   }
-  let raw_radius = if node.kind == Popover && node.corner_radius <= 0.0 {
-    12.0
-  } else if !node.visuals_active &&
+  let raw_radius = if !node.visuals_active &&
     node.kind == Button &&
     node.corner_radius <= 0.0 &&
     node.button_variant != "plain" &&

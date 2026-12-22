@@ -84,7 +84,16 @@ fn AndroidSurface::sync_popover_visibility(
 ) -> Unit {
   let prev = node.syncing.val
   node.syncing.val = true
-  let is_modal = node.title.is_empty() && node.symbol.is_empty()
+  let untitled = node.title.is_empty() && node.symbol.is_empty()
+  if untitled && node.popover_placement is Some(_) {
+    // Shown by `set_popover_frame`, once its size is known.
+    if !node.is_open {
+      pop.dismiss()
+    }
+    node.syncing.val = prev
+    return
+  }
+  let is_modal = untitled
   let w_px = self.px(node.popover_w).max(self.px(160.0))
   let h_px = self.px(node.popover_h).max(self.px(120.0))
   if node.is_open {
@@ -333,6 +342,11 @@ fn AndroidSurface::apply_prop_to_node(
           }
         _ => ()
       }
+    CustomProp("placement", Str(side)) => node.popover_placement = Some(side)
+    CustomProp("offset", Num(n)) => node.popover_offset = n
+    CustomProp("hint", Bool(b)) => node.popover_hint = b
+    Align(align) if node.widget is APopover(_, _, _, _) =>
+      node.popover_align = align
     Align(align) =>
       match node.widget {
         AText(tv, _) => {

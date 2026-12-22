@@ -64,6 +64,10 @@ priv struct UIKitNode {
   mut insets : @UiHostCore.Insets
   mut popover_width : Double
   mut popover_height : Double
+  mut popover_align : @UiHostCore.Align
+  mut popover_placement : @TaffyVirtual.OverlaySide
+  mut popover_offset : Double
+  mut popover_hint : Bool
   mut want_open : Bool
   mut popover_shown : Bool
   mut items : Array[(String, String)]
@@ -366,6 +370,10 @@ fn make_base_node(
     insets: @UiHostCore.Insets::zero(),
     popover_width: 290.0,
     popover_height: 200.0,
+    popover_align: Start,
+    popover_placement: OverlayBottom,
+    popover_offset: 4.0,
+    popover_hint: false,
     want_open: false,
     popover_shown: false,
     items: [],

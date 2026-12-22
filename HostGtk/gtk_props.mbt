@@ -115,6 +115,21 @@ fn GtkSurface::apply_prop_to_node(
     | ColumnGap(_)
     | TitlebarSafeArea(_)
     | AnchorWidth(_) => ()
+    CustomProp("placement", Str(side)) =>
+      node.popover_side = match side {
+        "top" => Top
+        "left" => Left
+        "right" => Right
+        _ => Bottom
+      }
+    CustomProp("offset", Num(n)) => node.popover_offset = n
+    CustomProp("hint", Bool(b)) =>
+      if node.widget is WPopover(_, pop, _) {
+        // Autohide grabs input; a hint must not.
+        pop.set_autohide(!b)
+        pop.set_can_target(!b)
+      }
+    Align(a) if node.widget is WPopover(_, _, _) => node.popover_align = a
     Align(a) =>
       match node.widget {
         WLabel(lbl) => {

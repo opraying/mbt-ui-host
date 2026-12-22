@@ -42,6 +42,9 @@ priv struct GtkNode {
   mut frame_w : Double
   mut frame_h : Double
   mut has_frame : Bool
+  mut popover_side : @Gtk.PositionType
+  mut popover_align : @UiHostCore.Align
+  mut popover_offset : Double
   mut translate_x : Double
   mut translate_y : Double
   mut scale_x : Double
@@ -342,6 +345,9 @@ fn new_gtk_node(widget : GtkWidgetKind) -> GtkNode {
     frame_w: 0.0,
     frame_h: 0.0,
     has_frame: false,
+    popover_side: Bottom,
+    popover_align: Start,
+    popover_offset: 4.0,
     translate_x: 0.0,
     translate_y: 0.0,
     scale_x: 1.0,

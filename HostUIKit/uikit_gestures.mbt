@@ -245,8 +245,8 @@ fn UIKitSurface::position_popover_overlay(
 ) -> Unit {
   guard node.popover_overlay is Some(overlay) else { return }
   let root_b = self.root_view.bounds()
-  let pw = node.popover_width.max(120.0)
-  let ph = node.popover_height.max(60.0)
+  let pw = node.popover_width.max(1.0)
+  let ph = node.popover_height.max(1.0)
   // Compute anchor origin relative to root_view by walking parent frames.
   let mut ax = node.last_x
   let mut ay = node.last_y
@@ -263,13 +263,45 @@ fn UIKitSurface::position_popover_overlay(
     }
     guard_depth += 1
   }
-  let desired_x = ax
-  let desired_y = ay + node.last_h + 6.0
-  let max_x = (root_b.size.width - pw - 12.0).max(12.0)
-  let max_y = (root_b.size.height - ph - 12.0).max(12.0)
-  let clamped_x = desired_x.max(12.0).min(max_x)
-  let clamped_y = desired_y.max(12.0).min(max_y)
-  overlay.set_frame(@CoreFoundation.CGRect::new(clamped_x, clamped_y, pw, ph))
+  // An untitled popover has no trigger of its own: it opens from the sibling
+  // right before it (`[trigger, popover]`).
+  let mut aw = node.last_w
+  let mut ah = node.last_h
+  if node.last_h <= 0.0 && self.nodes.get(node.parent_id) is Some(parent) {
+    let (ox, oy) = (ax - node.last_x, ay - node.last_y)
+    for id in parent.children {
+      if id == node.id {
+        break
+      }
+      if self.nodes.get(id) is Some(n) && n.kind != Popover && n.last_h > 0.0 {
+        ax = ox + n.last_x
+        ay = oy + n.last_y
+        aw = n.last_w
+        ah = n.last_h
+      }
+    }
+  }
+  let placed = @TaffyVirtual.overlay_place_fitted(
+    @Taffy.Rect::new(x=ax, y=ay, w=aw, h=ah),
+    natural_w=pw,
+    natural_h=ph,
+    @Taffy.Rect::new(x=0.0, y=0.0, w=root_b.size.width, h=root_b.size.height),
+    {
+      ..@TaffyVirtual.OverlayConfig::default(),
+      placement: node.popover_placement,
+      align: match node.popover_align {
+        Center => OverlayAlignCenter
+        End => OverlayAlignEnd
+        _ => OverlayAlignStart
+      },
+      offset: node.popover_offset,
+      margin: 12.0,
+    },
+    rtl=false,
+  )
+  overlay.set_frame(
+    @CoreFoundation.CGRect::new(placed.origin_x, placed.origin_y, pw, ph),
+  )
   node.content_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, pw, ph))
   match node.popover_backdrop {
     Some(bd) => bd.as_uiview().set_frame(root_b)
@@ -291,9 +323,8 @@ fn UIKitSurface::open_popover_overlay(
     None => {
       let b = @UIKit.UIButton::button_with_type(@UIKit.UIButtonType::custom())
       b.as_uiview().set_frame(root_b)
-      b
-      .as_uiview()
-      .set_background_color(@UIKit.UIColor::black_color().with_alpha(0.08))
+      // Catches the outside tap; draws nothing (a scrim is the skin's call).
+      b.as_uiview().set_background_color(Some(@UIKit.UIColor::clear_color()))
       let node_id = node.id
       let sub = b.on_click(fn(_) {
         if !node.applying.val {
@@ -319,24 +350,15 @@ fn UIKitSurface::open_popover_overlay(
           node.popover_height,
         ),
       )
-      o
-      .layer()
-      .set_shadow(
-        r=0.0,
-        g=0.0,
-        b=0.0,
-        a=1.0,
-        opacity=0.2,
-        offset_x=0.0,
-        offset_y=6.0,
-        radius=14.0,
-      )
       o.add_subview(node.content_view)
       node.popover_overlay = Some(o)
       o
     }
   }
   self.apply_node_chrome(node)
+  // A hint leaves touches alone; everything else closes on an outside tap.
+  backdrop.as_uiview().set_hidden(node.popover_hint)
+  overlay.set_user_interaction_enabled(!node.popover_hint)
   self.root_view.add_subview(backdrop.as_uiview())
   self.root_view.add_subview(overlay)
   self.root_view.bring_subview_to_front(backdrop.as_uiview())

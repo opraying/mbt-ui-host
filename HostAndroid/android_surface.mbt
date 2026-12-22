@@ -101,6 +101,12 @@ priv struct AndroidNode {
   mut is_open : Bool
   mut popover_w : Double
   mut popover_h : Double
+  /// Set once the node names a `placement`: it floats next to its trigger.
+  /// Without one, an untitled popover is a modal (`UiNative.modal`).
+  mut popover_placement : String?
+  mut popover_align : @UiHostCore.Align
+  mut popover_offset : Double
+  mut popover_hint : Bool
   mut testid : String
   // Gesture state
   mut pan_enabled : Bool
@@ -336,6 +342,10 @@ fn new_android_node(widget : AndroidWidgetKind) -> AndroidNode {
     is_open: false,
     popover_w: 320.0,
     popover_h: 240.0,
+    popover_placement: None,
+    popover_align: Start,
+    popover_offset: 4.0,
+    popover_hint: false,
     testid: "",
     pan_enabled: false,
     pan_threshold: 8.0,

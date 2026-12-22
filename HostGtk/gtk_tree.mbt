@@ -29,6 +29,9 @@ fn GtkSurface::create_node(
       let pop = @Gtk.Popover::new()
       let inner = @Gtk.Fixed::new()
       pop.set_autohide(true)
+      // Only the floating behaviour is GTK's: no arrow, no theme shell.
+      pop.set_has_arrow(false)
+      pop.add_css_class("uin-popover-layer")
       pop.set_child(Some(inner))
       pop.set_parent(btn)
       WPopover(btn, pop, inner)

@@ -38,6 +38,17 @@ fn UIKitSurface::set_prop(
         layout_text_child(node, node.last_w, node.last_h)
       }
     }
+    CustomProp("placement", Str(side)) if node.kind == Popover =>
+      node.popover_placement = match side {
+        "top" => OverlayTop
+        "left" => OverlayLeft
+        "right" => OverlayRight
+        _ => OverlayBottom
+      }
+    CustomProp("offset", Num(n)) if node.kind == Popover =>
+      node.popover_offset = n
+    CustomProp("hint", Bool(b)) if node.kind == Popover => node.popover_hint = b
+    Align(a) if node.kind == Popover => node.popover_align = a
     Align(a) =>
       match node.label {
         Some(lbl) if node.kind == Label || node.kind == Paragraph =>

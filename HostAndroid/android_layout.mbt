@@ -206,6 +206,66 @@ fn AndroidSurface::bring_to_front(
 }
 
 ///|
+/// Float `pop` next to its trigger: the sibling right before the node
+/// (`[trigger, popover]`), else the node's own button. The window flips above
+/// by itself when there is no room below.
+fn AndroidSurface::show_anchored_popover(
+  self : AndroidSurface,
+  node : AndroidNode,
+  id : Int32,
+  pop : @AndroidWidget.PopupWindow,
+  side : String,
+) -> Unit {
+  let mut anchor = node
+  if node.parent_id is Some(pid) && self.nodes.get(pid) is Some(parent) {
+    for cid in parent.children {
+      if cid == id {
+        break
+      }
+      if self.nodes.get(cid) is Some(n) &&
+        !(n.widget is APopover(_, _, _, _)) &&
+        n.frame_h > 0.0 {
+        anchor = n
+      }
+    }
+  }
+  let (aw, ah) = (anchor.frame_w, anchor.frame_h)
+  let (w, h, gap) = (node.popover_w, node.popover_h, node.popover_offset)
+  let along = fn(room : Double, size : Double) {
+    match node.popover_align {
+      Center => (room - size) / 2.0
+      End => room - size
+      _ => 0.0
+    }
+  }
+  // Offsets are from the anchor's bottom-left corner.
+  let (dx, dy) = match side {
+    "top" => (along(aw, w), -(ah + h + gap))
+    "left" => (-(w + gap), along(ah, h) - ah)
+    "right" => (aw + gap, along(ah, h) - ah)
+    _ => (along(aw, w), gap)
+  }
+  pop.set_focusable(!node.popover_hint)
+  pop.set_touchable(!node.popover_hint)
+  let view = anchor.outer_view()
+  // Next frame: the anchor may not be attached to the window yet.
+  let show = @JavaLang.Runnable::implement(fn() {
+    if self.closed || node.disposed.val || !node.is_open {
+      return
+    }
+    with_jni_frame(fn() {
+      if pop.is_showing() {
+        pop.dismiss()
+      }
+      pop.show_as_drop_down_int_int(view, self.px(dx), self.px(dy))
+    })
+  }) catch {
+    _ => return
+  }
+  ignore(self.root_frame.as_view().post_delayed(show, 0L))
+}
+
+///|
 fn AndroidSurface::set_popover_frame(
   self : AndroidSurface,
   id : Int32,
@@ -225,6 +285,9 @@ fn AndroidSurface::set_popover_frame(
             inner.as_view().set_layout_params(lp)
             pop.set_width(w_px)
             pop.set_height(h_px)
+            if node.is_open && node.popover_placement is Some(side) {
+              self.show_anchored_popover(node, id, pop, side)
+            }
           }
           _ => ()
         }

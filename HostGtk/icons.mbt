@@ -175,6 +175,7 @@ const GTK_THEME_CSS : String =
   #|.uin-surface-subtle-card { background-color: alpha(@theme_fg_color, 0.045); border-radius: 8px; }
   #|.uin-surface-selected-row { background-color: alpha(@theme_selected_bg_color, 0.16); border-radius: 7px; }
   #|.uin-surface-banner { background-color: alpha(@theme_selected_bg_color, 0.12); border-radius: 8px; }
+  #|popover.uin-popover-layer > contents { background: none; border: none; border-radius: 0; box-shadow: none; padding: 0; min-width: 0; min-height: 0; }
   #|.uin-surface-popover { background-color: @theme_base_color; border-radius: 10px; }
   #|.uin-border { border: 1px solid alpha(@borders, 0.85); }
   #|.uin-radius-sm { border-radius: 6px; }

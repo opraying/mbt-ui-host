@@ -82,9 +82,6 @@ fn UIKitSurface::create_node(
       let content = @UIKit.UIView::new_with_frame(
         @CoreFoundation.CGRect::new(0.0, 0.0, 290.0, 200.0),
       )
-      content.set_background_color(
-        Some(@UIKit.UIColor::secondary_system_background_color()),
-      )
       let base = make_base_node(
         id,
         kind,
