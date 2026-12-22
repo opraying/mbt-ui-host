@@ -1187,6 +1187,11 @@ fn AppKitSurface::set_prop_on_node(
           node.aria_selected = raw
           self.sync_node_accessibility(node)
         }
+      } else if ck == "aria-pressed" || ck == "aria_pressed" {
+        if node.aria_pressed != raw {
+          node.aria_pressed = raw
+          self.sync_node_accessibility(node)
+        }
       } else if ck == "input_wheel" {
         match @UiHostCore.WheelCapture::from_token(raw) {
           Some(w) => set_view_input_wheel(node.view, w)

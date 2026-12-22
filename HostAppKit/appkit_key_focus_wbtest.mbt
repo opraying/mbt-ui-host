@@ -31,6 +31,39 @@ test "Tab loop: drawn buttons are stops, a key list is one stop, its rows are no
 }
 
 ///|
+test "radio group: one Tab stop, the arrows wrap and skip what is disabled" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let group = surface.create_node(VStack)
+  surface.insert_before(0, group, None)
+  surface.nodes.get(group).unwrap().aria_role = "radiogroup"
+  let opts = Array::makei(4, i => {
+    let id = surface.create_node(RowButton)
+    surface.insert_before(group, id, None)
+    surface.set_handled_events(id, @HostDriverCore.HOST_HANDLES_PRESS)
+    let n = surface.nodes.get(id).unwrap()
+    n.aria_role = "radio"
+    n.aria_checked = if i == 2 { "true" } else { "false" }
+    id
+  })
+  surface.set_prop(opts[1], Disabled(true))
+  surface.commit()
+  // Buttons are stops only with the system's keyboard navigation on.
+  for i in [0, 2, 3] {
+    let v = surface.nodes.get(opts[i]).unwrap().view
+    ignore(v.set_can_become_key_view(Some(true)))
+  }
+  assert_eq(surface.roving_group(opts[0]), Some(group))
+  assert_eq(surface.group_stop(group), Some(opts[2]))
+  assert_eq(surface.group_target(opts[0], "ArrowDown"), Some(opts[2]))
+  assert_eq(surface.group_target(opts[3], "ArrowRight"), Some(opts[0]))
+  assert_eq(surface.group_target(opts[0], "ArrowLeft"), Some(opts[3]))
+  assert_eq(surface.group_target(opts[0], "End"), Some(opts[3]))
+  // Outside its container a radio is an ordinary button.
+  surface.nodes.get(group).unwrap().aria_role = ""
+  assert_eq(surface.roving_group(opts[0]), None)
+}
+
+///|
 test "an open popover's menu has the keyboard, unless its own field is focused" {
   let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
   let pop = surface.create_node(Popover)

@@ -178,6 +178,7 @@ priv struct AppKitNode {
   mut popover_prev_focused_node : Int32?
   mut secure_field : Bool
   mut multiline : Bool
+  mut aria_pressed : String
   mut hover_enabled : Bool
   mut tracked_states : UInt32
   mut hover_sub : @Objc2Runtime.Subscription?
@@ -599,6 +600,7 @@ fn make_base_node(
     popover_prev_focused_node: None,
     secure_field: false,
     multiline: false,
+    aria_pressed: "",
     hover_enabled: false,
     tracked_states: 0U,
     hover_sub: None,

@@ -421,7 +421,12 @@ fn AppKitSurface::sync_node_accessibility(
   } else if !is_native_control_kind(node.kind) {
     ax.set_accessibility_label(None)
   }
-  match node.aria_checked {
+  let on = if node.aria_checked.is_empty() {
+    node.aria_pressed
+  } else {
+    node.aria_checked
+  }
+  match on {
     "true" =>
       ax.set_accessibility_value(
         Some(@Foundation.NSNumber::number_with_int(1).as_nsobject()),

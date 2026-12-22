@@ -422,15 +422,21 @@ fn AppKitSurface::step_key_focus(
   let back = flags.contains(@AppKit.NSEventModifierFlags::shift())
   let n = ids.length()
   let mut i = if at < 0 && back { n } else { at }
+  // A radio group or tab list is one stop; Tab leaves it as a whole.
+  let from = if at < 0 { None } else { self.roving_group(ids[at]) }
   for _ in 0..<n {
     i = if back { (i - 1 + n) % n } else { (i + 1) % n }
+    if self.roving_group(ids[i]) is Some(g) &&
+      (from == Some(g) || self.group_stop(g) != Some(ids[i])) {
+      continue
+    }
     if self.nodes.get(ids[i]) is Some(node) &&
       focusable_view(node).can_become_key_view() &&
       focus_key_stop(node, win) {
       return true
     }
   }
-  trapped
+  trapped || from is Some(_)
 }
 
 ///|
@@ -535,7 +541,11 @@ fn AppKitSurface::bind_overlay_escape(
             self.route_overlay_return(ev) ||
             (
               !confirm &&
-              (self.route_button_arrow(ev) || self.route_list_key(ev))
+              (
+                self.route_group_key(ev) ||
+                self.route_button_arrow(ev) ||
+                self.route_list_key(ev)
+              )
             )
           ) {
           None
