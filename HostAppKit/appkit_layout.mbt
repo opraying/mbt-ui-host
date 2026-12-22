@@ -1005,7 +1005,7 @@ fn AppKitSurface::clear_pending_scroll_for(
     }
   }
   if !self.pending_reveals.is_empty() {
-    let keep : Array[(Int32, Double)] = []
+    let keep : Array[(Int32, Double?)] = []
     for entry in self.pending_reveals {
       if self.enclosing_scroll_id(entry.0) != Some(scroll_id) {
         keep.push(entry)
@@ -1019,12 +1019,32 @@ fn AppKitSurface::clear_pending_scroll_for(
 }
 
 ///|
+/// The offset nearest to `cur` that shows a row at `y` in a viewport of height
+/// `view`, with a little of its surroundings.
+fn nearest_scroll_y(
+  cur : Double,
+  view : Double,
+  y : Double,
+  height : Double,
+) -> Double {
+  let pad = 4.0
+  if y - pad < cur {
+    y - pad
+  } else if y + height + pad > cur + view {
+    (y + height + pad - view).min(y - pad)
+  } else {
+    cur
+  }
+}
+
+///|
 /// Scroll the nearest enclosing `Scroll` so `node_id` starts `margin` points
 /// below the top of the viewport (CSS `scrollIntoView()` + `scroll-margin-top`).
+/// Without a margin it scrolls only as far as it has to (`block: "nearest"`).
 fn AppKitSurface::reveal_node(
   self : AppKitSurface,
   node_id : Int32,
-  margin : Double,
+  margin : Double?,
 ) -> Bool {
   self.flush_deferred_frames()
   self.flush_batched_frames()
@@ -1039,8 +1059,22 @@ fn AppKitSurface::reveal_node(
         view=p.content_view,
       )
       let cur = clip.as_nsview().bounds().origin
-      self.set_scroll_offset_on_node(p, cur.x, r.origin.y - margin)
+      let y = match margin {
+        Some(m) => r.origin.y - m
+        None =>
+          nearest_scroll_y(
+            cur.y,
+            clip.as_nsview().bounds().size.height,
+            r.origin.y,
+            r.size.height,
+          )
+      }
+      self.set_scroll_offset_on_node(p, cur.x, y)
       return true
+    }
+    if p.kind == Popover {
+      // It floats in its own window: what is around its trigger stays put.
+      return false
     }
     if p.parent_id == pid {
       return false
@@ -1352,7 +1386,11 @@ fn AppKitSurface::run_host_effect(
     "scroll_into_view" =>
       match target {
         Some(id) => {
-          let margin = @UiHostCore.parse_double_wire(arg).unwrap_or(0.0)
+          if arg == "nearest" {
+            // Asked for once the update is laid out: nothing to repeat.
+            return self.reveal_node(id, None).to_string()
+          }
+          let margin = Some(@UiHostCore.parse_double_wire(arg).unwrap_or(0.0))
           // Now for an already laid-out target, and again after the flush in
           // flight (the same update may have changed the content above it).
           let ok = self.reveal_node(id, margin)

@@ -184,6 +184,24 @@ fn AppKitSurface::route_overlay_escape(self : AppKitSurface) -> Bool {
 }
 
 ///|
+/// Return in an open dialog where no control of its own has the keyboard: the
+/// dialog decides (its default button).
+fn AppKitSurface::route_overlay_return(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  let root = self.key_view_root()
+  if !(ev.key_code() is (36 | 76)) ||
+    root == 0 ||
+    (self.focused_node is Some(id) && self.node_within(id, root)) {
+    return false
+  }
+  guard self.overlay_escape_target() is Some(target) else { return false }
+  self.emit_event(target, KeyDown("Enter"))
+  true
+}
+
+///|
 fn responder_has_marked_text(responder : @AppKit.NSResponder) -> Bool {
   guard @AppKit.NSTextView::static_class() is Some(cls) else { return false }
   let obj = responder.as_object()
@@ -448,6 +466,7 @@ fn AppKitSurface::bind_overlay_escape(
           (
             self.route_field_arrow(ev) ||
             self.route_popup_key(ev) ||
+            self.route_overlay_return(ev) ||
             (
               !confirm &&
               (self.route_button_arrow(ev) || self.route_list_key(ev))

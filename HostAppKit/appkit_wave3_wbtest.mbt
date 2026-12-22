@@ -1563,7 +1563,7 @@ test "Wave3E P0-1: in_live_resize deferred child flushes on set_scroll_offset an
   session.end_batch()
   assert_true(fp_node.has_deferred_frame)
   assert_true(fc_node.has_deferred_frame)
-  assert_true(surface.reveal_node(fc_hid, 16.0))
+  assert_true(surface.reveal_node(fc_hid, Some(16.0)))
   assert_false(fp_node.has_deferred_frame)
   assert_false(fc_node.has_deferred_frame)
   assert_eq(fc_node.last_w, 170.0)

@@ -1398,3 +1398,50 @@ test "Wave5C [P2-1]: cross-node text_measure_hot preserves wrap_upper bracket fo
 
   surface.close()
 }
+
+///|
+test "reveal scrolls a row into view when it turns on" {
+  let win = make_vibrant_window(
+    title="Reveal",
+    width=320.0,
+    height=200.0,
+    chromeless=true,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  let reveal = fn(on : Bool) {
+    @UiHostCore.decode_host_prop("reveal", Bool(on)).unwrap()
+  }
+  session.begin_batch()
+  let sc = session.create_node(Scroll)
+  session.set_class(sc, "w-full max-h-[100px]")
+  let list = session.create_node(VStack)
+  session.set_class(list, "w-full flex-col")
+  session.insert_before(session.root_node().id, sc)
+  session.insert_before(sc, list)
+  let rows = Array::makei(10, fn(_) {
+    let row = session.create_node(RowButton)
+    session.set_class(row, "w-full h-[30px] shrink-0")
+    session.insert_before(list, row)
+    row
+  })
+  session.end_batch()
+  win.display_if_needed()
+  let offset = fn() {
+    surface.nodes.get(session.get_node(sc).unwrap().node).unwrap().clip_view
+    .unwrap()
+    .as_nsview()
+    .bounds().origin.y
+  }
+  session.begin_batch()
+  session.set_prop(rows[1], reveal(true))
+  session.end_batch()
+  assert_eq(offset(), 0.0)
+  session.begin_batch()
+  session.set_prop(rows[1], reveal(false))
+  session.set_prop(rows[5], reveal(true))
+  session.end_batch()
+  assert_eq(offset(), 84.0)
+  session.dispose()
+  surface.close()
+}

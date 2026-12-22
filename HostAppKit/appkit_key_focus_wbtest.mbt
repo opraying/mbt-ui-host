@@ -47,3 +47,13 @@ test "an open popover's menu has the keyboard, unless its own field is focused" 
   surface.focused_node = Some(field)
   assert_eq(surface.popup_key_list(), None)
 }
+
+///|
+test "revealing a row scrolls only as far as it has to" {
+  // Viewport of 100 at 50: a row in view stays, others come to the near edge.
+  assert_eq(nearest_scroll_y(50.0, 100.0, 80.0, 30.0), 50.0)
+  assert_eq(nearest_scroll_y(50.0, 100.0, 20.0, 30.0), 16.0)
+  assert_eq(nearest_scroll_y(50.0, 100.0, 140.0, 30.0), 74.0)
+  // Taller than the viewport: its start wins.
+  assert_eq(nearest_scroll_y(0.0, 100.0, 200.0, 300.0), 196.0)
+}

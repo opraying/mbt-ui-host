@@ -1289,7 +1289,7 @@ fn AppKitSurface::destroy_node_inner(
     }
   }
   if !self.pending_reveals.is_empty() {
-    let keep : Array[(Int32, Double)] = []
+    let keep : Array[(Int32, Double?)] = []
     for entry in self.pending_reveals {
       if entry.0 != node_id {
         keep.push(entry)

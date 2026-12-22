@@ -407,7 +407,7 @@ pub struct AppKitSurface {
   /// List the arrow keys act on (see `note_key_scope`).
   priv mut key_scope : Int32?
   priv pending_scrolls : Array[(Int32, Double, Double)]
-  priv pending_reveals : Array[(Int32, Double)]
+  priv pending_reveals : Array[(Int32, Double?)]
   priv mut dirty_overflow_nodes : Array[Int32]
   priv mut dirty_overflow_scratch : Array[Int32]
   priv deferred_frame_nodes : Array[Int32]
