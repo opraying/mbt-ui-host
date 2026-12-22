@@ -576,11 +576,25 @@ fn types_text(ev : @AppKit.NSEvent) -> Bool {
 }
 
 ///|
-/// A typed letter for the current list, when it looks rows up by them.
+/// A typed letter for what looks its rows up by them: the open menu, else a
+/// focused button (a closed select), else the current list.
 fn AppKitSurface::route_typed(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
 ) -> Bool {
+  if self.popup_key_list() is Some(menu) {
+    return self.nodes.get(menu) is Some(n) &&
+      n.type_select &&
+      self.route_popup_key(ev)
+  }
+  if self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(button) &&
+    button.kind is (RowButton | Button) &&
+    button.type_select &&
+    self.node_handles_key(id) {
+    self.emit_event(id, KeyDown(input_key_name(ev)))
+    return true
+  }
   guard self.key_scope is Some(id) &&
     self.nodes.get(id) is Some(list) &&
     list.type_select else {
@@ -652,7 +666,15 @@ fn AppKitSurface::bind_overlay_escape(
         _ => ()
       }
       if typed {
-        return if !(key_win.first_responder() is Some(r) && responder_copies(r)) &&
+        // Text goes on being typed under a list of suggestions, not under a
+        // context menu.
+        let menu_at_point = self.open_popovers.last() is Some(pop) &&
+          self.nodes.get(pop) is Some(n) &&
+          n.popover_at_x >= 0.0
+        return if (
+            menu_at_point ||
+            !(key_win.first_responder() is Some(r) && responder_copies(r))
+          ) &&
           self.route_typed(ev) {
           None
         } else {

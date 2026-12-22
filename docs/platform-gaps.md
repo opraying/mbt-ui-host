@@ -29,7 +29,7 @@ the browser itself.
 | `event_clicks` (`dblclick`) | yes | no | no | no | no | no | `dblclick` never comes: no fit-to-content on a column edge |
 | `wheel_enabled` prop (`wheel` without the rest of the input stream) | yes | no | no | no | no | no | A table with pinned columns cannot be scrolled sideways except by its scrollbar |
 | `contextmenu` (`HOST_HANDLES_CONTEXT_MENU`, menu key, Control-click) | yes | no (should be a long press) | no (should be a long press) | no | no | no | Row menus and context menus cannot be opened |
-| `type_select` prop (typed letters as `keydown` for the current list) | yes | no | no | no | no | ? | Typing does not find a row |
+| `type_select` prop (typed letters as `keydown` for the open menu, a focused closed select, the current list) | yes | no | no | no | no | ? | Typing does not find a row |
 | Page Up, Page Down for the current list | yes | ? | ? | ? | no | ? | The selection moves one row at a time |
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
