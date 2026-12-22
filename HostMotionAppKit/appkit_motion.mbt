@@ -557,6 +557,21 @@ pub fn AppKitMotion::motion_ops(
       }
       accepted
     },
+    animate_presence_exit=fn(node_id, effect, tr, done) {
+      let curve = curve_of_transition(tr)
+      if curve.is_instant() {
+        return false
+      }
+      let (w, h) = view_size_of(self.surface, node_id)
+      let changes = @HostMotionCommon.build_presence_changes(
+        w, h, effect, curve, false,
+      )
+      let accepted = self.backend.retire(node_id, changes, done)
+      if accepted {
+        self.retire_anims += 1
+      }
+      accepted
+    },
     presentation_frame=fn(node_id) {
       match self.backend.presentation_rect(node_id) {
         Some((x, y, w, h)) => Some(@Taffy.Rect::new(x~, y~, w~, h~))

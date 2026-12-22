@@ -817,12 +817,17 @@ fn AppKitSurface::set_prop_on_node(
       match node.popover {
         Some(pop) => {
           node.want_open = is_open
+          // After an exit the focus went back when it began.
+          let released = node.popover_leaving
+          node.popover_leaving = false
           if is_open {
             self.has_pending_popovers = true
           }
           if !is_open && pop.is_shown() {
             self.hide_popover(node)
-            self.restore_popover_focus(node)
+            if !released {
+              self.restore_popover_focus(node)
+            }
           }
         }
         None => ()

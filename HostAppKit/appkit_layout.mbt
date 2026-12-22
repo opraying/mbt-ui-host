@@ -650,6 +650,9 @@ fn AppKitSurface::set_frame(
 }
 
 ///|
+const REFRESH_ROW_HEIGHT : Double = 36.0
+
+///|
 fn AppKitSurface::apply_frame_now(
   self : AppKitSurface,
   node_id : Int32,
@@ -659,6 +662,15 @@ fn AppKitSurface::apply_frame_now(
   w : Double,
   h : Double,
 ) -> Unit {
+  // The row of a refresh indicator closes: it fades where it is. Before the
+  // first one it waits at the size it will have.
+  let h = if node.kind != RefreshControl || h > 0.0 {
+    h
+  } else if node.last_h > 0.0 {
+    node.last_h
+  } else {
+    REFRESH_ROW_HEIGHT
+  }
   let prev_w = node.last_w
   let prev_h = node.last_h
   let prev_x = node.last_x
@@ -926,9 +938,11 @@ fn AppKitSurface::set_scroll_offset_on_node(
 ) -> Unit {
   self.flush_deferred_frames()
   self.flush_batched_frames()
-  if node.kind != Scroll || node.user_scrolling {
+  if node.kind != Scroll {
     return
   }
+  // Also while the user scrolls: the session has sorted out the echoes, what
+  // gets here is meant. A list that jumps to its top must not stay behind.
   guard node.scroll_view is Some(sv) else { return }
   guard node.clip_view is Some(clip) else { return }
   // Clamp to the scrollable range like CSS `scrollTop` / `scrollLeft`: a caller
@@ -1074,6 +1088,7 @@ fn AppKitSurface::reveal_node(
       }
       if margin is Some(_) || y != cur.y {
         self.set_scroll_offset_on_node(p, cur.x, y)
+        self.note_scroll_report(p, cur.x, cur.y)
       }
       if margin is Some(_) {
         return true
@@ -1109,8 +1124,45 @@ fn AppKitSurface::flush_pending_scrolls(self : AppKitSurface) -> Unit {
   for entry in pending {
     let (node_id, x, y) = entry
     match self.nodes.get(node_id) {
-      Some(node) => self.set_scroll_offset_on_node(node, x, y)
+      Some(node) => {
+        self.set_scroll_offset_on_node(node, x, y)
+        self.note_scroll_report(node, x, y)
+      }
       None => ()
+    }
+  }
+}
+
+///|
+/// The app believes `node` is at (`x`, `y`). When it is not (the content ends
+/// before that, or it was scrolled to a row), tell it: what it draws depends on
+/// the offset, as on the web, where every scroll is reported.
+fn AppKitSurface::note_scroll_report(
+  self : AppKitSurface,
+  node : AppKitNode,
+  x : Double,
+  y : Double,
+) -> Unit {
+  guard node.clip_view is Some(clip) else { return }
+  let at = clip.as_nsview().bounds().origin
+  if (at.x - x).abs() >= 1.0 || (at.y - y).abs() >= 1.0 {
+    self.scroll_reports.push(node.id)
+    if !self.committing {
+      self.send_scroll_reports()
+    }
+  }
+}
+
+///|
+fn AppKitSurface::send_scroll_reports(self : AppKitSurface) -> Unit {
+  while !self.scroll_reports.is_empty() {
+    let ids = self.scroll_reports.copy()
+    self.scroll_reports.clear()
+    for id in ids {
+      if self.nodes.get(id) is Some(n) && n.clip_view is Some(clip) {
+        let at = clip.as_nsview().bounds().origin
+        self.emit_event(id, Scroll(at.x, at.y))
+      }
     }
   }
 }

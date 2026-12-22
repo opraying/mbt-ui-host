@@ -434,6 +434,9 @@ pub struct AppKitSurface {
   priv mut batch_frame_len : Int32
   priv mut flushing_batched_frames : Bool
   priv mut has_pending_popovers : Bool
+  priv mut committing : Bool
+  /// Scrolls that are not where the app put them.
+  priv scroll_reports : Array[Int32]
   /// Popover nodes on screen, innermost last.
   priv open_popovers : Array[Int32]
   priv mut closed : Bool
@@ -760,6 +763,8 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    committing: false,
+    scroll_reports: [],
     open_popovers: [],
     closed: false,
   }
@@ -856,6 +861,8 @@ pub fn AppKitSurface::new_headless(
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    committing: false,
+    scroll_reports: [],
     open_popovers: [],
     closed: false,
   }
@@ -1878,6 +1885,7 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
       None => self.flush_deferred_frames()
     }
   }
+  self.committing = true
   @QuartzCore.CATransaction::without_actions(fn() {
     self.flush_batched_frames()
     flush_pending_label_syncs()
@@ -1903,6 +1911,8 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     }
     self.layout_frame_pass_id += 1
   })
+  self.committing = false
+  self.send_scroll_reports()
 }
 
 ///|
