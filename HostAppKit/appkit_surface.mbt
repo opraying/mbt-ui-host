@@ -177,6 +177,7 @@ priv struct AppKitNode {
   mut popover_prev_responder : @AppKit.NSResponder?
   mut popover_prev_focused_node : Int32?
   mut secure_field : Bool
+  mut multiline : Bool
   mut hover_enabled : Bool
   mut tracked_states : UInt32
   mut hover_sub : @Objc2Runtime.Subscription?
@@ -597,6 +598,7 @@ fn make_base_node(
     popover_prev_responder: None,
     popover_prev_focused_node: None,
     secure_field: false,
+    multiline: false,
     hover_enabled: false,
     tracked_states: 0U,
     hover_sub: None,

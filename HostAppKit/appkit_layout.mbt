@@ -245,11 +245,12 @@ fn measure_leaf_node(
           let sz = tf
             .as_nscontrol()
             .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
-          let min_w = match avail_w {
-            Some(v) => 120.0.min(v)
-            None => 120.0
+          // Not from the text: a field must not grow while it is typed in.
+          let natural = (placeholder_width(node, tf) + pad_w).max(160.0)
+          let w = match avail_w {
+            Some(v) => natural.min(v)
+            None => natural
           }
-          let w = (sz.width.ceil() + pad_w).max(min_w)
           let h = (sz.height.ceil() + pad_h).max(22.0)
           (w, h)
         }

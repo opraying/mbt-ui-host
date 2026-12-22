@@ -210,6 +210,21 @@ fn responder_has_marked_text(responder : @AppKit.NSResponder) -> Bool {
 }
 
 ///|
+/// Return in a text area. A field editor would take it as the end of the edit
+/// and select everything, so the next letter replaced the whole text.
+fn AppKitSurface::insert_field_newline(self : AppKitSurface) -> Bool {
+  guard self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    node.multiline &&
+    node.field is Some(tf) &&
+    tf.as_nscontrol().current_editor() is Some(editor) else {
+    return false
+  }
+  @AppKit.NSStandardKeyBindingResponding::from_object(editor.as_object()).insert_newline_ignoring_field_editor()
+  true
+}
+
+///|
 /// Up / Down in a focused single-line input that listens for keys (a search box
 /// over a list). The field editor would only jump the caret with them and never
 /// reports them. Returns `true` when delivered.
@@ -352,6 +367,19 @@ fn AppKitSurface::drop_focus_for_press(
 }
 
 ///|
+fn focus_key_stop(node : AppKitNode, win : @AppKit.NSWindow) -> Bool {
+  guard win.make_first_responder(Some(focusable_responder(node))) else {
+    return false
+  }
+  // A field selects its text when it gets the focus. In a text area that is one
+  // key away from losing it: put the caret at the end instead.
+  if node.multiline && node.field is Some(tf) {
+    tf.set_selection_range(tf.text().length(), 0)
+  }
+  true
+}
+
+///|
 /// Tab / Shift+Tab along the loop. AppKit's own walk starts from wherever the
 /// window last was, so it can leave an open dialog and skip the first stop.
 /// Returns `false` for keys that are not ours: a text editor or a web view
@@ -398,7 +426,7 @@ fn AppKitSurface::step_key_focus(
     i = if back { (i - 1 + n) % n } else { (i + 1) % n }
     if self.nodes.get(ids[i]) is Some(node) &&
       focusable_view(node).can_become_key_view() &&
-      win.make_first_responder(Some(focusable_responder(node))) {
+      focus_key_stop(node, win) {
       return true
     }
   }
@@ -486,10 +514,24 @@ fn AppKitSurface::bind_overlay_escape(
       }
       if code != 53 {
         let confirm = code is (36 | 76 | 49)
-        return if !has_shortcut_modifier(ev) &&
+        let plain = !has_shortcut_modifier(ev)
+        if plain && (self.route_field_arrow(ev) || self.route_popup_key(ev)) {
+          return None
+        }
+        // Shift+Return as well: many type it out of habit.
+        let newline = code is (36 | 76) &&
+          !ev
+          .modifier_flags()
+          .intersects(
+            @AppKit.NSEventModifierFlags::command() |
+            @AppKit.NSEventModifierFlags::option() |
+            @AppKit.NSEventModifierFlags::control(),
+          )
+        if newline && self.insert_field_newline() {
+          return None
+        }
+        return if plain &&
           (
-            self.route_field_arrow(ev) ||
-            self.route_popup_key(ev) ||
             self.route_overlay_return(ev) ||
             (
               !confirm &&

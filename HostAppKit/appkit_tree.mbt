@@ -1622,6 +1622,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.text_line_height = 0.0
   node.text_letter_spacing = 0.0
   node.text_max_lines = 0
+  set_field_multiline(node, false)
   node.text_decoration = 0
   node.text_transform = 0
   node.text_shadows = []

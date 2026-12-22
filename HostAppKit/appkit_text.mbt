@@ -1117,6 +1117,33 @@ fn measure_label_text(
 }
 
 ///|
+let placeholder_ruler : Ref[@AppKit.NSTextField?] = Ref(None)
+
+///|
+/// Width of the placeholder in the field's font, also while the field has text.
+fn placeholder_width(node : AppKitNode, tf : @AppKit.NSTextField) -> Double {
+  if node.placeholder_text.is_empty() {
+    return 0.0
+  }
+  let ruler = match placeholder_ruler.val {
+    Some(r) => r
+    None => {
+      let r = @AppKit.NSTextField::text_field_with_string("")
+      r.set_bezeled(false)
+      r.set_bordered(false)
+      placeholder_ruler.val = Some(r)
+      r
+    }
+  }
+  let ctl = ruler.as_nscontrol()
+  ctl.set_font(tf.as_nscontrol().font())
+  ruler.set_placeholder_string(
+    Some(@Foundation.NSString::of(node.placeholder_text)),
+  )
+  ctl.size_that_fits(@CoreFoundation.CGSize::new(10000.0, 10000.0)).width.ceil()
+}
+
+///|
 /// Apply the Tailwind `placeholder:` colour (or a 50% tint of the field's own text
 /// colour for class-styled inputs) so placeholders stay legible on design-system
 /// surfaces instead of following the window's system appearance.

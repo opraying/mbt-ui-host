@@ -119,6 +119,29 @@ fn AppKitSurface::restore_popover_focus(
 }
 
 ///|
+/// A text area: the text wraps, and Return starts a new line
+/// (`insert_field_newline`) instead of ending the edit.
+fn set_field_multiline(node : AppKitNode, on : Bool) -> Unit {
+  guard node.kind == TextField && node.multiline != on && node.field is Some(tf) else {
+    return
+  }
+  node.multiline = on
+  let ctl = tf.as_nscontrol()
+  if ctl.cell() is Some(cell) {
+    cell.set_uses_single_line_mode(!on)
+    cell.set_wraps(on)
+    cell.set_scrollable(!on)
+  }
+  ctl.set_line_break_mode(
+    if on {
+      @AppKit.NSLineBreakMode::by_word_wrapping()
+    } else {
+      @AppKit.NSLineBreakMode::by_clipping()
+    },
+  )
+}
+
+///|
 fn AppKitSurface::swap_text_field_secure(
   self : AppKitSurface,
   node : AppKitNode,
@@ -1179,6 +1202,8 @@ fn AppKitSurface::set_prop_on_node(
     CustomProp(ck, Bool(b)) =>
       if ck == "__window_drag" {
         set_view_window_drag(node.view, b)
+      } else if ck == "__multiline" {
+        set_field_multiline(node, b)
       } else if ck == "__secure" {
         self.swap_text_field_secure(node, b)
       } else if ck == "input_enabled" {
