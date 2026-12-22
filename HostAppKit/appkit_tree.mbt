@@ -1301,6 +1301,7 @@ fn AppKitSurface::destroy_node_inner(
     }
   }
   node.label_dirty = false
+  node.label_unplaced = false
   node.label_attr = None
   clear_label_measures(node)
   node.listener = None
@@ -1638,6 +1639,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.label_align = @AppKit.NSTextAlignment::left()
   node.label_attr = None
   node.label_dirty = false
+  node.label_unplaced = false
   clear_label_measures(node)
   node.text_raw_baseline = None
   node.rich_runs.clear()

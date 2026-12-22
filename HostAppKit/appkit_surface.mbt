@@ -210,6 +210,9 @@ priv struct AppKitNode {
   mut label_align : @AppKit.NSTextAlignment
   mut label_attr : @Foundation.NSAttributedString?
   mut label_dirty : Bool
+  /// `label_attr` was rebuilt (a measurement does that too) and the view still
+  /// draws the one before it.
+  mut label_unplaced : Bool
   /// Memoized `(constraint, width, height)` measurements of `label_attr`.
   label_measures : Array[(Double, Double, Double)]
   mut unwrapped_w : Double
@@ -624,6 +627,7 @@ fn make_base_node(
     label_align: @AppKit.NSTextAlignment::left(),
     label_attr: None,
     label_dirty: false,
+    label_unplaced: false,
     label_measures: [],
     unwrapped_w: -1.0,
     unwrapped_h: -1.0,

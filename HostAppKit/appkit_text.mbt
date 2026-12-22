@@ -350,9 +350,8 @@ fn flush_pending_label_syncs() -> Unit {
   let pending = pending_label_syncs.copy()
   pending_label_syncs.clear()
   for node in pending {
-    if node.label_dirty {
-      node.label_dirty = false
-      rebuild_label_text(node)
+    if node.label_dirty || node.label_unplaced {
+      flush_label_text(node)
       if node.last_w > 0.0 || node.last_h > 0.0 {
         layout_text_child(node, node.last_w, node.last_h)
       }
@@ -614,7 +613,10 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
       ctl.set_attributed_string_value(attributed)
       node.label_attr = None
     }
-    None => node.label_attr = Some(attributed)
+    None => {
+      node.label_attr = Some(attributed)
+      node.label_unplaced = true
+    }
   }
 }
 
@@ -656,6 +658,7 @@ fn upgrade_label_to_field(node : AppKitNode) -> Unit {
 /// for wrapping text, a vertically centred line box for single-line text.
 fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
   flush_label_text(node)
+  node.label_unplaced = false
   let pad = node.insets
   let inner_w = (w - pad.left - pad.right).max(0.0)
   let inner_h = (h - pad.top - pad.bottom).max(0.0)
