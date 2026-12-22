@@ -171,6 +171,7 @@ pub fn AppKitSurface::set_motion_ops(Self, @HostDriverCore.HostMotionOps[Int32]?
 pub fn AppKitSurface::set_num_testid(Self, String, Double) -> Bool
 pub fn AppKitSurface::set_share_handler(Self, ((String) -> Bool)?) -> Unit
 pub fn AppKitSurface::set_viewport_size(Self, Double, Double) -> Unit
+pub fn AppKitSurface::size_of(Self, Int32) -> (Double, Double)?
 pub fn AppKitSurface::snapshot_json(Self) -> @json.Json
 pub fn AppKitSurface::start_frame_loop(Self, (Double) -> Unit) -> () -> Unit
 pub fn AppKitSurface::surface_view_of(Self, Int32) -> @AppKit.NSView?

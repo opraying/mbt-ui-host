@@ -902,6 +902,15 @@ pub fn AppKitSurface::root_nsview(self : AppKitSurface) -> @AppKit.NSView {
 }
 
 ///|
+/// The size the layout gave a node. Its view has it only once the pass is over.
+pub fn AppKitSurface::size_of(
+  self : AppKitSurface,
+  node_id : Int32,
+) -> (Double, Double)? {
+  self.nodes.get(node_id).map(fn(n) { (n.last_w, n.last_h) })
+}
+
+///|
 /// Return the surface target `NSView` (where background, corner radius, and border
 /// visuals are applied) for `node_id`, if it exists.
 pub fn AppKitSurface::surface_view_of(

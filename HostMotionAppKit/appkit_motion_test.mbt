@@ -129,3 +129,38 @@ test "Wave5C [P1-3]: direct motion.backend.apply stays tracked by presentation_f
   assert_true(layer.animation_keys() is None)
   session.dispose()
 }
+
+///|
+test "a spinning view turns around its middle from the first frame on" {
+  let surface = @HostAppKit.AppKitSurface::new_headless(
+    width=320.0,
+    height=200.0,
+  )
+  ignore(@HostMotionAppKit.AppKitMotion::attach(surface))
+  let session = @UiHost.UiHostSession::new(
+    surface.host_ops(),
+    window_key=surface.window_key(),
+  )
+  session.begin_batch()
+  let ring = session.create_node(VStack)
+  session.set_class(ring, "w-[20px] h-[20px] animate-spin")
+  session.insert_before(session.root_id(), ring)
+  session.end_batch()
+  session.flush()
+  let layer = surface
+    .view_of(session.host_node_of(ring).unwrap())
+    .unwrap()
+    .layer()
+    .unwrap()
+  let turn = layer.animation_for_key("tw.animate").unwrap()
+  // The corner of the layer is its anchor: a plain rotation would turn around
+  // that.
+  assert_eq(layer.anchor_point().x, 0.0)
+  let path = @QuartzCore.CAPropertyAnimation::from_object(turn.as_object())
+    .key_path()
+    .unwrap()
+    .to_string()
+  assert_eq(path, "transform")
+  session.dispose()
+  surface.close()
+}

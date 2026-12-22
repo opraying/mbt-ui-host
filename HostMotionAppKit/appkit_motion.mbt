@@ -74,13 +74,8 @@ fn view_size_of(
   surface : @HostAppKit.AppKitSurface,
   node_id : Int32,
 ) -> (Double, Double) {
-  match surface.view_of(node_id) {
-    Some(v) => {
-      let b = v.bounds()
-      (b.size.width, b.size.height)
-    }
-    None => (0.0, 0.0)
-  }
+  // Not the bounds of the view: frames reach it at the end of the pass.
+  surface.size_of(node_id).unwrap_or((0.0, 0.0))
 }
 
 ///|
@@ -185,6 +180,7 @@ fn ca_linear_timing() -> @QuartzCore.CAMediaTimingFunction {
 ///|
 fn apply_tailwind_keyframe_to_layer(
   layer : @QuartzCore.CALayer,
+  size : (Double, Double),
   kind : @HostMotionCommon.TailwindKeyframeKind?,
   clock_origin : Double?,
 ) -> Unit {
@@ -193,10 +189,10 @@ fn apply_tailwind_keyframe_to_layer(
     layer.remove_animation_for_key(anim_key)
     return
   }
-  let bounds = layer.bounds()
+  let (width, height) = size
   let ap = layer.anchor_point()
-  let cx = bounds.size.width * (0.5 - ap.x)
-  let cy = bounds.size.height * (0.5 - ap.y)
+  let cx = width * (0.5 - ap.x)
+  let cy = height * (0.5 - ap.y)
   let ca_anim : @QuartzCore.CAAnimation = match k {
     Spin =>
       if cx != 0.0 || cy != 0.0 {
@@ -281,7 +277,7 @@ fn apply_tailwind_keyframe_to_layer(
       ca
     }
     Bounce => {
-      let h = layer.bounds().size.height
+      let h = height
       let amp = if h > 0.0 { -0.25 * h } else { -6.0 }
       let kf = @QuartzCore.CAKeyframeAnimation::animation_with_key_path(
         Some(ca_ns("transform.translation.y")),
@@ -621,7 +617,12 @@ pub fn AppKitMotion::motion_ops(
         return
       }
       self.active_keyframe_nodes[node_id] = true
-      apply_tailwind_keyframe_to_layer(layer, kind, self.mirror_clock_origin)
+      apply_tailwind_keyframe_to_layer(
+        layer,
+        view_size_of(self.surface, node_id),
+        kind,
+        self.mirror_clock_origin,
+      )
     },
   )
 }
