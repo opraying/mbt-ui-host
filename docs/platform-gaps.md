@@ -120,3 +120,21 @@ the browser itself.
 compiler will not point these out. The portable side (names, payloads, bubbling)
 is in `opraying/ui-runtime`, `UiNativeReconciler`; its tests drive the mock host
 and show what a host must report.
+
+## System events (`mbt-caps` / `mbt-caps-native`)
+
+What an app hears back from the system. macOS (`CapsMacos`) has all of it.
+
+| Event | API | Missing on |
+| --- | --- | --- |
+| Global shortcut pressed | `hotkey_register(on_trigger=)` | platforms without a `HotkeyDriver` (web, iOS, Android) |
+| Menu bar / tray item chosen, with the new checked state | `tray_create(on_event=)` | platforms without a `TrayDriver` |
+| Notification clicked, action chosen, dismissed, refused | `notification_on_event` | Windows, Linux, web, iOS, Android: `NotificationDriver::on_event` keeps its default and reports nothing |
+| Secondary window closed by the user | `on_secondary_window_closed` | Windows, Linux: `WindowManagerDriver::on_window_closed` keeps its default; there the id also stays taken |
+
+macOS details other drivers should match: `notification_show` fails without an
+app bundle, asks for permission the first time, and reports a refusal as
+`Failed`; `silent` leaves the sound out; menus show submenus as submenus and
+accelerators as key equivalents. The dock menu (`set_dock_menu`) is built but
+not handed to the Dock yet, on macOS either. Secondary windows have no way to
+hold a view tree: they open empty.
