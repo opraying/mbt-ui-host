@@ -368,6 +368,59 @@ fn dispatch_container_press_mouse(
 }
 
 ///|
+/// The view that has the mouse button. AppKit gives a drag to the view it began
+/// in, but forgets it once that view leaves its superview, also when it is only
+/// put at another place among its siblings: `detached` says that happened.
+priv struct MousePress {
+  mut view : @AppKit.NSView?
+  mut detached : Bool
+}
+
+///|
+let mouse_press : MousePress = { view: None, detached: false, }
+
+///|
+/// Call before `view` leaves its superview.
+fn note_view_detached(view : @AppKit.NSView) -> Unit {
+  if mouse_press.view is Some(pressed) && pressed.is_descendant_of(view) {
+    mouse_press.detached = true
+  }
+}
+
+///|
+/// Give a drag or release that AppKit has no view for any more to the pressed
+/// view. `true` when it was.
+fn forward_detached_drag(ev : @AppKit.NSEvent) -> Bool {
+  guard mouse_press.detached && mouse_press.view is Some(view) else {
+    return false
+  }
+  let up = ev.type_() == @AppKit.NSEventType::left_mouse_up()
+  let phase = if up { 2 } else { 1 }
+  if up {
+    mouse_press.view = None
+    mouse_press.detached = false
+  }
+  dispatch_view_input_mouse(view, ev, phase)
+  if !dispatch_interactive_mouse(view, ev, phase) {
+    ignore(dispatch_container_pan_mouse(view, ev, phase))
+    ignore(dispatch_container_press_mouse(view, ev, phase))
+  }
+  true
+}
+
+///|
+/// Escape while the button is down takes the press or drag back. `false` when
+/// there is none.
+fn cancel_press_with_key() -> Bool {
+  if active_interactive_press_count.val <= 0 &&
+    active_pan_container_count.val <= 0 {
+    return false
+  }
+  cancel_all_interactive_presses()
+  true
+}
+
+///|
 fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
   if active_interactive_press_count.val == 0 {
     return
@@ -492,6 +545,8 @@ fn dispatch_interactive_mouse(
       st.origin_local_x = pt.x
       st.origin_local_y = pt.y
       st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
+      mouse_press.view = Some(view)
+      mouse_press.detached = false
       (st.handler)(PressIn)
       apply_active_drag_cursor(view)
       (st.handler)(PointerDown(pt.x, pt.y, t))
@@ -535,6 +590,8 @@ fn dispatch_interactive_mouse(
       } else {
         view.convert_layer_point_from_view(win_pt)
       }
+      mouse_press.view = None
+      mouse_press.detached = false
       let was_active = st.active
       let was_in = st.inside_press_rect
       let was_cancelled = st.cancelled
@@ -592,6 +649,8 @@ fn dispatch_container_pan_mouse(
       st.origin_local_x = pt.x
       st.origin_local_y = pt.y
       st.y_sign = if view.is_flipped() { -1.0 } else { 1.0 }
+      mouse_press.view = Some(view)
+      mouse_press.detached = false
       apply_active_drag_cursor(view)
       (st.handler)(PointerDown(pt.x, pt.y, t))
     }
@@ -615,6 +674,8 @@ fn dispatch_container_pan_mouse(
         st.origin_local_y + st.y_sign * (win_pt.y - st.origin_win_y),
       )
       st.active = false
+      mouse_press.view = None
+      mouse_press.detached = false
       if active_pan_container_count.val > 0 {
         active_pan_container_count.val -= 1
       }

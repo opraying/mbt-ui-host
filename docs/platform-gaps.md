@@ -33,6 +33,8 @@ the browser itself.
 | Page Up, Page Down for the current list | yes | ? | ? | ? | no | ? | The selection moves one row at a time |
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
+| Escape during a drag (`PointerCancel`, so `pan_cancel`) | yes | n/a | n/a | no | no | no | A drag can only be taken back where the component handles the key itself |
+| A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
 
 ## Effects and scrolling
@@ -42,6 +44,7 @@ the browser itself.
 | `scroll_into_view` effect (the `reveal` prop) | yes | no | no | no | no | no | The row chosen with the keyboard leaves the visible part |
 | `native_focus` effect | yes | yes | yes | yes | no | yes | Dialogs and popovers do not focus their first field |
 | Focusing a field in a popover moves the keyboard to the popover's window | yes | ? | ? | ? | no | n/a | The field looks focused and gets no keys |
+| `pan_scrolls` prop (a drag scrolls at the edge; in `opraying/ui-runtime`, needs `schedule_frame` and `set_scroll_offset`) | yes | ? | ? | ? | ? | ? | Only what is in view can be reached by a drag |
 | Programmatic scroll while the user is scrolling | yes | no (dropped) | ? | ? | ? | ? | Content jumps or stays where it was |
 
 ## Overlays

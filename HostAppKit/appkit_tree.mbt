@@ -828,6 +828,7 @@ fn AppKitSurface::detach_node_inner(
     !node.logical_children.is_empty() {
     self.key_view_loop_dirty = true
   }
+  note_view_detached(node.view)
   node.view.remove_from_superview()
   self.release_subtree_layer_contents(node)
 }

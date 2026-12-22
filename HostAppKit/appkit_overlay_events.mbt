@@ -624,6 +624,19 @@ fn AppKitSurface::bind_overlay_escape(
 ) -> Unit {
   let win_addr = window.as_object().raw_ptr().addr()
   self.add_window_sub(
+    @AppKit.NSEvent::on_local_events(
+      @AppKit.NSEventMask::left_mouse_dragged() |
+      @AppKit.NSEventMask::left_mouse_up(),
+      fn(ev) {
+        if !self.closed && forward_detached_drag(ev) {
+          None
+        } else {
+          Some(ev)
+        }
+      },
+    ),
+  )
+  self.add_window_sub(
     @AppKit.NSEvent::on_local_events(@AppKit.NSEventMask::key_down(), fn(ev) {
       let code = ev.key_code()
       if self.closed {
@@ -742,7 +755,7 @@ fn AppKitSurface::bind_overlay_escape(
           Some(ev)
         }
       }
-      if self.dismiss_top_popover() {
+      if cancel_press_with_key() || self.dismiss_top_popover() {
         return None
       }
       if self.top_layer_ids.is_empty() {
