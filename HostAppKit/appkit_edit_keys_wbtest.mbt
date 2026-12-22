@@ -56,3 +56,29 @@ test "Return goes to the current list unless something in it is focused" {
   surface.focused_node = Some(row)
   assert_false(surface.route_list_return(enter))
 }
+
+///|
+test "a value set under the caret leaves the caret behind it" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let field = surface.create_node(TextField)
+  surface.insert_before(0, field, None)
+  surface.set_frame(field, 10.0, 10.0, 200.0, 24.0)
+  surface.commit()
+  let window = @AppKit.NSWindow::alloc().init_with_content_rect(
+    @CoreFoundation.CGRect::new(0.0, 0.0, 400.0, 300.0),
+    style_mask=@AppKit.NSWindowStyleMask::titled(),
+    backing=@AppKit.NSBackingStoreBuffered,
+    defer_=true,
+  )
+  window.set_released_when_closed(false)
+  window.set_content_view(Some(surface.root_view))
+  surface.set_prop(field, Value("25"))
+  let tf = surface.nodes.get(field).unwrap().field.unwrap()
+  ignore(window.make_first_responder(Some(tf.as_nsview().as_nsresponder())))
+  surface.set_prop(field, Value("130"))
+  assert_eq(tf.selection_range(), Some((3, 0)))
+  // The same text again moves nothing.
+  tf.set_selection_range(1, 1)
+  surface.set_prop(field, Value("130"))
+  assert_eq(tf.selection_range(), Some((1, 1)))
+}

@@ -641,9 +641,15 @@ fn AppKitSurface::set_prop_on_node(
     Value(v) =>
       match node.field {
         Some(tf) if node.kind == TextField || node.kind == SearchField => {
+          let changed = tf.text() != v
           node.applying.val = true
           if tf.set_text_unless_composing(v) {
             node.last_text_value = v
+            // New text under the caret: go on behind it, as in a browser,
+            // where AppKit goes to its start.
+            if changed && tf.as_nsview().is_first_responder_or_field_editor() {
+              tf.set_selection_range(v.length(), 0)
+            }
           }
           node.applying.val = false
         }
