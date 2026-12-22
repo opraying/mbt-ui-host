@@ -200,9 +200,12 @@ fn AppKitSurface::place_popover(
   let w = node.popover_width.max(1.0)
   let h = node.popover_height.max(1.0)
   let view = self.popover_anchor(node)
-  let anchor = parent.convert_rect_to_screen(
-    view.convert_rect_to_view(view.bounds()),
-  )
+  let from = if node.popover_at_x >= 0.0 && node.popover_at_y >= 0.0 {
+    @CoreFoundation.CGRect::new(node.popover_at_x, node.popover_at_y, 0.0, 0.0)
+  } else {
+    view.bounds()
+  }
+  let anchor = parent.convert_rect_to_screen(view.convert_rect_to_view(from))
   let area = match parent.screen() {
     Some(s) => s.visible_frame()
     None => parent.frame()
@@ -503,12 +506,10 @@ fn AppKitSurface::dismiss_top_popover(self : AppKitSurface) -> Bool {
 }
 
 ///|
-/// The text input under a mouse-down, when it listens for presses. A field takes
-/// its clicks for itself and never reports them.
-fn AppKitSurface::pressed_input(
+fn AppKitSurface::view_under(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
-) -> Int32? {
+) -> @AppKit.NSView? {
   guard !self.closed &&
     ev.window() is Some(win) &&
     win.content_view() is Some(top) else {
@@ -518,7 +519,54 @@ fn AppKitSurface::pressed_input(
     Some(sv) => sv.convert_point_from_view(ev.location_in_window())
     None => ev.location_in_window()
   }
-  guard top.hit_test(at) is Some(hit) else { return None }
+  top.hit_test(at)
+}
+
+///|
+/// A secondary click (right button, or Control and the left one) goes to the
+/// innermost node under it that listens for `contextmenu`. An input keeps its
+/// own menu unless it listens itself. Returns `true` when delivered.
+fn AppKitSurface::route_context_menu(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  let secondary = ev.type_() == @AppKit.NSEventType::right_mouse_down() ||
+    (
+      ev.type_() == @AppKit.NSEventType::left_mouse_down() &&
+      ev.modifier_flags().contains(@AppKit.NSEventModifierFlags::control())
+    )
+  guard secondary && self.view_under(ev) is Some(hit) else { return false }
+  let mut found : AppKitNode? = None
+  self.nodes.each(fn(_, n) {
+    let listens = (n.handled_events & @HostDriverCore.HOST_HANDLES_CONTEXT_MENU) !=
+      0U
+    if (listens || n.kind is (TextField | SearchField)) &&
+      hit.is_descendant_of(n.view) &&
+      (found is None || (found is Some(f) && n.view.is_descendant_of(f.view))) {
+      found = Some(n)
+    }
+  })
+  guard found is Some(n) &&
+    !n.disabled &&
+    (n.handled_events & @HostDriverCore.HOST_HANDLES_CONTEXT_MENU) != 0U else {
+    return false
+  }
+  let p = n.view.convert_point_from_view(ev.location_in_window())
+  self.emit_event(
+    n.id,
+    Custom("contextmenu", [Num(p.x.max(0.0)), Num(p.y.max(0.0))]),
+  )
+  true
+}
+
+///|
+/// The text input under a mouse-down, when it listens for presses. A field takes
+/// its clicks for itself and never reports them.
+fn AppKitSurface::pressed_input(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Int32? {
+  guard self.view_under(ev) is Some(hit) else { return None }
   let mut found : Int32? = None
   self.nodes.each(fn(id, n) {
     if n.kind is (TextField | SearchField) &&
@@ -577,6 +625,9 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
         self.dismiss_popover(id)
       }
       self.drop_focus_for_press(ev)
+      if self.route_context_menu(ev) {
+        return None
+      }
       if ev.type_() == @AppKit.NSEventType::left_mouse_down() &&
         self.pressed_input(ev) is Some(id) {
         self.emit_event(id, Press)

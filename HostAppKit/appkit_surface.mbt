@@ -55,6 +55,9 @@ priv struct AppKitNode {
   mut popover_placement : @TaffyVirtual.OverlaySide
   mut popover_offset : Double
   mut popover_hint : Bool
+  /// Where on the anchor it opens; negative = beside the anchor.
+  mut popover_at_x : Double
+  mut popover_at_y : Double
   /// The session is playing the exit and destroys the node when it ends.
   mut popover_leaving : Bool
   mut want_open : Bool
@@ -486,6 +489,8 @@ fn make_base_node(
     popover_placement: OverlayBottom,
     popover_offset: 4.0,
     popover_hint: false,
+    popover_at_x: -1.0,
+    popover_at_y: -1.0,
     popover_leaving: false,
     want_open: false,
     items: [],

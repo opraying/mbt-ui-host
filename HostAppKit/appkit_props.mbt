@@ -447,6 +447,10 @@ fn AppKitSurface::set_prop_on_node(
       }
     CustomProp("offset", Num(n)) if node.kind == Popover =>
       node.popover_offset = n
+    CustomProp("anchor_x", Num(n)) if node.kind == Popover =>
+      node.popover_at_x = n
+    CustomProp("anchor_y", Num(n)) if node.kind == Popover =>
+      node.popover_at_y = n
     CustomProp("hint", Bool(b)) if node.kind == Popover => node.popover_hint = b
     CustomProp("closing", Bool(true)) if node.kind == Popover => {
       node.popover_leaving = true
