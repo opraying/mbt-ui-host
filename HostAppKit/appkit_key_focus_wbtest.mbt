@@ -22,6 +22,10 @@ test "Tab loop: drawn buttons are stops, a key list is one stop, its rows are no
   assert_eq(surface.key_view_loop_members, [button, handle, list])
   assert_true(surface.nodes.get(list).unwrap().view.can_become_key_view())
   assert_false(surface.nodes.get(row).unwrap().key_focus)
+  // Focus on the list shows its selected row.
+  assert_eq(surface.selected_row(list), None)
+  surface.nodes.get(row).unwrap().aria_selected = "true"
+  assert_eq(surface.selected_row(list), Some(row))
   // A press on a row aims the arrow keys at its list.
   surface.note_key_scope(row)
   assert_eq(surface.key_scope, Some(list))

@@ -540,8 +540,29 @@ fn AppKitSurface::key_focus_changed(
         @AppKit.NSFocusRingType::default()
       },
     )
-    ignore(self.reveal_node(id, None))
+    // Of a list, the row the arrows start from matters, not its outer edge.
+    let target = if self.is_key_list(id, node) {
+      self.selected_row(id).unwrap_or(id)
+    } else {
+      id
+    }
+    ignore(self.reveal_node(target, None))
   }
+}
+
+///|
+fn AppKitSurface::selected_row(self : AppKitSurface, list_id : Int32) -> Int32? {
+  let stack = [list_id]
+  while stack.pop() is Some(id) {
+    guard self.nodes.get(id) is Some(n) else { continue }
+    if n.aria_selected == "true" && !n.is_hidden {
+      return Some(id)
+    }
+    for i = n.children.length() - 1; i >= 0; i = i - 1 {
+      stack.push(n.children[i])
+    }
+  }
+  None
 }
 
 ///|
