@@ -1,0 +1,83 @@
+# Platform gaps
+
+What `HostAppKit` does for the retained session and the other hosts do not yet.
+macOS comes first, so new behaviour usually lands there alone; this file is the
+list to work through when another platform gets its turn.
+
+**Rule:** a change that gives one host a new `HostOps` entry, prop, effect or
+event adds or updates a row here in the same commit. A row goes away when every
+host has it.
+
+How to read a cell:
+
+- **yes**: implemented.
+- **no**: the code has nothing for it. The *Without it* column says what the
+  user sees.
+- **?**: there is code, but nobody has compared the behaviour with AppKit.
+- **n/a**: the platform has no such thing.
+
+Read from the source on 2026-12-22, not from running apps on those platforms.
+`HostDom` is the host for a retained session in a browser; apps built with
+`opraying/ui` for the web render through its `UiDom` and get these events from
+the browser itself.
+
+## Input events
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `event_modifiers` (Shift, Command, Control, Option on `click` and `keydown`) | yes | no | no | no | no | no | Command- and Shift-click choose one row; shortcuts with modifiers do not work |
+| `event_clicks` (`dblclick`) | yes | no | no | no | no | no | `dblclick` never comes: no fit-to-content on a column edge |
+| `wheel_enabled` prop (`wheel` without the rest of the input stream) | yes | no | no | no | no | no | A table with pinned columns cannot be scrolled sideways except by its scrollbar |
+| `contextmenu` (`HOST_HANDLES_CONTEXT_MENU`, menu key, Control-click) | yes | no (should be a long press) | no (should be a long press) | no | no | no | Row menus and context menus cannot be opened |
+| `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
+| `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
+
+## Effects and scrolling
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `scroll_into_view` effect (the `reveal` prop) | yes | no | no | no | no | no | The row chosen with the keyboard leaves the visible part |
+| `native_focus` effect | yes | yes | yes | yes | no | yes | Dialogs and popovers do not focus their first field |
+| Focusing a field in a popover moves the keyboard to the popover's window | yes | ? | ? | ? | no | n/a | The field looks focused and gets no keys |
+| Programmatic scroll while the user is scrolling | yes | no (dropped) | ? | ? | ? | ? | Content jumps or stays where it was |
+
+## Overlays
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Popover in a layer of its own, placed at its anchor | yes | yes | yes | yes | no (`set_popover_frame` does nothing) | yes | The panel is laid out in place |
+| `anchor_x` (open at the pointer, for context menus) | yes | no | no | no | no | no | A context menu opens at the edge of the element |
+| `placement` prop | yes | yes | yes | yes | no | yes | Always the default side |
+| Anchor position includes the transforms above it | yes | ? | ? | ? | ? | n/a | The popover opens where the anchor would be without the scroll |
+
+## Drawing and motion
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `animate_presence_exit` (leave animation of a node that stays mounted) | yes | no | no | no | no | no | It disappears at once |
+| `cursor` prop | yes | n/a | n/a | yes | no | yes | The arrow stays over links and column edges |
+| Text outside a clip is drawn before a transform brings it in | yes | ? | ? | ? | ? | n/a | Blank text after scrolling sideways |
+| `__multiline` on a `TextField` | yes | no | no | no | no | yes | One line only |
+| View recycling (`should_recycle` and its two hooks) | yes | no | no | no | no | no | Slower long lists, nothing visible |
+| `leaf_baseline` | yes | yes | no | no | no | n/a | `items-baseline` falls back to the bottom of the box |
+
+## Accessibility
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom |
+| --- | --- | --- | --- | --- | --- | --- |
+| `role`, `aria-label` read from props | yes | ? (sets some labels, does not read these props) | ? (same) | no | no | yes |
+
+## Where the AppKit code is
+
+| What | Start here |
+| --- | --- |
+| Modifiers, click count, wheel | `HostAppKit/appkit_input.mbt` |
+| Context menu | `HostAppKit/appkit_popover.mbt`, search `HOST_HANDLES_CONTEXT_MENU` |
+| Popover anchor and focus | `HostAppKit/appkit_popover.mbt`: `view_rect_in_window`, `window_of_field` |
+| `scroll_into_view`, `native_focus` | `HostAppKit/appkit_layout.mbt`, `run_host_effect` |
+| Leave animation | `HostMotionAppKit/appkit_motion.mbt`, `animate_presence_exit` |
+
+`HostOps` fields have defaults, so a host that lacks one still compiles: the
+compiler will not point these out. The portable side (names, payloads, bubbling)
+is in `opraying/ui-runtime`, `UiNativeReconciler`; its tests drive the mock host
+and show what a host must report.

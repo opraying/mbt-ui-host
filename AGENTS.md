@@ -13,6 +13,7 @@
 | `HostAppKitTesting/` | AppKit film recorder (real offscreen frames on `HostTesting`) |
 | `scripts/` | `ci.sh`, `check-fmt.sh`, `setup-env.sh` |
 | `docs/system-views.md` | System extended views (`ui:custom:radio`, …) per-backend support matrix and fallback contract |
+| `docs/platform-gaps.md` | What only AppKit does so far, per platform, and where its code is |
 | `README.md`, `CHANGELOG.md` | Introduction and release notes. Design notes are in `mbt-platforms/mbt-ui-host/DESIGN.md` |
 
 ## Invariants
@@ -22,6 +23,7 @@
 - **Backends do not ship test code**: platform backends import `HostTesting` only `for "test"`; recorders and fixtures that need a real backend go in a `Host<Platform>Testing` package.
 - **CI runs every testable package**: a new package goes into `scripts/ci.sh` (`native_pkgs` and, when portable, the js list) in the same change.
 - **Core stays portable**: `HostMotionCommon`, `HostMotionSampler`, `HostSegoeIcons`, and `UiCanvasWebGPU` must pass both `--target native` and `--target js`. Pure protocols live in `opraying/ui-core` and portable session/testing packages (`UiHost`, `HostDriverCore`, `UiGuest`, `HostTesting`, `HostSsr`) live in `opraying/ui-runtime`.
+- **Gaps are written down**: A new `HostOps` entry, prop, effect or event that not every host gets adds or updates a row in `docs/platform-gaps.md` in the same change.
 - **Motion is optional**: A host that supplies `HostMotionOps` writes the terminal value immediately. Interpolation stays in the backend.
 - **Single-process checking & loop bans**: Run `./scripts/ci.sh` once at the end. Do not loop `moon check` per package and do not delete `_build` as a first step.
 - **No machine-local paths or credentials**: Resolve tools via `PATH` and `MOON_HOME`.
