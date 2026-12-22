@@ -464,6 +464,7 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
         }
         self.dismiss_popover(id)
       }
+      self.drop_focus_for_press(ev)
       Some(ev)
     }),
   )

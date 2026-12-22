@@ -161,7 +161,14 @@ fn AppKitSurface::swap_text_field_secure(
     None => ()
   }
   let new_tf = if is_secure {
-    @AppKit.NSSecureTextField::new().as_nstextfield()
+    let secure = @AppKit.NSSecureTextField::new().as_nstextfield()
+    // Unlike `text_field_with_string`, a plain init wraps long text.
+    if secure.as_nscontrol().cell() is Some(cell) {
+      cell.set_wraps(false)
+      cell.set_scrollable(true)
+      cell.set_uses_single_line_mode(true)
+    }
+    secure
   } else {
     @AppKit.NSTextField::text_field_with_string("")
   }

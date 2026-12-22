@@ -328,6 +328,30 @@ fn AppKitSurface::move_focus_for_click(
 }
 
 ///|
+/// A press anywhere else, blank space included, ends the focus of a button that
+/// was reached with Tab. Text fields and lists keep theirs, as on the Mac.
+fn AppKitSurface::drop_focus_for_press(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Unit {
+  guard !self.closed &&
+    self.open_popovers.is_empty() &&
+    self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    node.key_focus &&
+    !self.is_key_list(id, node) &&
+    self.window is Some(win) &&
+    ev.window() is Some(w) &&
+    w.as_object().raw_ptr().addr() == win.as_object().raw_ptr().addr() else {
+    return
+  }
+  let pt = node.view.convert_layer_point_from_view(ev.location_in_window())
+  if !point_in_view_bounds(node.view, pt) {
+    ignore(win.make_first_responder(None))
+  }
+}
+
+///|
 /// Tab / Shift+Tab along the loop. AppKit's own walk starts from wherever the
 /// window last was, so it can leave an open dialog and skip the first stop.
 /// Returns `false` for keys that are not ours: a text editor or a web view
