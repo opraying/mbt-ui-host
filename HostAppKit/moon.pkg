@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/math",
   "opraying/taffy/Taffy",
+  "opraying/taffy/TaffyVirtual",
   "opraying/tailwind/TailwindTokens",
   "opraying/fabric/FabricStyle",
   "opraying/ui-core/UiHostCore",

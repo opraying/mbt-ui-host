@@ -26,6 +26,9 @@ fn AppKitSurface::set_handled_events(
   mask : UInt32,
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
+  if node.handled_events != mask {
+    self.key_view_loop_dirty = true
+  }
   node.handled_events = mask
   if !is_plain_container_kind(node.kind) {
     // Buttons, rows, links, inputs and custom views already own their clicks.
@@ -189,6 +192,167 @@ fn responder_has_marked_text(responder : @AppKit.NSResponder) -> Bool {
 }
 
 ///|
+/// Up / Down in a focused single-line input that listens for keys (a search box
+/// over a list). The field editor would only jump the caret with them and never
+/// reports them. Returns `true` when delivered.
+fn AppKitSurface::route_field_arrow(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  let key = match ev.key_code() {
+    125 => "ArrowDown"
+    126 => "ArrowUp"
+    _ => return false
+  }
+  guard self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    (node.kind == TextField || node.kind == SearchField) &&
+    self.node_handles_key(id) else {
+    return false
+  }
+  self.emit_event(id, KeyDown(key))
+  true
+}
+
+///|
+/// The list, tree or table the keyboard acts on after `from_id` was pressed or
+/// focused: its nearest ancestor (or itself) with a list role and a key handler.
+/// A click on a row does not move the native focus, yet the arrow keys have to
+/// work from there.
+fn AppKitSurface::note_key_scope(self : AppKitSurface, from_id : Int32) -> Unit {
+  self.key_scope = None
+  let mut cur = from_id
+  while self.nodes.get(cur) is Some(n) {
+    if self.is_key_list(cur, n) {
+      self.key_scope = Some(cur)
+      return
+    }
+    if n.parent_id == cur {
+      return
+    }
+    cur = n.parent_id
+  }
+}
+
+///|
+/// A press on a row gives its list the keyboard; a press anywhere else takes
+/// the focus (and its ring) off a button that was reached with Tab.
+fn AppKitSurface::move_focus_for_click(
+  self : AppKitSurface,
+  pressed : Int32,
+) -> Unit {
+  guard self.window is Some(win) &&
+    current_event_is(@AppKit.NSEventType::left_mouse_down()) else {
+    return
+  }
+  if self.key_scope is Some(list) {
+    if self.nodes.get(list) is Some(n) && n.key_focus {
+      ignore(win.make_first_responder(Some(n.view.as_nsresponder())))
+    }
+  } else if self.focused_node is Some(fid) &&
+    fid != pressed &&
+    self.nodes.get(fid) is Some(f) &&
+    f.key_focus {
+    ignore(win.make_first_responder(None))
+  }
+}
+
+///|
+/// Tab / Shift+Tab along the loop. AppKit's own walk starts from wherever the
+/// window last was, so it can leave an open dialog and skip the first stop.
+/// Returns `false` for keys that are not ours: a text editor or a web view
+/// keeps its Tab.
+fn AppKitSurface::step_key_focus(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+  win : @AppKit.NSWindow,
+) -> Bool {
+  let flags = ev.modifier_flags()
+  let addr = fn(o : @Objc2Runtime.Object) { o.raw_ptr().addr() }
+  let win_addr = addr(win.as_object())
+  guard ev.window() is Some(w) && addr(w.as_object()) == win_addr else {
+    return false
+  }
+  if flags.intersects(
+      @AppKit.NSEventModifierFlags::command() |
+      @AppKit.NSEventModifierFlags::option() |
+      @AppKit.NSEventModifierFlags::control(),
+    ) {
+    return false
+  }
+  let ids = self.key_view_loop_members
+  let trapped = self.key_view_root() != 0
+  let responder = win.first_responder().map(fn(r) { addr(r.as_object()) })
+  let mut at = -1
+  for i, id in ids {
+    if self.focused_node == Some(id) ||
+      (
+        self.nodes.get(id) is Some(n) &&
+        Some(addr(focusable_view(n).as_object())) == responder
+      ) {
+      at = i
+      break
+    }
+  }
+  if at < 0 && !trapped && !(responder is None || responder == Some(win_addr)) {
+    return false
+  }
+  let back = flags.contains(@AppKit.NSEventModifierFlags::shift())
+  let n = ids.length()
+  let mut i = if at < 0 && back { n } else { at }
+  for _ in 0..<n {
+    i = if back { (i - 1 + n) % n } else { (i + 1) % n }
+    if self.nodes.get(ids[i]) is Some(node) &&
+      focusable_view(node).can_become_key_view() &&
+      win.make_first_responder(Some(focusable_responder(node))) {
+      return true
+    }
+  }
+  trapped
+}
+
+///|
+/// Arrow keys, Home and End for the current list (`note_key_scope`). Returns
+/// `true` when delivered.
+fn AppKitSurface::route_list_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard self.key_scope is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    !node.is_hidden &&
+    node.view.window() is Some(_) &&
+    self.node_handles_key(id) else {
+    return false
+  }
+  if self.focused_node is Some(fid) &&
+    (
+      !self.node_within(fid, id) ||
+      (
+        self.nodes.get(fid) is Some(f) &&
+        !(f.kind is (RowButton | Button | Link | VStack | HStack))
+      )
+    ) {
+    // A field or a slider has the keyboard and uses these keys itself.
+    return false
+  }
+  self.emit_event(id, KeyDown(input_key_name(ev)))
+  true
+}
+
+///|
+fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
+  ev
+  .modifier_flags()
+  .intersects(
+    @AppKit.NSEventModifierFlags::command() |
+    @AppKit.NSEventModifierFlags::option() |
+    @AppKit.NSEventModifierFlags::shift() |
+    @AppKit.NSEventModifierFlags::control(),
+  )
+}
+
+///|
 /// Window-local key monitor routing Escape to open top-layer overlays (key
 /// events otherwise only reach the first responder, never a dialog panel).
 fn AppKitSurface::bind_overlay_escape(
@@ -198,16 +362,43 @@ fn AppKitSurface::bind_overlay_escape(
   let win_addr = window.as_object().raw_ptr().addr()
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(@AppKit.NSEventMask::key_down(), fn(ev) {
-      if self.closed || self.top_layer_ids.is_empty() || ev.key_code() != 53 {
+      let code = ev.key_code()
+      if self.closed {
         return Some(ev)
       }
-      match ev.window() {
-        Some(w) if w.as_object().raw_ptr().addr() == win_addr => ()
-        _ => return Some(ev)
+      if code == 48 {
+        // The loop has to be current: handlers may be set after the last commit.
+        if self.key_view_loop_dirty {
+          self.rebuild_key_view_loop()
+        }
+        return if self.step_key_focus(ev, window) { None } else { Some(ev) }
       }
-      match window.first_responder() {
+      // Escape, the arrows, Home, End.
+      if !(code is (53 | 123..<=126 | 115 | 119)) {
+        return Some(ev)
+      }
+      guard ev.window() is Some(key_win) else { return Some(ev) }
+      let in_popover = self.owns_popover_window(key_win)
+      if key_win.as_object().raw_ptr().addr() != win_addr && !in_popover {
+        return Some(ev)
+      }
+      match key_win.first_responder() {
         Some(r) if responder_has_marked_text(r) => return Some(ev)
         _ => ()
+      }
+      if code != 53 {
+        return if !has_shortcut_modifier(ev) &&
+          (self.route_field_arrow(ev) || self.route_list_key(ev)) {
+          None
+        } else {
+          Some(ev)
+        }
+      }
+      if self.dismiss_top_popover() {
+        return None
+      }
+      if self.top_layer_ids.is_empty() {
+        return Some(ev)
       }
       if self.route_overlay_escape() {
         None

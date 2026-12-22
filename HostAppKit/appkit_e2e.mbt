@@ -414,9 +414,7 @@ pub fn AppKitSurface::dismiss_testid(
   guard node.popover is Some(pop) else { return false }
   node.want_open = false
   if pop.is_shown() {
-    node.applying.val = true
-    pop.close()
-    node.applying.val = false
+    self.hide_popover(node)
   }
   self.emit_event(id, Dismiss)
   true

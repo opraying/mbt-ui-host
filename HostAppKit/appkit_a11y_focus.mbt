@@ -461,9 +461,150 @@ fn is_native_key_view_kind(kind : @UiHostCore.NativeKind) -> Bool {
     | Slider
     | Segmented
     | MenuButton
-    | Popover => true
+    | Popover
+    | RowButton
+    | Link => true
     _ => false
   }
+}
+
+///|
+/// Drawn (non-NSControl) views in the Tab loop, by view address. AppKit asks
+/// them for focus and tells them about it through the container / interactive
+/// view classes (`view_accepts_input_focus`, `dispatch_view_input_focus`).
+priv struct KeyFocusView {
+  takes_click : Bool
+  changed : (Bool) -> Unit
+}
+
+///|
+let key_focus_views : Map[Int64, KeyFocusView] = Map([])
+
+///|
+fn current_event_is(ty : @AppKit.NSEventType) -> Bool {
+  match @AppKit.NSApplication::shared_application().current_event() {
+    Some(ev) => ev.type_() == ty
+    None => false
+  }
+}
+
+///|
+/// A list, tree or table that moves its own selection with the arrow keys: one
+/// stop in the Tab loop, its rows are none.
+fn AppKitSurface::is_key_list(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Bool {
+  node.aria_role is ("tree" | "table" | "listbox" | "grid") &&
+  self.node_handles_key(id)
+}
+
+///|
+fn AppKitSurface::key_focus_changed(
+  self : AppKitSurface,
+  id : Int32,
+  focused : Bool,
+) -> Unit {
+  if !focused {
+    if self.focused_node == Some(id) {
+      self.focused_node = None
+      self.emit_event(id, Focus(false))
+    }
+    return
+  }
+  if self.focused_node == Some(id) {
+    return
+  }
+  if self.focused_node is Some(prev) {
+    self.focused_node = None
+    self.emit_event(prev, Focus(false))
+  }
+  // Focus reached with the mouse is not shown (CSS `:focus-visible`).
+  if current_event_is(@AppKit.NSEventType::key_down()) &&
+    self.nodes.get(id) is Some(node) {
+    self.focused_node = Some(id)
+    let (shadows, outline) = (node.shadows_spec, node.outline_spec)
+    self.emit_event(id, Focus(true))
+    // The skin's own ring is enough. Views without one get the system's.
+    let styled = node.shadows_spec != shadows || node.outline_spec != outline
+    node.view.set_focus_ring_type(
+      if styled {
+        @AppKit.NSFocusRingType::none()
+      } else {
+        @AppKit.NSFocusRingType::default()
+      },
+    )
+    ignore(node.view.scroll_rect_to_visible(node.view.bounds()))
+  }
+}
+
+///|
+fn AppKitSurface::join_key_focus(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Unit {
+  let list = self.is_key_list(id, node)
+  if node.key_focus || !(list || node.kind is (RowButton | Link)) {
+    return
+  }
+  node.key_focus = true
+  if list {
+    ensure_callback_container_class(node.view)
+  }
+  key_focus_views[node.view.as_object().raw_ptr().addr()] = {
+    takes_click: list,
+    changed: fn(on) { self.key_focus_changed(id, on) },
+  }
+  // Buttons follow the system's "Keyboard navigation" setting, lists are always
+  // reachable.
+  let reachable = list ||
+    @AppKit.NSApplication::shared_application().is_full_keyboard_access_enabled()
+  if !node.tab_index_override {
+    ignore(node.view.set_can_become_key_view(Some(reachable)))
+  }
+}
+
+///|
+fn AppKitSurface::leave_key_focus(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Unit {
+  if !node.key_focus {
+    return
+  }
+  node.key_focus = false
+  key_focus_views.remove(node.view.as_object().raw_ptr().addr())
+  if self.focused_node == Some(id) {
+    self.focused_node = None
+  }
+  if !node.tab_index_override {
+    ignore(
+      node.view.set_can_become_key_view(
+        if node.disabled {
+          Some(false)
+        } else {
+          None
+        },
+      ),
+    )
+  }
+}
+
+///|
+/// Where the Tab loop starts: the front-most open dialog keeps Tab inside.
+fn AppKitSurface::key_view_root(self : AppKitSurface) -> Int32 {
+  for i = self.top_layer_ids.length() - 1; i >= 0; i = i - 1 {
+    let id = self.top_layer_ids[i]
+    if self.nodes.get(id) is Some(n) &&
+      !n.is_hidden &&
+      self.first_key_handler(id) is Some(_) {
+      return id
+    }
+  }
+  0
 }
 
 ///|
@@ -473,6 +614,7 @@ fn AppKitSurface::collect_key_view_candidates(
   positive : Array[(Int32, Int32, Int32)],
   normal : Array[Int32],
   dom_counter : Ref[Int32],
+  rows_join~ : Bool,
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
   if node_id != 0 && node.is_hidden {
@@ -484,8 +626,14 @@ fn AppKitSurface::collect_key_view_candidates(
       None => false
     }
     if !excluded_by_tab {
-      let eligible = is_native_key_view_kind(node.kind) ||
-        node.tab_index_focusable
+      let eligible = node.tab_index_focusable ||
+        self.is_key_list(node_id, node) ||
+        (match node.kind {
+          RowButton | Link =>
+            rows_join &&
+            (node.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U
+          kind => is_native_key_view_kind(kind)
+        })
       if eligible {
         let fv = focusable_view(node)
         if !fv.is_hidden() && fv.superview() is Some(_) {
@@ -499,8 +647,18 @@ fn AppKitSurface::collect_key_view_candidates(
       }
     }
   }
+  // Rows of a key list, and content in a popover's own window, are no stops.
+  let rows_join = rows_join &&
+    node.kind != Popover &&
+    !self.is_key_list(node_id, node)
   for cid in node.logical_children {
-    self.collect_key_view_candidates(cid, positive, normal, dom_counter)
+    self.collect_key_view_candidates(
+      cid,
+      positive,
+      normal,
+      dom_counter,
+      rows_join~,
+    )
   }
 }
 
@@ -518,11 +676,18 @@ fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
       None => ()
     }
   }
+  let old_members = self.key_view_loop_members.copy()
   self.key_view_loop_members.clear()
   let positive : Array[(Int32, Int32, Int32)] = []
   let normal : Array[Int32] = []
   let dom_counter : Ref[Int32] = { val: 0, }
-  self.collect_key_view_candidates(0, positive, normal, dom_counter)
+  self.collect_key_view_candidates(
+    self.key_view_root(),
+    positive,
+    normal,
+    dom_counter,
+    rows_join=true,
+  )
   if positive.length() > 16 {
     positive.sort_by(fn(a, b) {
       let c = a.0.compare(b.0)
@@ -553,9 +718,26 @@ fn AppKitSurface::rebuild_key_view_loop(self : AppKitSurface) -> Unit {
   for id in normal {
     ordered.push(id)
   }
+  let joined : Map[Int32, Unit] = Map([])
   for id in ordered {
     self.key_view_loop_members.push(id)
+    joined[id] = ()
+    if self.nodes.get(id) is Some(node) {
+      self.join_key_focus(id, node)
+    }
   }
+  for id in old_members {
+    if !joined.contains(id) && self.nodes.get(id) is Some(node) {
+      self.leave_key_focus(id, node)
+    }
+  }
+  // Tab with nothing focused starts at the first stop.
+  self.root_view.set_next_key_view(
+    match ordered.get(0) {
+      Some(first) => self.nodes.get(first).map(focusable_view)
+      None => None
+    },
+  )
   let n = ordered.length()
   if n == 1 {
     match self.nodes.get(ordered[0]) {

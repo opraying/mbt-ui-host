@@ -197,6 +197,9 @@ fn measure_leaf_node(
       let sz = if node.font_size > 0.0 { node.font_size } else { 16.0 }
       (sz + pad_w, sz + pad_h)
     }
+    // The panel floats in its own window; an untitled anchor must not push
+    // the siblings of whatever opened it.
+    Popover if node.button is Some(btn) && btn.title().is_empty() => (0.0, 0.0)
     Button | MenuButton | Popover | Checkbox =>
       match node.button {
         Some(btn) => {
@@ -1144,10 +1147,6 @@ fn AppKitSurface::set_popover_frame(
   sync_appkit_outline(node)
   sync_appkit_gradient(node)
   sync_appkit_paint(node)
-  match node.popover {
-    Some(pop) => pop.set_content_size(@CoreFoundation.CGSize::new(w, h))
-    None => ()
-  }
 }
 
 ///|

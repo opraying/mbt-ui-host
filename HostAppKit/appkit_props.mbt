@@ -77,34 +77,6 @@ fn sync_segmented_selection(
 }
 
 ///|
-fn AppKitSurface::try_open_popover(
-  self : AppKitSurface,
-  node : AppKitNode,
-) -> Unit {
-  guard node.popover is Some(pop) else { return }
-  guard node.button is Some(btn) else { return }
-  if pop.is_shown() {
-    return
-  }
-  let anchor = btn.as_nsview()
-  guard anchor.window() is Some(_) else { return }
-  node.popover_prev_responder = match self.window {
-    Some(win) => win.first_responder()
-    None => None
-  }
-  node.popover_prev_focused_node = self.focused_node
-  let w = if node.popover_width > 0.0 { node.popover_width } else { 240.0 }
-  let h = if node.popover_height > 0.0 { node.popover_height } else { 120.0 }
-  node.content_view.set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
-  pop.set_content_size(@CoreFoundation.CGSize::new(w, h))
-  pop.show_relative_to_rect(
-    anchor.bounds(),
-    of_view=anchor,
-    preferred_edge=@Foundation.NSRectEdge::max_y(),
-  )
-}
-
-///|
 fn AppKitSurface::restore_popover_focus(
   self : AppKitSurface,
   node : AppKitNode,
@@ -117,6 +89,13 @@ fn AppKitSurface::restore_popover_focus(
     return
   }
   guard self.window is Some(win) else { return }
+  if self.focused_node is Some(now) &&
+    self.nodes.get(now) is Some(_) &&
+    !self.node_within(now, node.id) {
+    // The keyboard is already somewhere outside the layer (the input of a
+    // combobox, a field just clicked): it stays there.
+    return
+  }
   match prev_focus_id {
     Some(fid) =>
       match self.nodes.get(fid) {
@@ -429,8 +408,24 @@ fn AppKitSurface::set_prop_on_node(
         layout_text_child(node, node.last_w, node.last_h)
       }
     }
+    CustomProp("placement", Str(side)) if node.kind == Popover =>
+      node.popover_placement = match side {
+        "top" => OverlayTop
+        "left" => OverlayLeft
+        "right" => OverlayRight
+        _ => OverlayBottom
+      }
+    CustomProp("offset", Num(n)) if node.kind == Popover =>
+      node.popover_offset = n
+    CustomProp("hint", Bool(b)) if node.kind == Popover => node.popover_hint = b
+    CustomProp("closing", Bool(true)) if node.kind == Popover => {
+      node.popover_leaving = true
+      self.release_popover(node)
+    }
     Align(a) =>
-      if appkit_node_is_label(node) {
+      if node.kind == Popover {
+        node.popover_align = a
+      } else if appkit_node_is_label(node) {
         appkit_label_set_alignment(node, resolve_text_alignment(a))
         sync_label_text(node)
       }
@@ -792,12 +787,7 @@ fn AppKitSurface::set_prop_on_node(
             self.has_pending_popovers = true
           }
           if !is_open && pop.is_shown() {
-            node.applying.val = true
-            pop.perform_close()
-            if pop.is_shown() {
-              pop.close()
-            }
-            node.applying.val = false
+            self.hide_popover(node)
             self.restore_popover_focus(node)
           }
         }
@@ -1146,6 +1136,7 @@ fn AppKitSurface::set_prop_on_node(
       } else if ck == "role" {
         if node.aria_role != raw {
           node.aria_role = raw
+          self.key_view_loop_dirty = true
           self.sync_node_accessibility(node)
         }
       } else if ck == "aria-label" || ck == "aria_label" {

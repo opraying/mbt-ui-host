@@ -31,7 +31,7 @@ priv struct AppKitNode {
   mut segmented : @AppKit.NSSegmentedControl?
   mut slider : @AppKit.NSSlider?
   mut progress : @AppKit.NSProgressIndicator?
-  mut popover : @AppKit.NSPopover?
+  mut popover : PopoverLayer?
   mut clip_container : @AppKit.NSView?
   mut backdrop_view : @AppKit.NSView?
   mut border_box : @AppKit.NSBox?
@@ -50,6 +50,13 @@ priv struct AppKitNode {
   mut wrap_mode : @UiHostCore.WrapMode
   mut popover_width : Double
   mut popover_height : Double
+  /// Cross-axis alignment of the panel to its anchor (`align` prop).
+  mut popover_align : @UiHostCore.Align
+  mut popover_placement : @TaffyVirtual.OverlaySide
+  mut popover_offset : Double
+  mut popover_hint : Bool
+  /// The session is playing the exit and destroys the node when it ends.
+  mut popover_leaving : Bool
   mut want_open : Bool
   mut items : Array[(String, String)]
   mut selected_id : String
@@ -134,6 +141,8 @@ priv struct AppKitNode {
   mut tab_index_focusable : Bool
   mut tab_index_val : Int32?
   mut has_key_view_link : Bool
+  /// Registered in `key_focus_views`.
+  mut key_focus : Bool
   /// The view lives in the window-level top layer (`position: fixed`), not
   /// under its logical parent's view.
   mut top_layer : Bool
@@ -395,6 +404,8 @@ pub struct AppKitSurface {
   /// dismissed a transient popover inside that group (see
   /// `note_popover_dismiss_click`).
   priv mut popover_dismiss_guard : (Int32, Double)?
+  /// List the arrow keys act on (see `note_key_scope`).
+  priv mut key_scope : Int32?
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double)]
   priv mut dirty_overflow_nodes : Array[Int32]
@@ -415,6 +426,8 @@ pub struct AppKitSurface {
   priv mut batch_frame_len : Int32
   priv mut flushing_batched_frames : Bool
   priv mut has_pending_popovers : Bool
+  /// Popover nodes on screen, innermost last.
+  priv open_popovers : Array[Int32]
   priv mut closed : Bool
 }
 
@@ -464,6 +477,11 @@ fn make_base_node(
     wrap_mode: NoWrap,
     popover_width: 290.0,
     popover_height: 200.0,
+    popover_align: Start,
+    popover_placement: OverlayBottom,
+    popover_offset: 4.0,
+    popover_hint: false,
+    popover_leaving: false,
     want_open: false,
     items: [],
     selected_id: "",
@@ -548,6 +566,7 @@ fn make_base_node(
     tab_index_focusable: false,
     tab_index_val: None,
     has_key_view_link: false,
+    key_focus: false,
     top_layer: false,
     handled_events: 0U,
     aria_role: "",
@@ -707,6 +726,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pending_attaches: [],
     top_layer_ids: [],
     popover_dismiss_guard: None,
+    key_scope: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -727,6 +747,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    open_popovers: [],
     closed: false,
   }
   register_system_views(surface)
@@ -801,6 +822,7 @@ pub fn AppKitSurface::new_headless(
     pending_attaches: [],
     top_layer_ids: [],
     popover_dismiss_guard: None,
+    key_scope: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -821,6 +843,7 @@ pub fn AppKitSurface::new_headless(
     batch_frame_len: 0,
     flushing_batched_frames: false,
     has_pending_popovers: false,
+    open_popovers: [],
     closed: false,
   }
   register_system_views(surface)
@@ -914,7 +937,8 @@ pub fn AppKitSurface::send_to_back(
   node_id : Int32,
 ) -> Unit {
   guard self.nodes.get(node_id) is Some(node) else { return }
-  guard node.parent_id > 0 else { return }
+  // A hoisted node is not among its parent's views: it leaves from on top.
+  guard node.parent_id > 0 && !node.top_layer else { return }
   guard self.nodes.get(node.parent_id) is Some(parent) else { return }
   let host = node_children_host(parent)
   let subs = host.subviews()
@@ -1383,6 +1407,14 @@ fn AppKitSurface::emit_event(
   if self.popover_dismiss_guard is Some(_) &&
     self.swallow_popover_reopen_press(node_id, event) {
     return
+  }
+  match event {
+    Focus(true) => self.note_key_scope(node_id)
+    PressIn => {
+      self.note_key_scope(node_id)
+      self.move_focus_for_click(node_id)
+    }
+    _ => ()
   }
   match self.nodes.get(node_id) {
     Some(node) =>
@@ -1868,6 +1900,11 @@ fn AppKitSurface::attach_text_field_callbacks(
   tf : @AppKit.NSTextField,
 ) -> Unit {
   let applying = node.applying
+  // The action stands for Return. By default AppKit also sends it when the
+  // field merely loses the keyboard.
+  if tf.as_nscontrol().cell() is Some(cell) {
+    cell.set_sends_action_on_end_editing(false)
+  }
   node.field_subs.push(
     tf.on_committed_change(fn(_, txt) {
       if !applying.val {
@@ -1952,6 +1989,13 @@ fn AppKitSurface::attach_field_focus_notifications(
           name,
           object=tf.as_nsobject(),
           fn(_) {
+            // Return commits the text but the field keeps the keyboard.
+            if @AppKit.NSApplication::shared_application().current_event()
+              is Some(ev) &&
+              ev.type_() == @AppKit.NSEventType::key_down() &&
+              (ev.key_code() == 36 || ev.key_code() == 76) {
+              return
+            }
             if self.focused_node == Some(id) {
               self.focused_node = None
               self.emit_event(id, Focus(false))

@@ -287,7 +287,14 @@ fn dispatch_view_input_key(
 
 ///|
 fn view_accepts_input_focus(view : @AppKit.NSView) -> Bool {
-  view_input_state(view) is Some(_)
+  if view_input_state(view) is Some(_) {
+    return true
+  }
+  guard key_focus_views.get(view.as_object().raw_ptr().addr()) is Some(entry) else {
+    return false
+  }
+  // As everywhere on macOS, clicking a button leaves the keyboard alone.
+  entry.takes_click || !current_event_is(@AppKit.NSEventType::left_mouse_down())
 }
 
 ///|
@@ -295,5 +302,8 @@ fn dispatch_view_input_focus(view : @AppKit.NSView, focused : Bool) -> Unit {
   match view_input_state(view) {
     Some(st) => st.stream.focus(focused)
     None => ()
+  }
+  if key_focus_views.get(view.as_object().raw_ptr().addr()) is Some(entry) {
+    (entry.changed)(focused)
   }
 }

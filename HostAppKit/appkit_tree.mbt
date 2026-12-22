@@ -221,6 +221,7 @@ fn AppKitSurface::create_node(
       base.subs.push(
         sv.on_did_scroll(fn(s) {
           self.flush_deferred_frames()
+          self.reposition_popovers()
           if !applying.val {
             self.clear_pending_scroll_for(id)
             cancel_all_interactive_presses()
@@ -324,13 +325,8 @@ fn AppKitSurface::create_node(
         .as_nsview()
         .set_first_mouse_behavior(@AppKit.FirstMouseBehavior::Accept),
       )
-      let pop = @AppKit.NSPopover::new()
-      pop.set_behavior(@AppKit.NSPopoverBehavior::transient())
-      let vc = @AppKit.NSViewController::new()
       let pop_content = make_flipped_container_view()
       pop_content.set_wants_layer(true)
-      vc.set_view(pop_content)
-      pop.set_content_view_controller(Some(vc))
       let base = make_base_node(
         id,
         kind,
@@ -338,32 +334,9 @@ fn AppKitSurface::create_node(
         content_view=pop_content,
         backing_scale~,
       )
-      let applying = base.applying
       base.subs.push(btn.on_click(fn(_) { self.emit_event(id, Press) }))
-      let close_name = @AppKit.ns_popover_did_close_notification().unwrap_or(
-        "NSPopoverDidCloseNotification",
-      )
-      base.subs.push(
-        @Foundation.NSNotificationCenter::default_center().on_notification(
-          close_name,
-          object=pop.as_nsobject(),
-          fn(_) {
-            if !applying.val {
-              match self.nodes.get(id) {
-                Some(n) => {
-                  n.want_open = false
-                  self.restore_popover_focus(n)
-                }
-                None => ()
-              }
-              self.note_popover_dismiss_click(id)
-              self.emit_event(id, Dismiss)
-            }
-          },
-        ),
-      )
       base.button = Some(btn)
-      base.popover = Some(pop)
+      base.popover = Some(PopoverLayer::new(pop_content))
       base.button_variant = "plain"
       base
     }
@@ -627,6 +600,12 @@ fn AppKitSurface::create_node(
           }
         }),
       )
+      // The action stands for Return, not for a pause in typing or for losing
+      // the keyboard.
+      if tf.as_nscontrol().cell() is Some(cell) {
+        cell.set_sends_action_on_end_editing(false)
+      }
+      sf.set_sends_whole_search_string(true)
       base.subs.push(
         tf.on_submit(fn(txt) {
           if !applying.val {
@@ -839,6 +818,7 @@ fn AppKitSurface::detach_node_inner(
       self.sync_overflow_hit_upward(old_parent_id)
     }
   }
+  self.leave_key_focus(node.id, node)
   if node.has_key_view_link {
     focusable_view(node).set_next_key_view(None)
     node.has_key_view_link = false
@@ -975,6 +955,8 @@ fn AppKitSurface::set_top_layer(
   if on {
     self.top_layer_ids.push(node_id)
   }
+  // An open dialog keeps Tab to itself (`key_view_root`).
+  self.key_view_loop_dirty = true
   self.invalidate_scroll_ancestor_subtree(node_id)
   node.scroll_ancestor_id = -1
   let attached = node.view.superview() is Some(_)
@@ -1176,6 +1158,7 @@ fn AppKitSurface::destroy_node_inner(
   if node.top_layer {
     node.top_layer = false
     remove_child_id(self.top_layer_ids, node_id)
+    self.key_view_loop_dirty = true
   }
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
@@ -1212,6 +1195,7 @@ fn AppKitSurface::destroy_node_inner(
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }
+  self.leave_key_focus(node.id, node)
   if node.has_key_view_link {
     focusable_view(node).set_next_key_view(None)
     node.has_key_view_link = false
@@ -1228,9 +1212,7 @@ fn AppKitSurface::destroy_node_inner(
       node.popover_prev_responder = None
       node.popover_prev_focused_node = None
       if pop.is_shown() {
-        node.applying.val = true
-        pop.close()
-        node.applying.val = false
+        self.hide_popover(node)
       }
     }
     None => ()
@@ -1428,6 +1410,7 @@ fn AppKitSurface::prepare_for_recycle(
   if node.top_layer {
     node.top_layer = false
     remove_child_id(self.top_layer_ids, node_id)
+    self.key_view_loop_dirty = true
   }
   cancel_interactive_press_for_view(node.view)
   set_view_window_drag(node.view, false)
@@ -1460,6 +1443,7 @@ fn AppKitSurface::prepare_for_recycle(
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
   }
+  self.leave_key_focus(node.id, node)
   if node.has_key_view_link {
     focusable_view(node).set_next_key_view(None)
     node.has_key_view_link = false

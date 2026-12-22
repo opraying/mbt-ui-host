@@ -703,24 +703,20 @@ fn apply_surface_and_chrome(node : AppKitNode) -> Unit {
     SelectedRow => target.set_background_rgba(0.50, 0.54, 0.62, 0.16)
     SubtleCard => target.set_background_rgba(0.50, 0.54, 0.62, 0.10)
     Banner => target.set_background_rgba(0.05, 0.48, 1.0, 0.11)
-    Popover =>
-      if node.kind == Popover {
-        // NSPopover provides its own native translucent material.
-        target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
-      } else {
-        target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
-        let vev = @AppKit.make_visual_effect_view(
-          init_rect,
-          material=@AppKit.NSVisualEffectMaterial::popover(),
-          blending_mode=@AppKit.NSVisualEffectBlendingMode::within_window(),
-          passthrough_hit_test=true,
-        )
-        if eff_rad > 0.0 {
-          vev.set_corner_radius(eff_rad)
-        }
-        insert_backdrop_behind(target, vev)
-        node.backdrop_view = Some(vev)
+    Popover => {
+      target.set_background_rgba(0.0, 0.0, 0.0, 0.0)
+      let vev = @AppKit.make_visual_effect_view(
+        init_rect,
+        material=@AppKit.NSVisualEffectMaterial::popover(),
+        blending_mode=@AppKit.NSVisualEffectBlendingMode::within_window(),
+        passthrough_hit_test=true,
+      )
+      if eff_rad > 0.0 {
+        vev.set_corner_radius(eff_rad)
       }
+      insert_backdrop_behind(target, vev)
+      node.backdrop_view = Some(vev)
+    }
   }
   node.corner_mask = all_ca_corners()
   sync_appkit_clipping_and_corners(node)
