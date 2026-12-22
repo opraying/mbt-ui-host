@@ -353,7 +353,7 @@ fn AppKitSurface::move_focus_for_click(
     fid != pressed &&
     self.nodes.get(fid) is Some(f) &&
     f.key_focus {
-    ignore(win.make_first_responder(None))
+    self.focus_nothing(win)
   }
 }
 
@@ -377,7 +377,7 @@ fn AppKitSurface::drop_focus_for_press(
   }
   let pt = node.view.convert_layer_point_from_view(ev.location_in_window())
   if !point_in_view_bounds(node.view, pt) {
-    ignore(win.make_first_responder(None))
+    self.focus_nothing(win)
   }
 }
 

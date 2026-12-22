@@ -1371,8 +1371,7 @@ fn AppKitSurface::run_host_effect(
                   self.emit_event(id, Focus(false))
                 } else if self.focused_node == Some(id) {
                   match self.window {
-                    Some(win) if !resigned =>
-                      ignore(win.make_first_responder(None))
+                    Some(win) if !resigned => self.focus_nothing(win)
                     _ => ()
                   }
                   if self.focused_node == Some(id) {
@@ -1475,7 +1474,7 @@ fn AppKitSurface::run_host_effect(
       }
     "dismiss_keyboard" => {
       match self.window {
-        Some(win) => ignore(win.make_first_responder(None))
+        Some(win) => self.focus_nothing(win)
         None => ()
       }
       self.focused_node = None

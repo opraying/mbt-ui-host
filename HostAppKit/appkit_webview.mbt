@@ -19,6 +19,11 @@ priv struct AppKitWebViewState {
   mut layout_h : Double
   mut dirty : Bool
   mut ready_emitted : Bool
+  // What watches the page, and the last thing told about it.
+  mut watches : Array[@Objc2Runtime.Subscription]
+  mut told : (Bool, Bool, Bool, Double, String, String)?
+  // Held here: the view holds it weakly.
+  mut delegate : @WebKit.WKNavigationDelegate?
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
 }
 
@@ -142,6 +147,93 @@ fn appkit_webview_sync(st : AppKitWebViewState, emit_events : Bool) -> Unit {
 }
 
 ///|
+/// The `navigation` event: loading, whether there is a way back and forward,
+/// how far the loading is (0 to 1), the address and the title. The title comes
+/// last, for it may hold commas.
+fn appkit_webview_tell(st : AppKitWebViewState) -> Unit {
+  guard st.emit is Some(emit) else { return }
+  let address = match st.wk.url() {
+    Some(url) => url.absolute_string().unwrap_or("")
+    None => ""
+  }
+  let now = (
+    st.wk.is_loading(),
+    st.wk.can_go_back(),
+    st.wk.can_go_forward(),
+    st.wk.estimated_progress(),
+    address,
+    st.wk.title().unwrap_or(""),
+  )
+  if st.told == Some(now) {
+    return
+  }
+  st.told = Some(now)
+  let (loading, back, forward, progress, _, title) = now
+  emit(
+    Custom("navigation", [
+      Bool(loading),
+      Bool(back),
+      Bool(forward),
+      Num(progress),
+      Str(address),
+      Str(title),
+    ]),
+  )
+}
+
+///|
+fn appkit_webview_watch(st : AppKitWebViewState) -> Unit {
+  let page = st.wk.as_nsobject()
+  for
+    key in [
+      "loading", "canGoBack", "canGoForward", "estimatedProgress", "URL", "title",
+    ] {
+    st.watches.push(
+      page.observe_key_path(key, fn(_) { appkit_webview_tell(st) }),
+    )
+  }
+  let failed = fn(error : @Foundation.NSError) {
+    // A page left for another one before it was there is no failure.
+    if error.code() != -999L && st.emit is Some(emit) {
+      emit(
+        Custom("load_error", [
+          Str(st.wk.url().bind(fn(u) { u.absolute_string() }).unwrap_or(st.url)),
+          Str(error.localized_description()),
+        ]),
+      )
+    }
+  }
+  let delegate = @WebKit.WKNavigationDelegate::implement(fn(decl) {
+    decl
+    |> @WebKit.WKNavigationDelegate::on_did_fail_navigation(fn(_, _, _, error) {
+      failed(error)
+    })
+    |> @WebKit.WKNavigationDelegate::on_did_fail_provisional_navigation(fn(
+      _,
+      _,
+      _,
+      error,
+    ) {
+      failed(error)
+    })
+  })
+  st.delegate = Some(delegate)
+  st.wk.set_navigation_delegate(Some(delegate))
+}
+
+///|
+fn appkit_webview_release(st : AppKitWebViewState) -> Unit {
+  for watch in st.watches {
+    watch.cancel()
+  }
+  st.watches = []
+  if st.delegate is Some(_) {
+    st.wk.set_navigation_delegate(None)
+    st.delegate = None
+  }
+}
+
+///|
 /// Register the AppKit `WKWebView` plugin (`ui:custom:webview`) on `session`
 /// backed by `surface`.
 pub fn register_webview_view(
@@ -179,7 +271,13 @@ pub fn register_webview_view(
           layout_h: 0.0,
           dirty: false,
           ready_emitted: false,
+          watches: [],
+          told: None,
+          delegate: None,
           emit: None,
+        }
+        if states.get(id) is Some(st) {
+          appkit_webview_watch(st)
         }
         id
       },
@@ -354,6 +452,7 @@ pub fn register_webview_view(
       destroy=fn(id) {
         match states.get(id) {
           Some(st) => {
+            appkit_webview_release(st)
             st.wk.stop_loading()
             st.wk.as_nsview().remove_from_superview()
             st.emit = None
@@ -395,6 +494,7 @@ pub fn register_webview_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        appkit_webview_release(st)
         st.wk.stop_loading()
         st.wk.as_nsview().remove_from_superview()
         st.emit = None

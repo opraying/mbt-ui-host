@@ -45,6 +45,35 @@ test "HostAppKit register_default_plugins mounts canvas, gpu, webview, and AVPla
   assert_eq(session.run_op("play", target_id=vid), Ok(Bool(true)))
   assert_eq(session.run_op("seek", target_id=vid, arg=Num(1.5)), Ok(Num(1.5)))
   assert_eq(session.run_op("pause", target_id=vid), Ok(Bool(true)))
+  // As a component says it, which has no handle on the view.
+  session.set_raw_prop(vid, "command", Str("0"))
+  session.set_raw_prop(vid, "command", Str("1 set_volume 0.25"))
+  assert_true(
+    session.run_op("info", target_id=vid) is Ok(Str(s)) &&
+    s.contains("\"volume\":0.25"),
+  )
+  assert_true(
+    session.run_op(
+      "set_src",
+      target_id=vid,
+      arg=Str("data:video/mp4;base64,AAAA"),
+    )
+    is Ok(_),
+  )
+  assert_true(
+    session.run_op("set_src", target_id=vid, arg=Str("data:video/mp4,AAAA"))
+    is Err(_),
+  )
+  assert_true(
+    session.run_op(
+      "set_src",
+      target_id=vid,
+      arg=Str("https://example.com/demo.mp4"),
+    )
+    is Ok(_),
+  )
+  ignore(session.run_op("play", target_id=vid))
+  ignore(session.run_op("pause", target_id=vid))
   match session.run_op("info", target_id=vid) {
     Ok(Str(s)) => {
       assert_true(s.contains("\"backend\":\"appkit-avfoundation\""))

@@ -26,6 +26,12 @@ priv struct AppKitVideoState {
   mut layout_h : Double
   mut dirty : Bool
   emit_events : Ref[Bool]
+  // What watches the current item, and the clock of the player.
+  mut watches : Array[@Objc2Runtime.Subscription]
+  // What a data URL was written to; the player reads files only.
+  mut temp_file : String?
+  mut ticker : @Foundation.NSObject?
+  mut told_time : (Double, Double)
   mut emit : ((@UiHostCore.HostEvent) -> Unit)?
 }
 
@@ -97,6 +103,131 @@ fn appkit_video_emit_state(st : AppKitVideoState, emit_events : Bool) -> Unit {
 }
 
 ///|
+fn appkit_video_drop_temp_file(st : AppKitVideoState) -> Unit {
+  if st.temp_file is Some(path) {
+    st.temp_file = None
+    @Foundation.NSFileManager::default_manager().remove_item_at_path(path) catch {
+      _ => ()
+    }
+  }
+}
+
+///|
+/// Write `data:video/<type>;base64,<…>` to a file of its own.
+fn appkit_video_temp_file(st : AppKitVideoState, url : String) -> String? {
+  guard url.split_once(",") is Some((head, body)) else { return None }
+  guard head.strip_prefix("data:video/") is Some(rest) &&
+    rest.split_once(";") is Some((kind, "base64")) else {
+    return None
+  }
+  guard @Foundation.NSData::new_with_base64_encoded_string(body.to_owned())
+    is Some(data) else {
+    return None
+  }
+  let ext = if kind == "quicktime" { "mov" } else { kind.to_owned() }
+  guard ext.iter().all(fn(c) { c.is_ascii_alphabetic() || c.is_ascii_digit() }) else {
+    return None
+  }
+  let name = @Foundation.NSUUID::uuid().uuid_string()
+  let path = "\{@Foundation.ns_temporary_directory()}video-\{name}.\{ext}"
+  appkit_video_drop_temp_file(st)
+  if data.write_to_file(path, atomically=true) {
+    st.temp_file = Some(path)
+    Some(path)
+  } else {
+    None
+  }
+}
+
+///|
+/// The `time` event: where it stands and how long it is, in seconds. Told
+/// several times a second while it plays, after a seek, and when the length
+/// becomes known.
+fn appkit_video_tell_time(st : AppKitVideoState) -> Unit {
+  guard st.emit_events.val && st.emit is Some(emit) else { return }
+  let now = @UiVideo.sanitize_nonneg_time(
+    @CoreMedia.cm_time_get_seconds(st.player.current_time()),
+  )
+  let length = match st.player.current_item() {
+    Some(item) =>
+      @UiVideo.sanitize_nonneg_time(
+        @CoreMedia.cm_time_get_seconds(item.duration()),
+      )
+    None => 0.0
+  }
+  if (now, length) != st.told_time {
+    st.told_time = (now, length)
+    emit(Custom("time", [Num(now), Num(length)]))
+  }
+}
+
+///|
+fn appkit_video_unwatch(st : AppKitVideoState) -> Unit {
+  for watch in st.watches {
+    watch.cancel()
+  }
+  st.watches = []
+}
+
+///|
+fn appkit_video_release(st : AppKitVideoState) -> Unit {
+  appkit_video_unwatch(st)
+  appkit_video_drop_temp_file(st)
+  if st.ticker is Some(ticker) {
+    st.player.remove_time_observer(ticker)
+    st.ticker = None
+  }
+}
+
+///|
+/// Follow `item`: its length when it is loaded, a failure to load it, and its
+/// end, where a `loop` goes back to the start.
+fn appkit_video_watch(
+  st : AppKitVideoState,
+  item : @AVFoundation.AVPlayerItem,
+) -> Unit {
+  let status = item
+    .as_nsobject()
+    .observe_key_path("status", fn(_) {
+      let state = item.status()
+      if state == @AVFoundation.AVPlayerItemStatus::ready_to_play() {
+        appkit_video_tell_time(st)
+      } else if state == @AVFoundation.AVPlayerItemStatus::failed() {
+        st.state = Error
+        st.playing = false
+        if st.emit_events.val && st.emit is Some(emit) {
+          let why = match item.error() {
+            Some(e) => e.localized_description()
+            None => "cannot be played"
+          }
+          emit(Custom("load_error", [Str(st.src), Str(why)]))
+        }
+        appkit_video_emit_state(st, st.emit_events.val)
+      }
+    })
+  st.watches.push(status)
+  if @AVFoundation.av_player_item_did_play_to_end_time_notification()
+    is Some(name) {
+    let ended = @Foundation.NSNotificationCenter::default_center().on_notification(
+      name,
+      fn(_) {
+        if st.loop_ {
+          st.player.seek_to_time(@CoreMedia.cm_time_make_with_seconds(0.0, 600))
+          appkit_video_play_now(st, false)
+        } else {
+          st.playing = false
+          st.state = Ended
+          appkit_video_tell_time(st)
+          appkit_video_emit_state(st, st.emit_events.val)
+        }
+      },
+      object=item.as_nsobject(),
+    )
+    st.watches.push(ended)
+  }
+}
+
+///|
 fn appkit_video_apply_src(
   st : AppKitVideoState,
   raw : String,
@@ -110,7 +241,16 @@ fn appkit_video_apply_src(
       Err(msg)
     }
     Ok(valid) => {
-      let url_str = if valid.has_prefix("/") {
+      let url_str = if valid.has_prefix("data:") {
+        match appkit_video_temp_file(st, valid) {
+          Some(path) => "file://\{path}"
+          None => {
+            st.state = Error
+            appkit_video_emit_state(st, emit_events)
+            return Err("cannot read the video in the data URL")
+          }
+        }
+      } else if valid.has_prefix("/") {
         "file://\{valid}"
       } else {
         valid
@@ -118,9 +258,12 @@ fn appkit_video_apply_src(
       match @Foundation.NSURL::url_with_string(url_str) {
         Some(nsurl) => {
           let item = @AVFoundation.AVPlayerItem::player_item_with_url(nsurl)
+          appkit_video_unwatch(st)
           st.player.replace_current_item_with_player_item(Some(item))
           st.src = valid
           st.current_time = 0.0
+          st.told_time = (0.0, 0.0)
+          appkit_video_watch(st, item)
           st.state = Ready
           if emit_events {
             match st.emit {
@@ -142,7 +285,20 @@ fn appkit_video_apply_src(
 
 ///|
 fn appkit_video_play_now(st : AppKitVideoState, emit_events : Bool) -> Unit {
+  // From the end it starts over.
+  if st.state == Ended {
+    st.player.seek_to_time(@CoreMedia.cm_time_make_with_seconds(0.0, 600))
+  }
   st.playing = true
+  if st.ticker is None {
+    st.ticker = Some(
+      st.player.add_periodic_time_observer_for_interval(
+        @CoreMedia.cm_time_make_with_seconds(0.1, 600),
+        queue=None,
+        using_block=fn(_) { appkit_video_tell_time(st) },
+      ),
+    )
+  }
   st.state = Playing
   if st.rate == 1.0 {
     st.player.play()
@@ -250,6 +406,10 @@ pub fn register_video_view(
           layout_h: 0.0,
           dirty: false,
           emit_events: Ref(true),
+          watches: [],
+          temp_file: None,
+          ticker: None,
+          told_time: (0.0, 0.0),
           emit: None,
         }
         id
@@ -327,6 +487,7 @@ pub fn register_video_view(
           "src" => {
             st.pending_src = None
             st.src = ""
+            appkit_video_unwatch(st)
             st.player.pause()
             st.player.replace_current_item_with_player_item(None)
             st.playing = false
@@ -385,7 +546,17 @@ pub fn register_video_view(
           ("seek", Num(sec)) => {
             let t = @UiVideo.sanitize_nonneg_time(sec)
             st.current_time = t
-            st.player.seek_to_time(@CoreMedia.cm_time_make_with_seconds(t, 600))
+            if st.state == Ended {
+              st.state = Paused
+            }
+            let at = @CoreMedia.cm_time_make_with_seconds(t, 600)
+            let exact = @CoreMedia.cm_time_make_with_seconds(0.0, 600)
+            // To the very frame, not to the nearest one that is quick to find.
+            st.player.seek_to_time_tolerance_before(
+              at,
+              exact,
+              tolerance_after=exact,
+            )
             Ok(Num(t))
           }
           ("set_volume", Num(v)) => {
@@ -459,6 +630,7 @@ pub fn register_video_view(
         match states.get(id) {
           Some(st) => {
             st.emit_events.val = false
+            appkit_video_release(st)
             st.player.pause()
             st.player.replace_current_item_with_player_item(None)
             st.player_layer.set_player(None)
@@ -502,6 +674,8 @@ pub fn register_video_view(
   ignore(
     session.add_dispose_hook(fn() {
       for _, st in states {
+        st.emit_events.val = false
+        appkit_video_release(st)
         st.player.pause()
         st.player.replace_current_item_with_player_item(None)
         st.player_layer.set_player(None)

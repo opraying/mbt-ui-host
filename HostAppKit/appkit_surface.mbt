@@ -679,12 +679,16 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   content.add_subview(root_view)
   root_view.set_wants_layer(true)
   root_view.fill_superview()
-  // Without an initial first responder AppKit focuses the first text field
-  // (select-all highlight included) when the window is first shown. The root
-  // container refuses first responder, so nothing is focused until the user
-  // or the app asks, like a web page. Keep autorecalculatesKeyViewLoop false
+  // Without an initial first responder AppKit focuses the first key view when
+  // the window is first shown, with no ring, so that Return presses a button
+  // nobody chose; it does so again each time the window becomes key while the
+  // window itself holds the focus. The root container stands for "nothing is
+  // focused" instead (`focus_nothing`), like the body of a web page. A press on
+  // blank space does not give it the focus: a text field keeps it. Keep autorecalculatesKeyViewLoop false
   // so `rebuild_key_view_loop()` stays the single authoritative key-view loop
   // (preventing resize/frame updates from clobbering explicit tab_index order).
+  ignore(root_view.set_accepts_first_responder(Some(true)))
+  ignore(root_view.set_needs_panel_to_become_key(Some(false)))
   window.set_initial_first_responder(Some(root_view))
   window.set_autorecalculates_key_view_loop(false)
   let b = content.bounds()
@@ -781,6 +785,18 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
   }
   register_system_views(surface)
   surface
+}
+
+///|
+/// Take the focus off whatever has it.
+fn AppKitSurface::focus_nothing(
+  self : AppKitSurface,
+  window : @AppKit.NSWindow,
+) -> Unit {
+  let root = self.root_view.as_nsresponder()
+  if !(root.accepts_first_responder() && window.make_first_responder(Some(root))) {
+    ignore(window.make_first_responder(None))
+  }
 }
 
 ///|

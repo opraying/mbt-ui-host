@@ -64,6 +64,18 @@ the browser itself.
 | Runs in one paragraph (`__rich_runs`) | yes | ? | ? | ? | ? | no | Plain text |
 | Links inside such a paragraph | no | no | no | no | no | no | Styled as links, a press does nothing (`TextRun` has no `href`) |
 
+## Video and web view
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `command` prop (`"3 seek 12.5"`; in `opraying/ui-runtime`, needs `run_command` of the view) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | A component cannot seek or go back |
+| Video: `time` event (`now,length`) | yes | no | no | no | no | no | No position bar |
+| Video: `load_error` event, `state` = `ended` | yes | no | no | no | no | no | A film that fails or ends says nothing |
+| Video: `loop` | yes | ? | ? | ? | ? | ? | It stops at the end |
+| Video: `data:` URLs | yes (through a temporary file) | no | no | no | no | ? | Nothing plays |
+| Web view: `navigation` event (`loading,back,forward,progress,url,title`) | yes | no | no | no | no | no | Back and forward cannot be shown, no title |
+| Web view: `load_error` when a page fails to load | yes | no | no | no | no | no | An empty page |
+
 ## Overlays
 
 | What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
@@ -78,6 +90,7 @@ the browser itself.
 | What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `animate_presence_exit` (leave animation of a node that stays mounted) | yes | no | no | no | no | no | It disappears at once |
+| `current_color` prop of a canvas (its `batch` in the colour of the text around it; in `opraying/ui-runtime`, no host work) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | Icons keep the light theme's ink |
 | `cursor` prop | yes | n/a | n/a | yes | no | yes | The arrow stays over links and column edges |
 | Text outside a clip is drawn before a transform brings it in | yes | ? | ? | ? | ? | n/a | Blank text after scrolling sideways |
 | Text of a field that is edited where a transform brought it | yes | ? | ? | ? | ? | n/a | The field looks empty while it is edited |
@@ -100,6 +113,7 @@ the browser itself.
 | Popover anchor and focus | `HostAppKit/appkit_popover.mbt`: `view_rect_in_window`, `window_of_field` |
 | `scroll_into_view`, `native_focus` | `HostAppKit/appkit_layout.mbt`, `run_host_effect` |
 | Text area | `HostAppKit/appkit_text_area.mbt` |
+| Video, web view | `HostAppKit/appkit_video.mbt`, `HostAppKit/appkit_webview.mbt` |
 | Leave animation | `HostMotionAppKit/appkit_motion.mbt`, `animate_presence_exit` |
 
 `HostOps` fields have defaults, so a host that lacks one still compiles: the

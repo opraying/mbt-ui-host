@@ -679,7 +679,7 @@ pub fn bind_window_lifecycle(
         if !auto_focus_cleared.val && !surface.closed {
           auto_focus_cleared.val = true
           if surface.focused_node is None {
-            ignore(window.make_first_responder(None))
+            surface.focus_nothing(window)
           }
         }
       },
