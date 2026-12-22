@@ -33,6 +33,7 @@ the browser itself.
 | Page Up, Page Down for the current list | yes | ? | ? | ? | no | ? | The selection moves one row at a time |
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
+| Keyboard goes to a pressed `slider` / `spinbutton`, and typed digits to the latter | yes | no | n/a | no | no | yes | The time field and sliders only follow the pointer |
 | `edit_keys` prop (Tab and Escape of a focused field as `keydown`; Escape also without it, outside dialogs) | yes | no | n/a | no | no | yes (the browser reports both) | Tab leaves the cell being edited, Escape does nothing |
 | Return, and Option with Up or Down, for the current list | yes | no | no | no | no | ? | Return does not open the cell of the chosen row, rows are moved by dragging only |
 | Escape during a drag (`PointerCancel`, so `pan_cancel`) | yes | n/a | n/a | no | no | no | A drag can only be taken back where the component handles the key itself |

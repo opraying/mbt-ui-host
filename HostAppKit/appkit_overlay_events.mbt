@@ -320,8 +320,9 @@ fn AppKitSurface::note_key_scope(self : AppKitSurface, from_id : Int32) -> Unit 
 }
 
 ///|
-/// A press on a row gives its list the keyboard; a press anywhere else takes
-/// the focus (and its ring) off a button that was reached with Tab.
+/// A press on a row gives its list the keyboard, one on a slider or a stepped
+/// field gives it to that; a press anywhere else takes the focus (and its ring)
+/// off a button that was reached with Tab.
 fn AppKitSurface::move_focus_for_click(
   self : AppKitSurface,
   pressed : Int32,
@@ -334,6 +335,10 @@ fn AppKitSurface::move_focus_for_click(
     if self.nodes.get(list) is Some(n) && n.key_focus {
       ignore(win.make_first_responder(Some(n.view.as_nsresponder())))
     }
+  } else if self.nodes.get(pressed) is Some(n) &&
+    n.key_focus &&
+    self.is_key_value(pressed, n) {
+    ignore(win.make_first_responder(Some(n.view.as_nsresponder())))
   } else if self.focused_node is Some(fid) &&
     fid != pressed &&
     self.nodes.get(fid) is Some(f) &&
@@ -619,7 +624,7 @@ fn types_text(ev : @AppKit.NSEvent) -> Bool {
 
 ///|
 /// A typed letter for what looks its rows up by them: the open menu, else a
-/// focused button (a closed select), else the current list.
+/// focused button (a closed select) or stepped field, else the current list.
 fn AppKitSurface::route_typed(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
@@ -632,7 +637,7 @@ fn AppKitSurface::route_typed(
   if self.focused_node is Some(id) &&
     self.nodes.get(id) is Some(button) &&
     button.kind is (RowButton | Button) &&
-    button.type_select &&
+    (button.type_select || button.aria_role == "spinbutton") &&
     self.node_handles_key(id) {
     self.emit_event(id, KeyDown(input_key_name(ev)))
     return true

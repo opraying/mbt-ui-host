@@ -506,6 +506,19 @@ fn AppKitSurface::is_key_list(
 }
 
 ///|
+/// A control that is a value the keys change: like a text field it takes the
+/// keyboard when it is pressed, where a button leaves it with what had it.
+fn AppKitSurface::is_key_value(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Bool {
+  node.kind == RowButton &&
+  node.aria_role is ("spinbutton" | "slider") &&
+  self.node_handles_key(id)
+}
+
+///|
 fn AppKitSurface::key_focus_changed(
   self : AppKitSurface,
   id : Int32,
@@ -525,14 +538,20 @@ fn AppKitSurface::key_focus_changed(
     self.focused_node = None
     self.emit_event(prev, Focus(false))
   }
-  // Focus reached with the mouse is not shown (CSS `:focus-visible`).
-  if current_event_is(@AppKit.NSEventType::key_down()) &&
-    self.nodes.get(id) is Some(node) {
+  // Focus reached with the mouse is not shown (CSS `:focus-visible`), but in a
+  // field that is typed in.
+  if self.nodes.get(id) is Some(node) &&
+    (
+      current_event_is(@AppKit.NSEventType::key_down()) ||
+      node.aria_role == "spinbutton"
+    ) {
     self.focused_node = Some(id)
     let (shadows, outline) = (node.shadows_spec, node.outline_spec)
     self.emit_event(id, Focus(true))
     // The skin's own ring is enough. Views without one get the system's.
-    let styled = node.shadows_spec != shadows || node.outline_spec != outline
+    let styled = node.shadows_spec != shadows ||
+      node.outline_spec != outline ||
+      node.aria_role == "spinbutton"
     node.view.set_focus_ring_type(
       if styled {
         @AppKit.NSFocusRingType::none()
@@ -547,6 +566,8 @@ fn AppKitSurface::key_focus_changed(
       id
     }
     ignore(self.reveal_node(target, None))
+  } else if self.nodes.get(id) is Some(node) && self.is_key_value(id, node) {
+    node.view.set_focus_ring_type(@AppKit.NSFocusRingType::none())
   }
 }
 
@@ -572,6 +593,7 @@ fn AppKitSurface::join_key_focus(
   node : AppKitNode,
 ) -> Unit {
   let list = self.is_key_list(id, node)
+  let value = self.is_key_value(id, node)
   if node.key_focus || !(list || node.kind is (RowButton | Link)) {
     return
   }
@@ -580,12 +602,13 @@ fn AppKitSurface::join_key_focus(
     ensure_callback_container_class(node.view)
   }
   key_focus_views[node.view.as_object().raw_ptr().addr()] = {
-    takes_click: list,
+    takes_click: list || value,
     changed: fn(on) { self.key_focus_changed(id, on) },
   }
-  // Buttons follow the system's "Keyboard navigation" setting, lists are always
-  // reachable.
+  // Buttons follow the system's "Keyboard navigation" setting, lists and fields
+  // are always reachable.
   let reachable = list ||
+    (value && node.aria_role == "spinbutton") ||
     @AppKit.NSApplication::shared_application().is_full_keyboard_access_enabled()
   if !node.tab_index_override {
     ignore(node.view.set_can_become_key_view(Some(reachable)))

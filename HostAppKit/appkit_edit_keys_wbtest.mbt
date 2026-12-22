@@ -82,3 +82,34 @@ test "a value set under the caret leaves the caret behind it" {
   surface.set_prop(field, Value("130"))
   assert_eq(tf.selection_range(), Some((1, 1)))
 }
+
+///|
+test "a stepped field takes the keyboard when it is pressed, and what is typed" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let make = fn(role : String) {
+    let id = surface.create_node(RowButton)
+    surface.nodes.get(id).unwrap().aria_role = role
+    surface.insert_before(0, id, None)
+    surface.set_handled_events(id, @HostDriverCore.HOST_HANDLES_KEY)
+    id
+  }
+  let field = make("spinbutton")
+  let slider = make("slider")
+  let button = make("button")
+  let is_value = fn(id : Int32) {
+    surface.is_key_value(id, surface.nodes.get(id).unwrap())
+  }
+  assert_true(is_value(field))
+  assert_true(is_value(slider))
+  assert_false(is_value(button))
+  let seen : Array[@UiHostCore.HostEvent] = []
+  for id in [field, slider] {
+    surface.nodes.get(id).unwrap().listener = Some(fn(ev) { seen.push(ev) })
+  }
+  surface.focused_node = Some(field)
+  assert_true(surface.route_typed(pressed_key(18)))
+  assert_eq(seen, [KeyDown("1")])
+  // A slider has no use for letters.
+  surface.focused_node = Some(slider)
+  assert_false(surface.route_typed(pressed_key(18)))
+}
