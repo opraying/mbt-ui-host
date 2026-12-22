@@ -563,6 +563,33 @@ fn AppKitSurface::bind_copy_command(
 }
 
 ///|
+/// Whether the key writes something: no shortcut, no function key.
+fn types_text(ev : @AppKit.NSEvent) -> Bool {
+  let mods = input_mods_of(ev)
+  if mods.meta || mods.control {
+    return false
+  }
+  match ev.characters().unwrap_or("").get_char(0) {
+    Some(c) => c > ' ' && c != '\u{7f}' && !(c is ('\u{F700}'..<='\u{F8FF}'))
+    None => false
+  }
+}
+
+///|
+/// A typed letter for the current list, when it looks rows up by them.
+fn AppKitSurface::route_typed(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard self.key_scope is Some(id) &&
+    self.nodes.get(id) is Some(list) &&
+    list.type_select else {
+    return false
+  }
+  self.route_list_key(ev)
+}
+
+///|
 fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
   ev
   .modifier_flags()
@@ -606,10 +633,13 @@ fn AppKitSurface::bind_overlay_escape(
       // menu's Select All.
       let all = is_select_all(ev)
       let copy = is_copy(ev)
-      // Escape, the arrows, Home, End; Return, Enter and Space for a menu.
+      let typed = types_text(ev)
+      // Escape, the arrows, Home, End, Page Up and Down; Return, Enter and
+      // Space for a menu.
       if !all &&
         !copy &&
-        !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
+        !typed &&
+        !(code is (53 | 123..<=126 | 115 | 119 | 116 | 121 | 36 | 76 | 49)) {
         return Some(ev)
       }
       guard ev.window() is Some(key_win) else { return Some(ev) }
@@ -620,6 +650,14 @@ fn AppKitSurface::bind_overlay_escape(
       match key_win.first_responder() {
         Some(r) if responder_has_marked_text(r) => return Some(ev)
         _ => ()
+      }
+      if typed {
+        return if !(key_win.first_responder() is Some(r) && responder_copies(r)) &&
+          self.route_typed(ev) {
+          None
+        } else {
+          Some(ev)
+        }
       }
       if copy {
         // Also without an Edit menu.

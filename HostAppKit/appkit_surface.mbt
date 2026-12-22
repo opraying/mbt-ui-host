@@ -153,6 +153,8 @@ priv struct AppKitNode {
   mut handled_events : UInt32
   mut aria_role : String
   mut aria_multiselectable : Bool
+  /// Typed letters go to the list, to find a row (prop `type_select`).
+  mut type_select : Bool
   mut aria_label : String
   mut aria_checked : String
   mut aria_selected : String
@@ -585,6 +587,7 @@ fn make_base_node(
     handled_events: 0U,
     aria_role: "",
     aria_multiselectable: false,
+    type_select: false,
     aria_label: "",
     aria_checked: "",
     aria_selected: "",
