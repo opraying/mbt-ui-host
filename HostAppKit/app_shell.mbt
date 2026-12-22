@@ -479,6 +479,22 @@ pub fn setup_standard_menus(
   let edit_menu = @AppKit.NSMenu::new_with_title("Edit")
   ignore(
     edit_menu.add_item_with_title(
+      "Undo",
+      action=Some(@Objc2Runtime.sel_register(b"undo:")),
+      key_equivalent="z",
+    ),
+  )
+  // A capital letter is the letter with Shift.
+  ignore(
+    edit_menu.add_item_with_title(
+      "Redo",
+      action=Some(@Objc2Runtime.sel_register(b"redo:")),
+      key_equivalent="Z",
+    ),
+  )
+  edit_menu.add_item(@AppKit.NSMenuItem::separator_item())
+  ignore(
+    edit_menu.add_item_with_title(
       "Cut",
       action=Some(@Objc2Runtime.sel_register(b"cut:")),
       key_equivalent="x",

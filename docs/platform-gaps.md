@@ -53,6 +53,17 @@ the browser itself.
 | `pan_hold` prop (event once a drag rests; in `opraying/ui-runtime`, needs `schedule_frame`) | yes | ? | ? | ? | ? | ? | A closed folder does not open under a drag |
 | Programmatic scroll while the user is scrolling | yes | no (dropped) | ? | ? | ? | ? | Content jumps or stays where it was |
 
+## Text area (`ui:custom:text_area`)
+
+| What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `text_runs` prop (style, size and colour of ranges) | yes | no | no | no | no | no | Source text in one style |
+| `selection` prop and `select` event | yes | no | no | no | no | no | Format buttons act on nothing, and do not show where the caret is |
+| `text_keys` prop and `text_key` event | yes | no | no | no | no | no | Tab leaves the field, Return does not continue a list |
+| `bare`, `text_inset`, `font_size`, `font_mono`, `line_height`, `text_color` | yes | no | no | no | no | no | The system's own field inside the component's frame |
+| Runs in one paragraph (`__rich_runs`) | yes | ? | ? | ? | ? | no | Plain text |
+| Links inside such a paragraph | no | no | no | no | no | no | Styled as links, a press does nothing (`TextRun` has no `href`) |
+
 ## Overlays
 
 | What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
@@ -88,6 +99,7 @@ the browser itself.
 | Context menu | `HostAppKit/appkit_popover.mbt`, search `HOST_HANDLES_CONTEXT_MENU` |
 | Popover anchor and focus | `HostAppKit/appkit_popover.mbt`: `view_rect_in_window`, `window_of_field` |
 | `scroll_into_view`, `native_focus` | `HostAppKit/appkit_layout.mbt`, `run_host_effect` |
+| Text area | `HostAppKit/appkit_text_area.mbt` |
 | Leave animation | `HostMotionAppKit/appkit_motion.mbt`, `animate_presence_exit` |
 
 `HostOps` fields have defaults, so a host that lacks one still compiles: the

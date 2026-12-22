@@ -379,6 +379,8 @@ pub struct AppKitSurface {
   priv mut last_announcement : String
   priv mut vibrate_count : Int32
   priv mut focused_node : Int32?
+  // The text view with the caret, for the keys it was asked to hand over.
+  priv mut key_taker : ((@AppKit.NSEvent) -> Bool)?
   priv mut flush_cb : (() -> Unit)?
   priv mut flush_waker : @Objc2Runtime.MainLoopWaker?
   priv mut frame_cb : ((Double) -> Unit)?
@@ -723,6 +725,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     last_announcement: "",
     vibrate_count: 0,
     focused_node: None,
+    key_taker: None,
     flush_cb: None,
     flush_waker: None,
     frame_cb: None,
@@ -821,6 +824,7 @@ pub fn AppKitSurface::new_headless(
     last_announcement: "",
     vibrate_count: 0,
     focused_node: None,
+    key_taker: None,
     flush_cb: None,
     flush_waker: None,
     frame_cb: None,

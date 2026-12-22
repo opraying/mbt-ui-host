@@ -712,6 +712,13 @@ fn AppKitSurface::bind_overlay_escape(
       if self.closed {
         return Some(ev)
       }
+      if self.key_taker is Some(take) &&
+        !(ev.window() is Some(w) &&
+        w.first_responder() is Some(r) &&
+        responder_has_marked_text(r)) &&
+        take(ev) {
+        return None
+      }
       if code == 48 && self.route_edit_key(ev) {
         return None
       }

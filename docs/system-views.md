@@ -13,7 +13,7 @@ code is portable.
 
 | View | Props read | Event emitted |
 | --- | --- | --- |
-| `text_area` | `value`, `placeholder`, `disabled`, `nativeControlSize` | `Edit(text)` on committed text change |
+| `text_area` | `value`, `placeholder`, `disabled`, `nativeControlSize`; for editors `bare`, `text_inset`, `font_size`, `font_mono`, `line_height`, `text_color`, `text_runs` (`start,len,flags,size,color,bg;…`), `selection` (`a,b[,serial]`), `text_keys` (`tab shift+tab cmd+b`), see [platform-gaps.md](platform-gaps.md) | `Edit(text)` on committed text change; `select` (`a,b`), `text_key` (`name`) |
 | `radio` | `title`, `checked` (controlled), `disabled`, `color` | `Press` on click (never toggles locally) |
 | `stepper` | `num_value`, `min`, `max`, `step`, `disabled` | `ChangeNum(value)`, clamped to `[min, max]` |
 | `date_picker` | `num_value` (epoch ms), `dateMode` / `dateModeCode` (`date` 0, `time` 1, `datetime` 2), `disabled` | `ChangeNum(epoch_ms)` |
