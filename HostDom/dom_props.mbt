@@ -116,8 +116,31 @@ fn DomNativeSurface::set_prop(
     FlexShrink(v) => set_style(outer, "flexShrink", v.to_string())
     FillCross(fc) =>
       set_style(outer, "alignItems", if fc { "stretch" } else { "flex-start" })
+    CustomProp("placement", Str(side)) if node.widget
+      is DPopover(wrap, _, panel) => {
+      set_attr_safe(panel, "data-side", side)
+      place_popover_panel_js(wrap.as_any(), panel.as_any())
+    }
+    CustomProp("offset", Num(n)) if node.widget is DPopover(wrap, _, panel) => {
+      set_attr_safe(panel, "data-offset", n.to_string())
+      place_popover_panel_js(wrap.as_any(), panel.as_any())
+    }
+    CustomProp("hint", Bool(b)) if node.widget is DPopover(_, _, panel) =>
+      set_style(panel, "pointerEvents", if b { "none" } else { "" })
     Align(a) =>
       match node.widget {
+        DPopover(wrap, _, panel) => {
+          set_attr_safe(
+            panel,
+            "data-align",
+            match a {
+              Center => "center"
+              End => "end"
+              _ => "start"
+            },
+          )
+          place_popover_panel_js(wrap.as_any(), panel.as_any())
+        }
         DText(el) => {
           let ta = match a {
             Start | Stretch => "left"
@@ -465,6 +488,7 @@ fn DomNativeSurface::set_prop(
           if is_open {
             remove_attr_safe(panel, "hidden")
             set_attr_safe(btn, "aria-expanded", "true")
+            place_popover_panel_js(wrap.as_any(), panel.as_any())
             install_outside_dismiss(self.doc, node, wrap, fn() {
               node.emit(Dismiss)
             })
