@@ -34,6 +34,7 @@ the browser itself.
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
 | Keyboard goes to a pressed `slider` / `separator` / `spinbutton`, and typed digits to the latter | yes | no | n/a | no | no | yes | The time field and sliders only follow the pointer |
+| `elapse_ms` prop and `elapse` event (session frames, no host work) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | Messages of a `toaster` stay until they are closed |
 | `animate_layout` prop (a new value moves what the change moves; needs the host's `animate_frame`) | yes | yes | ? | ? | ? | no | Folding sections open and close at once |
 | `edit_keys` prop (Tab and Escape of a focused field as `keydown`; Escape also without it, outside dialogs) | yes | no | n/a | no | no | yes (the browser reports both) | Tab leaves the cell being edited, Escape does nothing |
 | Return, and Option with Up or Down, for the current list | yes | no | no | no | no | ? | Return does not open the cell of the chosen row, rows are moved by dragging only |

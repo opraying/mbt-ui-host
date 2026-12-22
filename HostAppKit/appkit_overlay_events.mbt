@@ -494,6 +494,19 @@ fn AppKitSurface::route_list_return(
 }
 
 ///|
+/// Whether something above the page takes keys. A message in a corner lies
+/// there too and takes none.
+fn AppKitSurface::dialog_is_open(self : AppKitSurface) -> Bool {
+  self.top_layer_ids
+  .iter()
+  .any(fn(id) {
+    self.nodes.get(id) is Some(n) &&
+    !n.is_hidden &&
+    self.first_key_handler(id) is Some(_)
+  })
+}
+
+///|
 /// Tab or Escape in a focused field that listens for keys: Tab only with
 /// `edit_keys`, Escape also without in a field outside dialogs (there it closes
 /// the dialog). The field editor reports neither.
@@ -505,7 +518,7 @@ fn AppKitSurface::route_edit_key(
     self.nodes.get(id) is Some(node) &&
     node.kind is (TextField | SearchField) &&
     self.node_handles_key(id) &&
-    (node.edit_keys || (ev.key_code() == 53 && self.top_layer_ids.is_empty())) else {
+    (node.edit_keys || (ev.key_code() == 53 && !self.dialog_is_open())) else {
     return false
   }
   // Escape ends a composition first.
