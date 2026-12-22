@@ -1062,8 +1062,13 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
             )
             let colors : Array[(Double, Double, Double, Double)] = []
             let locs : Array[Double] = []
-            for st in lin.stops {
-              let c = @TailwindTokens.RgbaColor::from_u32(st.color)
+            for
+              st in @FabricStyle.css_gradient_stops(
+                lin.stops.map(fn(st) {
+                  (@TailwindTokens.RgbaColor::from_u32(st.color), st.position)
+                }),
+              ) {
+              let (c, at) = st
               colors.push(
                 (
                   c.r().to_double() / 255.0,
@@ -1072,7 +1077,7 @@ fn sync_appkit_gradient(node : AppKitNode) -> Unit {
                   c.a().to_double() / 255.0,
                 ),
               )
-              locs.push(st.position)
+              locs.push(at)
             }
             gl.set_colors_rgba(colors[:])
             gl.set_location_stops(locs[:])
@@ -1735,51 +1740,8 @@ fn AppKitSurface::apply_visuals_on_node(
     apply_appkit_cursor_mode(node, visuals.view.cursor)
   }
   if full || !(patch.tab_index is Keep) {
-    let prev_focusable = node.tab_index_focusable
-    let prev_val = node.tab_index_val
-    match visuals.view.tab_index {
-      Some(ti) => {
-        let focusable = ti >= 0
-        node.tab_index_override = true
-        node.tab_index_focusable = focusable
-        node.tab_index_val = Some(ti)
-        ignore(node.view.set_accepts_first_responder(Some(focusable)))
-        ignore(node.view.set_needs_panel_to_become_key(Some(false)))
-        ignore(
-          focusable_view(node).set_can_become_key_view(
-            Some(focusable && !node.disabled),
-          ),
-        )
-      }
-      None =>
-        if node.tab_index_override {
-          node.tab_index_override = false
-          node.tab_index_focusable = false
-          node.tab_index_val = None
-          ignore(node.view.set_accepts_first_responder(None))
-          ignore(node.view.set_needs_panel_to_become_key(None))
-          ignore(
-            focusable_view(node).set_can_become_key_view(
-              if node.disabled {
-                Some(false)
-              } else {
-                None
-              },
-            ),
-          )
-        }
-    }
-    if node.tab_index_val != prev_val ||
-      node.tab_index_focusable != prev_focusable {
-      self.key_view_loop_dirty = true
-    }
-    if node.tab_index_focusable != prev_focusable {
-      let (fw, fh) = node_layout_size(node)
-      sync_appkit_focus_ring_radius(
-        node,
-        clamp_appkit_corner_radius(node.corner_radius, fw, fh),
-      )
-    }
+    node.tab_index_visual = visuals.view.tab_index
+    self.sync_tab_index(node)
   }
   if full ||
     !(patch.transform is Keep) ||
@@ -2344,5 +2306,63 @@ fn AppKitSurface::apply_visuals_on_node(
         }
       }
     }
+  }
+}
+
+///|
+/// The place of a node in the Tab order: from its style, else its `tabindex`.
+/// Below zero it is no stop, whatever it is.
+fn AppKitSurface::sync_tab_index(
+  self : AppKitSurface,
+  node : AppKitNode,
+) -> Unit {
+  let index = match node.tab_index_visual {
+    Some(_) => node.tab_index_visual
+    None => node.tab_index_prop
+  }
+  let prev_focusable = node.tab_index_focusable
+  let prev_val = node.tab_index_val
+  match index {
+    Some(ti) => {
+      let focusable = ti >= 0
+      node.tab_index_override = true
+      node.tab_index_focusable = focusable
+      node.tab_index_val = Some(ti)
+      ignore(node.view.set_accepts_first_responder(Some(focusable)))
+      ignore(node.view.set_needs_panel_to_become_key(Some(false)))
+      ignore(
+        focusable_view(node).set_can_become_key_view(
+          Some(focusable && !node.disabled),
+        ),
+      )
+    }
+    None =>
+      if node.tab_index_override {
+        node.tab_index_override = false
+        node.tab_index_focusable = false
+        node.tab_index_val = None
+        ignore(node.view.set_accepts_first_responder(None))
+        ignore(node.view.set_needs_panel_to_become_key(None))
+        ignore(
+          focusable_view(node).set_can_become_key_view(
+            if node.disabled {
+              Some(false)
+            } else {
+              None
+            },
+          ),
+        )
+      }
+  }
+  if node.tab_index_val != prev_val ||
+    node.tab_index_focusable != prev_focusable {
+    self.key_view_loop_dirty = true
+  }
+  if node.tab_index_focusable != prev_focusable {
+    let (fw, fh) = node_layout_size(node)
+    sync_appkit_focus_ring_radius(
+      node,
+      clamp_appkit_corner_radius(node.corner_radius, fw, fh),
+    )
   }
 }

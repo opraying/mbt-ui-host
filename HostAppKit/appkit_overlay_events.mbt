@@ -395,6 +395,50 @@ fn focus_key_stop(node : AppKitNode, win : @AppKit.NSWindow) -> Bool {
 }
 
 ///|
+/// The area of keys (`is_key_area`) a mouse-down lands in.
+fn AppKitSurface::pressed_area(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Int32? {
+  guard self.view_under(ev) is Some(hit) else { return None }
+  let mut found : Int32? = None
+  self.nodes.each(fn(id, n) {
+    if n.key_focus &&
+      !n.disabled &&
+      self.is_key_area(id, n) &&
+      hit.is_descendant_of(n.view) {
+      found = Some(id)
+    }
+  })
+  found
+}
+
+///|
+/// Any key for the focused area of keys. Tab goes on to the next stop, Escape
+/// closes the dialog the area is in, and a shortcut with Command also reaches
+/// the menus.
+fn AppKitSurface::route_area_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard self.open_popovers.is_empty() &&
+    self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    self.is_key_area(id, node) &&
+    self.window is Some(win) &&
+    ev.window() is Some(w) &&
+    w.as_object().raw_ptr().addr() == win.as_object().raw_ptr().addr() else {
+    return false
+  }
+  let code = ev.key_code()
+  if code == 48 || (code == 53 && self.dialog_is_open()) {
+    return false
+  }
+  self.emit_event(id, KeyDown(input_key_name(ev)))
+  !input_mods_of(ev).meta
+}
+
+///|
 /// Tab / Shift+Tab along the loop. AppKit's own walk starts from wherever the
 /// window last was, so it can leave an open dialog and skip the first stop.
 /// Returns `false` for keys that are not ours: a text editor or a web view
@@ -717,6 +761,9 @@ fn AppKitSurface::bind_overlay_escape(
         w.first_responder() is Some(r) &&
         responder_has_marked_text(r)) &&
         take(ev) {
+        return None
+      }
+      if self.route_area_key(ev) {
         return None
       }
       if code == 48 && self.route_edit_key(ev) {

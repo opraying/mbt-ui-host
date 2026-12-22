@@ -232,8 +232,13 @@ fn sync_uikit_gradient(node : UIKitNode, scale : Double) -> Unit {
         apply_uikit_corner_curve(gl_layer, node.corner_curve)
         let colors : Array[(Double, Double, Double, Double)] = []
         let locs : Array[Double] = []
-        for st in lin.stops {
-          let c = @TailwindTokens.RgbaColor::from_u32(st.color)
+        for
+          st in @FabricStyle.css_gradient_stops(
+            lin.stops.map(fn(st) {
+              (@TailwindTokens.RgbaColor::from_u32(st.color), st.position)
+            }),
+          ) {
+          let (c, at) = st
           colors.push(
             (
               c.r().to_double() / 255.0,
@@ -242,7 +247,7 @@ fn sync_uikit_gradient(node : UIKitNode, scale : Double) -> Unit {
               c.a().to_double() / 255.0,
             ),
           )
-          locs.push(st.position)
+          locs.push(at)
         }
         gl.set_colors_rgba(colors[:])
         gl.set_location_stops(locs[:])

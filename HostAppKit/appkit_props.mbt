@@ -529,7 +529,7 @@ fn AppKitSurface::set_prop_on_node(
       node.button_variant = v
       match node.button {
         Some(btn) if node.kind != RowButton && node.kind != Checkbox => {
-          configure_button_variant(btn, v, is_menu=node.kind == MenuButton)
+          configure_button_variant(btn, v)
           refresh_button_tint(node)
         }
         _ => ()
@@ -634,6 +634,7 @@ fn AppKitSurface::set_prop_on_node(
               configure_button_symbol(btn, node.button_symbol, !t.is_empty())
               refresh_button_tint(node)
             }
+            sync_menu_button_mark(node)
           }
           None => ()
         }
@@ -800,12 +801,14 @@ fn AppKitSurface::set_prop_on_node(
           node.button_symbol = sym
           configure_button_symbol(btn, sym, !node.button_title.is_empty())
           refresh_button_tint(node)
+          sync_menu_button_mark(node)
         }
         _ => ()
       }
     }
     Items(pairs) => {
       node.items = pairs
+      sync_menu_button_mark(node)
       match node.segmented {
         Some(seg) => {
           node.applying.val = true
@@ -1115,6 +1118,14 @@ fn AppKitSurface::set_prop_on_node(
     | ScrollOffsetY(_)
     | ClassName(_)
     | Chrome(_) => ()
+    CustomProp("tabindex" | "tabIndex" | "tab_index" | "attr:tabindex", v) => {
+      node.tab_index_prop = match v {
+        Num(n) => Some(n.to_int())
+        Str(raw) => @UiHostCore.parse_double_wire(raw).map(fn(n) { n.to_int() })
+        _ => None
+      }
+      self.sync_tab_index(node)
+    }
     CustomProp(ck, Str(raw)) if ck.has_prefix("macos") =>
       // `macos={…}` platform props (`macosKeyEquivalent`, `macosKeyModifiers`).
       match node.button {

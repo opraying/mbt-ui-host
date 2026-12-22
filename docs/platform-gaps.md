@@ -16,7 +16,7 @@ How to read a cell:
 - **?**: there is code, but nobody has compared the behaviour with AppKit.
 - **n/a**: the platform has no such thing.
 
-Read from the source on 2026-12-22, not from running apps on those platforms.
+Read from the source on 2026-12-23, not from running apps on those platforms.
 `HostDom` is the host for a retained session in a browser; apps built with
 `opraying/ui` for the web render through its `UiDom` and get these events from
 the browser itself.
@@ -34,6 +34,8 @@ the browser itself.
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
 | Keyboard goes to a pressed `slider` / `separator` / `spinbutton`, and typed digits to the latter | yes | no | n/a | no | no | yes | The time field and sliders only follow the pointer |
+| `role="application"` with a `keydown` handler: a press gives it the keyboard, then every key but Tab is its own (Command shortcuts also reach the menus) | yes | no | n/a | no | no | yes, with `tabIndex` | Boards, drawings and fields that record a shortcut get no keys |
+| `tabindex` attribute (below zero: no Tab stop; zero: one; `tab-*` classes come first) | yes | no | n/a | no | no | yes (the browser) | Rows meant to be passed by Tab are stops |
 | `elapse_ms` prop and `elapse` event (session frames, no host work) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | Messages of a `toaster` stay until they are closed |
 | `animate_layout` prop (a new value moves what the change moves; needs the host's `animate_frame`) | yes | yes | ? | ? | ? | no | Folding sections open and close at once |
 | `edit_keys` prop (Tab and Escape of a focused field as `keydown`; Escape also without it, outside dialogs) | yes | no | n/a | no | no | yes (the browser reports both) | Tab leaves the cell being edited, Escape does nothing |
@@ -123,7 +125,8 @@ and show what a host must report.
 
 ## System events (`mbt-caps` / `mbt-caps-native`)
 
-What an app hears back from the system. macOS (`CapsMacos`) has all of it.
+What an app hears back from the system. macOS (`CapsMacos`) has all of the
+events in this table.
 
 | Event | API | Missing on |
 | --- | --- | --- |
@@ -138,3 +141,19 @@ app bundle, asks for permission the first time, and reports a refusal as
 accelerators as key equivalents. The dock menu (`set_dock_menu`) is built but
 not handed to the Dock yet, on macOS either. Secondary windows have no way to
 hold a view tree: they open empty.
+
+Not real yet, on macOS either: the battery level, the state of the network with
+its changes, and the events for sleep, wake and going to the background. They
+come from the in-memory driver, so an app gets a fixed answer.
+
+| Also | macOS | Elsewhere |
+| --- | --- | --- |
+| Programs an app starts (`Process`) | output while it runs, standard input, exit code | Linux has the same driver (`PosixProcessDriver`), not run there yet; Windows has its own |
+| Share menu (`share`) | the system's menu, at the pointer | see each `ShareDriver` |
+
+## Native controls
+
+| What | AppKit | Elsewhere |
+| --- | --- | --- |
+| A menu button shows whether it chooses (two chevrons, a tick beside the item in its title) or acts (one chevron) | yes | no: a plain button |
+| Gradients fade as in CSS when a stop is see-through (`css_gradient_stops` of `opraying/fabric`) | yes, and UIKit | canvas gradients everywhere take the stops as they are |

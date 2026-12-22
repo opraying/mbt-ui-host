@@ -143,7 +143,7 @@ fn configure_paint_gradient(
 ) -> Unit {
   let colors : Array[(Double, Double, Double, Double)] = []
   let locs : Array[Double] = []
-  for s in spec.unit_stops(fw, fh) {
+  for s in @FabricStyle.css_gradient_stops(spec.unit_stops(fw, fh)) {
     let (c, f) = s
     colors.push(
       (

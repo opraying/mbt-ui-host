@@ -740,6 +740,13 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
         self.pressed_input(ev) is Some(id) {
         self.emit_event(id, Press)
       }
+      if ev.type_() == @AppKit.NSEventType::left_mouse_down() &&
+        self.pressed_area(ev) is Some(id) &&
+        self.focused_node != Some(id) &&
+        self.nodes.get(id) is Some(area) &&
+        self.window is Some(win) {
+        ignore(win.make_first_responder(Some(area.view.as_nsresponder())))
+      }
       Some(ev)
     }),
   )

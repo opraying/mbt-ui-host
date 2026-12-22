@@ -143,6 +143,9 @@ priv struct AppKitNode {
   mut tab_index_override : Bool
   mut tab_index_focusable : Bool
   mut tab_index_val : Int32?
+  /// What the style asks for, and what the `tabindex` attribute does.
+  mut tab_index_visual : Int32?
+  mut tab_index_prop : Int32?
   mut has_key_view_link : Bool
   /// Registered in `key_focus_views`.
   mut key_focus : Bool
@@ -585,6 +588,8 @@ fn make_base_node(
     tab_index_override: false,
     tab_index_focusable: false,
     tab_index_val: None,
+    tab_index_visual: None,
+    tab_index_prop: None,
     has_key_view_link: false,
     key_focus: false,
     top_layer: false,

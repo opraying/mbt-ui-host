@@ -528,7 +528,7 @@ fn AppKitSurface::create_node(
     MenuButton => {
       let btn = @AppKit.NSButton::button_with_title("")
       btn.set_bordered(true)
-      btn.set_bezel_style(@AppKit.NSBezelStyle::toolbar())
+      btn.set_bezel_style(@AppKit.NSBezelStyle::push())
       btn.set_content_tint_color(Some(resolve_color(Primary)))
       ignore(
         btn
@@ -558,8 +558,7 @@ fn AppKitSurface::create_node(
                   )
                   n.menu_subs.push(sub)
                 } else {
-                  let is_checked = !n.selected_id.is_empty() &&
-                    item_id == n.selected_id
+                  let is_checked = item_id == menu_button_choice(n)
                   let sub = menu.add_action_item(
                     item_label,
                     fn(_) { self.emit_event(id, ChangeStr(item_id)) },
@@ -576,7 +575,7 @@ fn AppKitSurface::create_node(
         }),
       )
       base.button = Some(btn)
-      base.button_variant = "toolbar"
+      base.button_variant = ""
       base
     }
     SearchField => {
@@ -1515,6 +1514,8 @@ fn AppKitSurface::prepare_for_recycle(
   }
   ignore(focusable_view(node).set_can_become_key_view(None))
   node.tab_index_val = None
+  node.tab_index_visual = None
+  node.tab_index_prop = None
   node.aria_role = ""
   node.aria_label = ""
   node.aria_checked = ""

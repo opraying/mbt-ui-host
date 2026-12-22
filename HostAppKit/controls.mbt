@@ -1395,11 +1395,7 @@ fn is_filled_button_variant(variant : String) -> Bool {
 }
 
 ///|
-fn configure_button_variant(
-  btn : @AppKit.NSButton,
-  variant : String,
-  is_menu~ : Bool = false,
-) -> Unit {
+fn configure_button_variant(btn : @AppKit.NSButton, variant : String) -> Unit {
   btn.set_bezel_color(None)
   match variant {
     "plain" | "ghost" | "borderless" => btn.set_bordered(false)
@@ -1427,13 +1423,51 @@ fn configure_button_variant(
     }
     _ => {
       btn.set_bordered(true)
-      if is_menu {
-        btn.set_bezel_style(@AppKit.NSBezelStyle::toolbar())
-      } else {
-        btn.set_bezel_style(@AppKit.NSBezelStyle::push())
-      }
+      btn.set_bezel_style(@AppKit.NSBezelStyle::push())
     }
   }
+}
+
+///|
+/// The choice whose name stands on a menu button: the one it was told, or the
+/// one that reads like its title.
+fn menu_button_choice(node : AppKitNode) -> String {
+  if !node.selected_id.is_empty() {
+    return node.selected_id
+  }
+  for pair in node.items {
+    if pair.1 == node.button_title && !pair.1.is_empty() {
+      return pair.0
+    }
+  }
+  ""
+}
+
+///|
+/// A menu button shows that there is a menu: up and down for one that names a
+/// choice, down for one that holds actions. A symbol of its own comes first.
+fn sync_menu_button_mark(node : AppKitNode) -> Unit {
+  guard node.kind == MenuButton && node.button is Some(btn) else { return }
+  if !node.button_symbol.is_empty() || node.button_title.is_empty() {
+    return
+  }
+  let name = if menu_button_choice(node).is_empty() {
+    "chevron.down"
+  } else {
+    "chevron.up.chevron.down"
+  }
+  guard @AppKit.NSImage::image_with_system_symbol_name(name) is Some(img) else {
+    return
+  }
+  let small = @AppKit.NSImageSymbolConfiguration::configuration_with_point_size(
+    9.0,
+    weight=0.3,
+  )
+  let img = img.image_with_symbol_configuration(small).unwrap_or(img)
+  img.set_template(true)
+  btn.set_image(Some(img))
+  btn.set_image_position(@AppKit.NSCellImagePosition::image_trailing())
+  btn.set_image_hugs_title(false)
 }
 
 ///|

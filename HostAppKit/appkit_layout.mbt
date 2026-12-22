@@ -208,7 +208,15 @@ fn measure_leaf_node(
             .size_that_fits(@CoreFoundation.CGSize::new(aw, ah))
           let w = if sz.width > 0.0 { sz.width.ceil() } else { 24.0 }
           let h = if sz.height > 0.0 { sz.height.ceil() } else { 22.0 }
-          (w, h)
+          // Air between the title and the mark at its end.
+          let mark = if node.kind == MenuButton &&
+            node.button_symbol.is_empty() &&
+            !node.button_title.is_empty() {
+            6.0
+          } else {
+            0.0
+          }
+          (w + mark, h)
         }
         None => (24.0, 22.0)
       }

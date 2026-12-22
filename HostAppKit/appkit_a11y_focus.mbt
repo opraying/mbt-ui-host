@@ -519,6 +519,18 @@ fn AppKitSurface::is_key_value(
 }
 
 ///|
+/// `role="application"` with a key handler (a board, a drawing, a field that
+/// records a shortcut): a press gives it the keyboard, and then every key is its
+/// own but Tab.
+fn AppKitSurface::is_key_area(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Bool {
+  node.aria_role == "application" && self.node_handles_key(id)
+}
+
+///|
 fn AppKitSurface::key_focus_changed(
   self : AppKitSurface,
   id : Int32,
@@ -543,7 +555,8 @@ fn AppKitSurface::key_focus_changed(
   if self.nodes.get(id) is Some(node) &&
     (
       current_event_is(@AppKit.NSEventType::key_down()) ||
-      node.aria_role == "spinbutton"
+      node.aria_role == "spinbutton" ||
+      self.is_key_area(id, node)
     ) {
     self.focused_node = Some(id)
     let (shadows, outline) = (node.shadows_spec, node.outline_spec)
@@ -551,7 +564,8 @@ fn AppKitSurface::key_focus_changed(
     // The skin's own ring is enough. Views without one get the system's.
     let styled = node.shadows_spec != shadows ||
       node.outline_spec != outline ||
-      node.aria_role == "spinbutton"
+      node.aria_role == "spinbutton" ||
+      !current_event_is(@AppKit.NSEventType::key_down())
     node.view.set_focus_ring_type(
       if styled {
         @AppKit.NSFocusRingType::none()
@@ -596,20 +610,22 @@ fn AppKitSurface::join_key_focus(
 ) -> Unit {
   let list = self.is_key_list(id, node)
   let value = self.is_key_value(id, node)
-  if node.key_focus || !(list || node.kind is (RowButton | Link)) {
+  let area = self.is_key_area(id, node)
+  if node.key_focus || !(list || area || node.kind is (RowButton | Link)) {
     return
   }
   node.key_focus = true
-  if list {
+  if list || area {
     ensure_callback_container_class(node.view)
   }
   key_focus_views[node.view.as_object().raw_ptr().addr()] = {
-    takes_click: list || value,
+    takes_click: list || value || area,
     changed: fn(on) { self.key_focus_changed(id, on) },
   }
   // Buttons follow the system's "Keyboard navigation" setting, lists and fields
   // are always reachable.
   let reachable = list ||
+    area ||
     (value && node.aria_role == "spinbutton") ||
     @AppKit.NSApplication::shared_application().is_full_keyboard_access_enabled()
   if !node.tab_index_override {
@@ -679,6 +695,7 @@ fn AppKitSurface::collect_key_view_candidates(
     if !excluded_by_tab {
       let eligible = node.tab_index_focusable ||
         (rows_join && self.is_key_list(node_id, node)) ||
+        self.is_key_area(node_id, node) ||
         (match node.kind {
           RowButton | Link =>
             rows_join &&

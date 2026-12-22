@@ -189,3 +189,43 @@ test "a list says that several of its rows can be chosen" {
   surface.set_prop(list, CustomProp("attr:aria-multiselectable", Str("false")))
   assert_false(multi())
 }
+
+///|
+test "an area of keys is a stop whatever it is made of; without a handler it is none" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let board = surface.create_node(VStack)
+  let still = surface.create_node(VStack)
+  surface.insert_before(0, board, None)
+  surface.insert_before(0, still, None)
+  surface.nodes.get(board).unwrap().aria_role = "application"
+  surface.nodes.get(still).unwrap().aria_role = "application"
+  surface.set_handled_events(board, @HostDriverCore.HOST_HANDLES_KEY)
+  surface.commit()
+  assert_eq(surface.key_view_loop_members, [board])
+  let node = surface.nodes.get(board).unwrap()
+  assert_true(node.key_focus)
+  assert_true(node.view.can_become_key_view())
+}
+
+///|
+test "tabindex: below zero is no stop, zero is one, the style comes first" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let rows = Array::makei(3, _ => {
+    let id = surface.create_node(RowButton)
+    surface.insert_before(0, id, None)
+    surface.set_handled_events(id, @HostDriverCore.HOST_HANDLES_PRESS)
+    id
+  })
+  let box = surface.create_node(VStack)
+  surface.insert_before(0, box, None)
+  surface.set_prop(rows[1], CustomProp("tabindex", Str("-1")))
+  surface.set_prop(rows[2], CustomProp("tabIndex", Num(-1.0)))
+  surface.set_prop(box, CustomProp("tabindex", Str("0")))
+  surface.commit()
+  assert_eq(surface.key_view_loop_members, [rows[0], box])
+  let row = surface.nodes.get(rows[1]).unwrap()
+  row.tab_index_visual = Some(0)
+  surface.sync_tab_index(row)
+  surface.commit()
+  assert_eq(surface.key_view_loop_members, [rows[0], rows[1], box])
+}
