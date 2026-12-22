@@ -248,16 +248,26 @@ fn AppKitSurface::route_field_arrow(
 }
 
 ///|
-/// Up / Down on a focused button that listens for keys (a closed select opens).
+/// Up / Down on a focused button that listens for keys (a closed select opens),
+/// and all the keys that step a slider or a like value; there Shift may be held.
 fn AppKitSurface::route_button_arrow(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
 ) -> Bool {
-  guard ev.key_code() is (125 | 126) &&
-    self.focused_node is Some(id) &&
+  guard self.focused_node is Some(id) &&
     self.nodes.get(id) is Some(node) &&
     node.kind is (RowButton | Button) &&
     self.node_handles_key(id) else {
+    return false
+  }
+  let code = ev.key_code()
+  let steps = if self.is_key_value(id, node) {
+    // Arrows, Home, End, Page Up, Page Down.
+    code is (123..<=126 | 115 | 119 | 116 | 121)
+  } else {
+    code is (125 | 126) && !only_shift(ev)
+  }
+  if !steps {
     return false
   }
   self.emit_event(id, KeyDown(input_key_name(ev)))
@@ -785,7 +795,9 @@ fn AppKitSurface::bind_overlay_escape(
           return None
         }
         // Shift with an arrow extends what is chosen.
-        if !confirm && only_shift(ev) && self.route_list_key(ev) {
+        if !confirm &&
+          only_shift(ev) &&
+          (self.route_button_arrow(ev) || self.route_list_key(ev)) {
           return None
         }
         // Option with Up or Down moves what is chosen.

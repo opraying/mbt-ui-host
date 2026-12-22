@@ -514,7 +514,7 @@ fn AppKitSurface::is_key_value(
   node : AppKitNode,
 ) -> Bool {
   node.kind == RowButton &&
-  node.aria_role is ("spinbutton" | "slider") &&
+  node.aria_role is ("spinbutton" | "slider" | "separator") &&
   self.node_handles_key(id)
 }
 
@@ -567,6 +567,8 @@ fn AppKitSurface::key_focus_changed(
     }
     ignore(self.reveal_node(target, None))
   } else if self.nodes.get(id) is Some(node) && self.is_key_value(id, node) {
+    // It has the keys, it just does not show it.
+    self.focused_node = Some(id)
     node.view.set_focus_ring_type(@AppKit.NSFocusRingType::none())
   }
 }
