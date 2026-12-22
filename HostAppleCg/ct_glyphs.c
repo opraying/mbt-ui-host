@@ -1,8 +1,9 @@
 // CoreText shaping + per-glyph coverage rasterization for the GPU canvas
 // renderers' glyph atlas (CanvasTextRasterizer). Fonts match the CoreGraphics
-// HDB1 replay: Helvetica Neue (Bold for weight >= 600) with CoreText's own
-// fallback runs. Glyph ids are (font slot << 16) | CGGlyph; the slot table
-// keeps PostScript names so a glyph can be re-created at any pixel size.
+// HDB1 replay: the system UI font (bold for weight >= 600) with CoreText's own
+// fallback runs. Glyph ids are (font slot << 16) | CGGlyph. A slot is a face at
+// one point size: the system font changes its shapes with the size, so a glyph
+// is drawn from that very font, scaled to the pixels.
 #include <moonbit.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -12,9 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UIH_CT_MAX_FONTS 256
+#define UIH_CT_MAX_FONTS 4096
 
-static CFStringRef uih_ct_names[UIH_CT_MAX_FONTS];
+static CTFontRef uih_ct_fonts[UIH_CT_MAX_FONTS];
 static int uih_ct_font_count = 0;
 static uint8_t *uih_ct_mask = NULL;
 static size_t uih_ct_mask_cap = 0;
@@ -22,28 +23,17 @@ static uint32_t *uih_ct_rgba = NULL;
 static size_t uih_ct_rgba_cap = 0;
 
 static int uih_ct_font_slot(CTFontRef font) {
-  CFStringRef name = CTFontCopyPostScriptName(font);
-  if (!name) return 0;
   for (int i = 0; i < uih_ct_font_count; i++) {
-    if (CFEqual(uih_ct_names[i], name)) {
-      CFRelease(name);
-      return i;
-    }
+    if (CFEqual(uih_ct_fonts[i], font)) return i;
   }
-  if (uih_ct_font_count >= UIH_CT_MAX_FONTS) {
-    CFRelease(name);
-    return 0;
-  }
-  uih_ct_names[uih_ct_font_count] = name;
+  if (uih_ct_font_count >= UIH_CT_MAX_FONTS) return 0;
+  uih_ct_fonts[uih_ct_font_count] = (CTFontRef)CFRetain(font);
   return uih_ct_font_count++;
 }
 
 static CTFontRef uih_ct_base_font(double size, int32_t weight) {
-  const char *n = weight >= 600 ? "HelveticaNeue-Bold" : "HelveticaNeue";
-  CFStringRef cfn = CFStringCreateWithCString(NULL, n, kCFStringEncodingUTF8);
-  CTFontRef f = CTFontCreateWithName(cfn, size, NULL);
-  CFRelease(cfn);
-  return f;
+  return CTFontCreateUIFontForLanguage(
+      weight >= 600 ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
 }
 
 // Shape UTF-8 text; writes up to cap glyphs (id, x, y in points, y down)
@@ -122,10 +112,11 @@ MOONBIT_FFI_EXPORT int32_t uih_ct_glyph_raster(int32_t id, double px_size,
   int slot = (int)(uid >> 16);
   CGGlyph g = (CGGlyph)(uid & 0xffffu);
   if (slot >= uih_ct_font_count || px_size <= 0.0) return -1;
-  CTFontRef font = CTFontCreateWithName(uih_ct_names[slot], px_size, NULL);
-  if (!font) return -1;
+  CTFontRef font = (CTFontRef)CFRetain(uih_ct_fonts[slot]);
+  double scale = px_size / CTFontGetSize(font);
   CGRect bb = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal,
                                               &g, NULL, 1);
+  bb = CGRectApplyAffineTransform(bb, CGAffineTransformMakeScale(scale, scale));
   if (bb.size.width <= 0.0 || bb.size.height <= 0.0) {
     CFRelease(font);
     return 0;
@@ -187,7 +178,8 @@ MOONBIT_FFI_EXPORT int32_t uih_ct_glyph_raster(int32_t id, double px_size,
   CGContextSetShouldSubpixelPositionFonts(ctx, true);
   CGContextSetAllowsFontSubpixelQuantization(ctx, false);
   CGContextSetShouldSubpixelQuantizeFonts(ctx, false);
-  CGPoint p = CGPointMake(phase - (double)left, -(double)bottom);
+  CGContextScaleCTM(ctx, scale, scale);
+  CGPoint p = CGPointMake((phase - (double)left) / scale, -(double)bottom / scale);
   CTFontDrawGlyphs(font, &g, &p, 1, ctx);
   CGContextRelease(ctx);
   if (smooth != 0) {

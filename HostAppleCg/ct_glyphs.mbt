@@ -1,6 +1,6 @@
 ///|
 /// CoreText `CanvasTextRasterizer` for the GPU canvas renderers (glyph
-/// atlas): Helvetica Neue / Helvetica Neue Bold like the CoreGraphics HDB1
+/// atlas): the system UI font, regular or bold, like the CoreGraphics HDB1
 /// replay, whole runs shaped by a `CTLine` (kerning, ligatures, fallback
 /// fonts), per-glyph 8-bit coverage with CoreGraphics font smoothing, placed
 /// on CoreGraphics' own glyph grid (pen positions floored to quarter points,

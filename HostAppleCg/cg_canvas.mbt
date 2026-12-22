@@ -6,19 +6,20 @@
 const APPLE_CG_CANVAS_TWO_PI : Double = 6.283185307179586
 
 ///|
+/// The font of the views around the canvas.
 fn default_apple_ct_font(
   font_weight : Int32,
   size : Double,
 ) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]? {
-  let font_name = if font_weight >= 600 {
-    "HelveticaNeue-Bold"
-  } else {
-    "HelveticaNeue"
-  }
-  match @CoreText.ct_font_with_name(font_name, size) {
-    Some(f) => Some(f)
-    None => @CoreText.ct_font_with_name("Helvetica", size)
-  }
+  @CoreText.ct_font_create_ui_font_for_language(
+    if font_weight >= 600 {
+      @CoreText.CTFontUIFontType::emphasized_system()
+    } else {
+      @CoreText.CTFontUIFontType::system()
+    },
+    size,
+    None,
+  )
 }
 
 ///|
