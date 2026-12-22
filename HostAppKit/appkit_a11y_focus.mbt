@@ -496,7 +496,7 @@ fn AppKitSurface::is_key_list(
   id : Int32,
   node : AppKitNode,
 ) -> Bool {
-  node.aria_role is ("tree" | "table" | "listbox" | "grid") &&
+  node.aria_role is ("tree" | "table" | "listbox" | "grid" | "menu") &&
   self.node_handles_key(id)
 }
 

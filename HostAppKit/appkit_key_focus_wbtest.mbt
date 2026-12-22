@@ -29,3 +29,21 @@ test "Tab loop: drawn buttons are stops, a key list is one stop, its rows are no
   assert_false(surface.nodes.get(button).unwrap().key_focus)
   assert_eq(surface.key_view_loop_members, [list])
 }
+
+///|
+test "an open popover's menu has the keyboard, unless its own field is focused" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let pop = surface.create_node(Popover)
+  let field = surface.create_node(TextField)
+  let menu = surface.create_node(VStack)
+  surface.insert_before(0, pop, None)
+  surface.insert_before(pop, field, None)
+  surface.insert_before(pop, menu, None)
+  surface.set_handled_events(menu, @HostDriverCore.HOST_HANDLES_KEY)
+  surface.nodes.get(menu).unwrap().aria_role = "menu"
+  assert_eq(surface.popup_key_list(), None)
+  surface.open_popovers.push(pop)
+  assert_eq(surface.popup_key_list(), Some(menu))
+  surface.focused_node = Some(field)
+  assert_eq(surface.popup_key_list(), None)
+}

@@ -215,6 +215,58 @@ fn AppKitSurface::route_field_arrow(
 }
 
 ///|
+/// Up / Down on a focused button that listens for keys (a closed select opens).
+fn AppKitSurface::route_button_arrow(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard ev.key_code() is (125 | 126) &&
+    self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    node.kind is (RowButton | Button) &&
+    self.node_handles_key(id) else {
+    return false
+  }
+  self.emit_event(id, KeyDown(input_key_name(ev)))
+  true
+}
+
+///|
+/// The menu or option list of the innermost open popover. While it is open it
+/// has the keyboard, wherever the focus is, unless the popover has a text field
+/// of its own that is being typed in.
+fn AppKitSurface::popup_key_list(self : AppKitSurface) -> Int32? {
+  guard self.open_popovers.last() is Some(pop) else { return None }
+  if self.focused_node is Some(fid) &&
+    self.nodes.get(fid) is Some(f) &&
+    !(f.kind is (RowButton | Button | Link | VStack | HStack)) &&
+    self.node_within(fid, pop) {
+    return None
+  }
+  let stack = [pop]
+  while stack.pop() is Some(id) {
+    guard self.nodes.get(id) is Some(node) && !node.is_hidden else { continue }
+    if node.aria_role is ("menu" | "listbox") && self.is_key_list(id, node) {
+      return Some(id)
+    }
+    for i = node.children.length() - 1; i >= 0; i = i - 1 {
+      stack.push(node.children[i])
+    }
+  }
+  None
+}
+
+///|
+fn AppKitSurface::route_popup_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard self.popup_key_list() is Some(id) else { return false }
+  self.emit_event(id, KeyDown(input_key_name(ev)))
+  true
+}
+
+///|
 /// The list, tree or table the keyboard acts on after `from_id` was pressed or
 /// focused: its nearest ancestor (or itself) with a list role and a key handler.
 /// A click on a row does not move the native focus, yet the arrow keys have to
@@ -367,14 +419,18 @@ fn AppKitSurface::bind_overlay_escape(
         return Some(ev)
       }
       if code == 48 {
+        // Tab leaves an open menu: it closes and the focus moves on.
+        if self.popup_key_list() is Some(_) {
+          ignore(self.dismiss_top_popover())
+        }
         // The loop has to be current: handlers may be set after the last commit.
         if self.key_view_loop_dirty {
           self.rebuild_key_view_loop()
         }
         return if self.step_key_focus(ev, window) { None } else { Some(ev) }
       }
-      // Escape, the arrows, Home, End.
-      if !(code is (53 | 123..<=126 | 115 | 119)) {
+      // Escape, the arrows, Home, End; Return, Enter and Space for a menu.
+      if !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
         return Some(ev)
       }
       guard ev.window() is Some(key_win) else { return Some(ev) }
@@ -387,8 +443,16 @@ fn AppKitSurface::bind_overlay_escape(
         _ => ()
       }
       if code != 53 {
+        let confirm = code is (36 | 76 | 49)
         return if !has_shortcut_modifier(ev) &&
-          (self.route_field_arrow(ev) || self.route_list_key(ev)) {
+          (
+            self.route_field_arrow(ev) ||
+            self.route_popup_key(ev) ||
+            (
+              !confirm &&
+              (self.route_button_arrow(ev) || self.route_list_key(ev))
+            )
+          ) {
           None
         } else {
           Some(ev)

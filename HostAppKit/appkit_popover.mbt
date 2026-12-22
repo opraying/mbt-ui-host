@@ -14,7 +14,7 @@ const POPOVER_BLEED : Double = 48.0
 
 ///|
 priv struct PopoverLayer {
-  /// Holds the node's content view at `POPOVER_BLEED` inside the panel.
+  /// Holds the node's content view inside the panel's margin (`popover_bleed`).
   holder : @AppKit.NSView
   mut panel : @AppKit.NSPanel?
   mut shown : Bool
@@ -124,6 +124,45 @@ fn popover_screen_origin(
 }
 
 ///|
+priv struct PopoverBleed {
+  left : Double
+  right : Double
+  top : Double
+  bottom : Double
+}
+
+///|
+/// The transparent margin on each side of `panel` (screen rects, y-up). Toward
+/// the anchor it stops at the anchor: even a transparent window keeps hover from
+/// what is under it, and the pointer has to reach the trigger and its neighbours.
+fn popover_bleed(
+  anchor : @CoreFoundation.CGRect,
+  panel : @CoreFoundation.CGRect,
+) -> PopoverBleed {
+  let full : PopoverBleed = {
+    left: POPOVER_BLEED,
+    right: POPOVER_BLEED,
+    top: POPOVER_BLEED,
+    bottom: POPOVER_BLEED,
+  }
+  let below = anchor.origin.y - (panel.origin.y + panel.size.height)
+  let above = panel.origin.y - (anchor.origin.y + anchor.size.height)
+  let right_of = panel.origin.x - (anchor.origin.x + anchor.size.width)
+  let left_of = anchor.origin.x - (panel.origin.x + panel.size.width)
+  if below >= 0.0 {
+    { ..full, top: below.min(POPOVER_BLEED), }
+  } else if above >= 0.0 {
+    { ..full, bottom: above.min(POPOVER_BLEED), }
+  } else if right_of >= 0.0 {
+    { ..full, left: right_of.min(POPOVER_BLEED), }
+  } else if left_of >= 0.0 {
+    { ..full, right: left_of.min(POPOVER_BLEED), }
+  } else {
+    full
+  }
+}
+
+///|
 /// The view a popover opens from: its own trigger button when it has one, else
 /// the sibling right before it (`[trigger, popover]`, how ui-kit composes it).
 fn AppKitSurface::popover_anchor(
@@ -177,11 +216,12 @@ fn AppKitSurface::place_popover(
     align=node.popover_align,
     offset=node.popover_offset,
   )
+  let bleed = popover_bleed(anchor, @CoreFoundation.CGRect::new(x, y, w, h))
   let frame = @CoreFoundation.CGRect::new(
-    x - POPOVER_BLEED,
-    y - POPOVER_BLEED,
-    w + 2.0 * POPOVER_BLEED,
-    h + 2.0 * POPOVER_BLEED,
+    x - bleed.left,
+    y - bleed.bottom,
+    w + bleed.left + bleed.right,
+    h + bleed.top + bleed.bottom,
   )
   let cur = win.frame()
   if cur.origin.x != frame.origin.x ||
@@ -189,7 +229,7 @@ fn AppKitSurface::place_popover(
     cur.size.width != frame.size.width ||
     cur.size.height != frame.size.height {
     layer.holder.set_frame(
-      @CoreFoundation.CGRect::new(POPOVER_BLEED, POPOVER_BLEED, w, h),
+      @CoreFoundation.CGRect::new(bleed.left, bleed.top, w, h),
     )
     win.set_frame(frame, display=true)
   }
