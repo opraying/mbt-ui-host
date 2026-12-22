@@ -32,6 +32,7 @@ the browser itself.
 | `type_select` prop (typed letters as `keydown` for the open menu, a focused closed select, the current list) | yes | no | no | no | no | ? | Typing does not find a row |
 | Page Up, Page Down for the current list | yes | ? | ? | ? | no | ? | The selection moves one row at a time |
 | `copy` (`HOST_HANDLES_COPY`; Command+C and the Edit menu, answered through `copy_clipboard`) | yes | no | no | no | no | no | Command+C on chosen rows does nothing |
+| A press on a drawing (`canvas` without `HOST_HANDLES_PRESS` or `HOST_HANDLES_POINTER`) is a press on the button around it | yes | ? | ? | ? | ? | yes (the event bubbles) | Pressing the icon of a button does nothing |
 | `keydown` for every key on a focused container (`HOST_HANDLES_KEY`) | yes | ? (Return and Escape seen) | ? | ? | no (Escape only) | ? | Arrow keys do nothing in lists, trees, tables, menus |
 | Keyboard goes to a pressed `slider` / `separator` / `spinbutton`, and typed digits to the latter | yes | no | n/a | no | no | yes | The time field and sliders only follow the pointer |
 | `role="application"` with a `keydown` handler: a press gives it the keyboard, then every key but Tab is its own (Command shortcuts also reach the menus) | yes | no | n/a | no | no | yes, with `tabIndex` | Boards, drawings and fields that record a shortcut get no keys |

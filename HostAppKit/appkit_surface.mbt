@@ -1162,27 +1162,33 @@ pub fn AppKitSurface::create_custom_view(
   name~ : String = "external",
 ) -> (Int32, @AppKit.NSView) {
   let id = self.alloc_node_id()
-  let (view, sub) = make_interactive_flipped_view(fn(ev) {
-    match ev {
-      Hover(entered) =>
-        match self.nodes.get(id) {
-          Some(n) =>
-            if entered {
-              if self.active_live_scrolls == 0 && !n.disabled && !n.is_hovered {
-                n.is_hovered = true
-                self.hovered_nodes[id] = true
-                self.emit_event(id, Hover(true))
+  let (view, sub) = make_interactive_flipped_view(
+    fn(ev) {
+      match ev {
+        Hover(entered) =>
+          match self.nodes.get(id) {
+            Some(n) =>
+              if entered {
+                if self.active_live_scrolls == 0 && !n.disabled && !n.is_hovered {
+                  n.is_hovered = true
+                  self.hovered_nodes[id] = true
+                  self.emit_event(id, Hover(true))
+                }
+              } else if n.is_hovered {
+                n.is_hovered = false
+                self.hovered_nodes.remove(id)
+                self.emit_event(id, Hover(false))
               }
-            } else if n.is_hovered {
-              n.is_hovered = false
-              self.hovered_nodes.remove(id)
-              self.emit_event(id, Hover(false))
-            }
-          None => ()
-        }
-      _ => self.emit_event(id, ev)
-    }
-  })
+            None => ()
+          }
+        _ => self.emit_event(id, ev)
+      }
+    },
+    lets_through=fn() {
+      // Other custom views may answer the mouse in their own `on_event`.
+      name is ("canvas" | "glass_view") && self.is_picture_in_button(id)
+    },
+  )
   let node = make_base_node(
     id,
     Custom(name),

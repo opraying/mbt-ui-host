@@ -734,34 +734,37 @@ fn AppKitSurface::create_node(
       base
     }
     Custom(_) => {
-      let (view, sub) = make_interactive_flipped_view(fn(ev) {
-        match ev {
-          Hover(entered) =>
-            match self.nodes.get(id) {
-              Some(n) =>
-                if entered {
-                  if self.active_live_scrolls == 0 &&
-                    !n.disabled &&
-                    !n.is_hovered {
-                    n.is_hovered = true
-                    self.hovered_nodes[id] = true
-                    self.emit_event(id, Hover(true))
+      let (view, sub) = make_interactive_flipped_view(
+        fn(ev) {
+          match ev {
+            Hover(entered) =>
+              match self.nodes.get(id) {
+                Some(n) =>
+                  if entered {
+                    if self.active_live_scrolls == 0 &&
+                      !n.disabled &&
+                      !n.is_hovered {
+                      n.is_hovered = true
+                      self.hovered_nodes[id] = true
+                      self.emit_event(id, Hover(true))
+                    }
+                  } else if n.is_hovered {
+                    n.is_hovered = false
+                    self.hovered_nodes.remove(id)
+                    self.emit_event(id, Hover(false))
                   }
-                } else if n.is_hovered {
-                  n.is_hovered = false
-                  self.hovered_nodes.remove(id)
-                  self.emit_event(id, Hover(false))
-                }
-              None => ()
-            }
-          PointerDown(_, _, _) | PointerMove(_, _, _) | Press | PressIn =>
-            match self.nodes.get(id) {
-              Some(n) if !n.disabled => self.emit_event(id, ev)
-              _ => ()
-            }
-          _ => self.emit_event(id, ev)
-        }
-      })
+                None => ()
+              }
+            PointerDown(_, _, _) | PointerMove(_, _, _) | Press | PressIn =>
+              match self.nodes.get(id) {
+                Some(n) if !n.disabled => self.emit_event(id, ev)
+                _ => ()
+              }
+            _ => self.emit_event(id, ev)
+          }
+        },
+        lets_through=fn() { self.is_picture_in_button(id) },
+      )
       let base = make_base_node(id, kind, view, backing_scale~)
       base.subs.push(sub)
       base

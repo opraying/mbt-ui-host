@@ -16,6 +16,9 @@ priv struct InteractiveMouseState {
   // exposed to assistive tech as activatable elements and must answer
   // `accessibilityPerformPress` (and Space/Return when focused).
   ax_pressable : Bool
+  // A view without handlers of its own leaves the mouse to what is around it.
+  lets_through : () -> Bool
+  mut passing : Bool
   mut active : Bool
   mut inside_press_rect : Bool
   mut cancelled : Bool
@@ -527,6 +530,12 @@ fn dispatch_interactive_mouse(
 ) -> Bool {
   let key = view.as_object().raw_ptr().addr()
   guard interactive_view_handlers.get(key) is Some(st) else { return false }
+  if phase == 0 {
+    st.passing = (st.lets_through)()
+  }
+  if st.passing {
+    return false
+  }
   let win_pt = ev.location_in_window()
   let t = ev.timestamp() * 1000.0
   match phase {
@@ -741,6 +750,7 @@ fn make_interactive_flipped_view(
   on_event : (@UiHostCore.HostEvent) -> Unit,
   track_pointer~ : Bool = true,
   role_button~ : Bool = false,
+  lets_through~ : () -> Bool = fn() { false },
 ) -> (@AppKit.NSView, @Objc2Runtime.Subscription) {
   let decl = match interactive_view_decl.val {
     Some(d) => d
@@ -941,6 +951,8 @@ fn make_interactive_flipped_view(
   interactive_view_handlers[key] = {
     handler: on_event,
     ax_pressable: role_button,
+    lets_through,
+    passing: false,
     active: false,
     inside_press_rect: false,
     cancelled: false,

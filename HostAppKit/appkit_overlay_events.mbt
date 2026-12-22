@@ -1,4 +1,31 @@
 ///|
+/// A custom view (an icon, a drawing) that hears neither presses nor the
+/// pointer, inside something that is pressed: the press is for that.
+fn AppKitSurface::is_picture_in_button(
+  self : AppKitSurface,
+  id : Int32,
+) -> Bool {
+  let own = @HostDriverCore.HOST_HANDLES_PRESS |
+    @HostDriverCore.HOST_HANDLES_POINTER
+  guard self.nodes.get(id) is Some(node) else { return false }
+  if (node.handled_events & own) != 0U || node.pan_enabled {
+    return false
+  }
+  let mut at = node.parent_id
+  for _ in 0..<128 {
+    guard self.nodes.get(at) is Some(n) else { return false }
+    if (n.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U {
+      return true
+    }
+    if n.parent_id == at {
+      return false
+    }
+    at = n.parent_id
+  }
+  false
+}
+
+///|
 /// Host side of `HostOps::set_handled_events` on AppKit: plain containers
 /// with their own `click` / `press` handler become press targets, and
 /// Escape reaches the key handler of the front-most top-layer overlay.
