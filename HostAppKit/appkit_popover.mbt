@@ -163,6 +163,46 @@ fn popover_bleed(
 }
 
 ///|
+/// `rect` of `view` in window coordinates as it is seen: AppKit converts by the
+/// frames alone, which leaves out the transforms of the layers above.
+fn view_rect_in_window(
+  view : @AppKit.NSView,
+  rect : @CoreFoundation.CGRect,
+) -> @CoreFoundation.CGRect {
+  // Window to view does know them. It is affine: three points give it.
+  let at = fn(x, y) {
+    view.convert_layer_point_from_view(@CoreFoundation.CGPoint::new(x, y))
+  }
+  let o = at(0.0, 0.0)
+  let px = at(1.0, 0.0)
+  let py = at(0.0, 1.0)
+  let a = px.x - o.x
+  let b = px.y - o.y
+  let c = py.x - o.x
+  let d = py.y - o.y
+  let det = a * d - b * c
+  if det.abs() < 1.0e-6 {
+    return view.convert_rect_to_view(rect)
+  }
+  let to_window = fn(x : Double, y : Double) {
+    let vx = x - o.x
+    let vy = y - o.y
+    ((d * vx - c * vy) / det, (a * vy - b * vx) / det)
+  }
+  let (x0, y0) = to_window(rect.origin.x, rect.origin.y)
+  let (x1, y1) = to_window(
+    rect.origin.x + rect.size.width,
+    rect.origin.y + rect.size.height,
+  )
+  @CoreFoundation.CGRect::new(
+    x0.min(x1),
+    y0.min(y1),
+    (x1 - x0).abs(),
+    (y1 - y0).abs(),
+  )
+}
+
+///|
 /// The view a popover opens from: its own trigger button when it has one, else
 /// the sibling right before it (`[trigger, popover]`, how ui-kit composes it).
 fn AppKitSurface::popover_anchor(
@@ -205,7 +245,7 @@ fn AppKitSurface::place_popover(
   } else {
     view.bounds()
   }
-  let anchor = parent.convert_rect_to_screen(view.convert_rect_to_view(from))
+  let anchor = parent.convert_rect_to_screen(view_rect_in_window(view, from))
   let area = match parent.screen() {
     Some(s) => s.visible_frame()
     None => parent.frame()
@@ -400,6 +440,19 @@ fn AppKitSurface::dismiss_popover(self : AppKitSurface, id : Int32) -> Unit {
       },
     ),
   )
+}
+
+///|
+/// The window whose keyboard `node` needs: a field in a popover types into the
+/// panel of the popover, everything else is served by the main window.
+fn AppKitSurface::window_of_field(
+  self : AppKitSurface,
+  node : AppKitNode,
+) -> @AppKit.NSWindow? {
+  match node.view.window() {
+    Some(win) if node.kind == TextField || node.kind == SearchField => Some(win)
+    _ => self.window
+  }
 }
 
 ///|

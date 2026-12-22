@@ -1322,9 +1322,19 @@ fn AppKitSurface::run_host_effect(
         Some(id) =>
           match self.nodes.get(id) {
             Some(node) => {
-              let ok = match self.window {
-                Some(win) =>
-                  win.make_first_responder(Some(focusable_responder(node)))
+              let ok = match self.window_of_field(node) {
+                Some(win) => {
+                  let ok = win.make_first_responder(
+                    Some(focusable_responder(node)),
+                  )
+                  if ok &&
+                    self.window is Some(main) &&
+                    !same_window(main, win) &&
+                    main.is_key_window() {
+                    win.make_key_window()
+                  }
+                  ok
+                }
                 None => true
               }
               if ok {
@@ -1399,7 +1409,7 @@ fn AppKitSurface::run_host_effect(
                       (Some(s), Some(e)) => {
                         let start = s.to_int().max(0)
                         let end = e.to_int().max(start)
-                        match self.window {
+                        match self.window_of_field(node) {
                           Some(win) =>
                             ignore(
                               win.make_first_responder(
