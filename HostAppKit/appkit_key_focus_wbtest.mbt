@@ -8,14 +8,18 @@ test "Tab loop: drawn buttons are stops, a key list is one stop, its rows are no
   let row = surface.create_node(RowButton)
   surface.insert_before(0, button, None)
   surface.insert_before(0, inert, None)
+  // A drag handle answers to keys only.
+  let handle = surface.create_node(RowButton)
+  surface.insert_before(0, handle, None)
   surface.insert_before(0, list, None)
   surface.insert_before(list, row, None)
+  surface.set_handled_events(handle, @HostDriverCore.HOST_HANDLES_KEY)
   surface.set_handled_events(button, press)
   surface.set_handled_events(row, press)
   surface.set_handled_events(list, @HostDriverCore.HOST_HANDLES_KEY)
   surface.nodes.get(list).unwrap().aria_role = "tree"
   surface.commit()
-  assert_eq(surface.key_view_loop_members, [button, list])
+  assert_eq(surface.key_view_loop_members, [button, handle, list])
   assert_true(surface.nodes.get(list).unwrap().view.can_become_key_view())
   assert_false(surface.nodes.get(row).unwrap().key_focus)
   // A press on a row aims the arrow keys at its list.
@@ -27,7 +31,7 @@ test "Tab loop: drawn buttons are stops, a key list is one stop, its rows are no
   surface.detach_node(button)
   surface.commit()
   assert_false(surface.nodes.get(button).unwrap().key_focus)
-  assert_eq(surface.key_view_loop_members, [list])
+  assert_eq(surface.key_view_loop_members, [handle, list])
 }
 
 ///|

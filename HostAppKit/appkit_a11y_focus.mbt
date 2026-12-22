@@ -636,7 +636,14 @@ fn AppKitSurface::collect_key_view_candidates(
         (match node.kind {
           RowButton | Link =>
             rows_join &&
-            (node.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U
+            (
+              node.handled_events &
+              (
+                @HostDriverCore.HOST_HANDLES_PRESS |
+                @HostDriverCore.HOST_HANDLES_KEY
+              )
+            ) !=
+            0U
           kind => is_native_key_view_kind(kind)
         })
       if eligible {
