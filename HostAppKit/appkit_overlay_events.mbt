@@ -521,6 +521,9 @@ fn AppKitSurface::bind_overlay_escape(
         Some(r) if responder_has_marked_text(r) => return Some(ev)
         _ => ()
       }
+      if self.route_context_menu_key(ev) {
+        return None
+      }
       if code != 53 {
         let confirm = code is (36 | 76 | 49)
         let plain = !has_shortcut_modifier(ev)

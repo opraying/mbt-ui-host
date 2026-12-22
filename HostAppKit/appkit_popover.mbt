@@ -551,12 +551,67 @@ fn AppKitSurface::route_context_menu(
     (n.handled_events & @HostDriverCore.HOST_HANDLES_CONTEXT_MENU) != 0U else {
     return false
   }
+  // The arrow keys go on from the row it was for.
+  self.note_key_scope(n.id)
   let p = n.view.convert_point_from_view(ev.location_in_window())
   self.emit_event(
     n.id,
     Custom("contextmenu", [Num(p.x.max(0.0)), Num(p.y.max(0.0))]),
   )
   true
+}
+
+///|
+/// Control+Return, the Mac's key for it, opens the context menu of what has the
+/// keyboard: the selected row of a list, else the focused control.
+fn AppKitSurface::route_context_menu_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  let flags = ev.modifier_flags()
+  guard ev.key_code() is (36 | 76) &&
+    flags.contains(@AppKit.NSEventModifierFlags::control()) &&
+    !flags.intersects(
+      @AppKit.NSEventModifierFlags::command() |
+      @AppKit.NSEventModifierFlags::option() |
+      @AppKit.NSEventModifierFlags::shift(),
+    ) &&
+    self.open_popovers.is_empty() else {
+    return false
+  }
+  guard self.context_menu_node() is Some(id) && self.nodes.get(id) is Some(n) else {
+    return false
+  }
+  ignore(self.reveal_node(id, None))
+  let (w, h) = node_layout_size(n)
+  self.emit_event(id, Custom("contextmenu", [Num((w / 2.0).min(24.0)), Num(h)]))
+  true
+}
+
+///|
+/// The innermost node with a context menu around what has the keyboard. An
+/// input keeps its own.
+fn AppKitSurface::context_menu_node(self : AppKitSurface) -> Int32? {
+  let scope = match self.key_scope {
+    Some(list) if self.focused_node is None || self.focused_node == Some(list) =>
+      Some(list)
+    _ => self.focused_node
+  }
+  guard scope is Some(scope) else { return None }
+  let mut cur = self.selected_row(scope).unwrap_or(scope)
+  while self.nodes.get(cur) is Some(n) {
+    if n.disabled || n.kind is (TextField | SearchField) {
+      return None
+    }
+    if (n.handled_events & @HostDriverCore.HOST_HANDLES_CONTEXT_MENU) != 0U {
+      return Some(cur)
+    }
+    if n.parent_id == cur {
+      return None
+    }
+    cur = n.parent_id
+  }
+  None
 }
 
 ///|

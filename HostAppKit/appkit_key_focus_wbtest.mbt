@@ -143,3 +143,35 @@ test "menu bar titles: one Tab stop, Left and Right move without opening" {
   assert_eq(surface.group_target(titles[0], "ArrowLeft"), Some(titles[2]))
   assert_eq(surface.group_target(titles[0], "ArrowDown"), None)
 }
+
+///|
+test "Control+Return: the context menu is the selected row's, inputs keep theirs" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let menu = @HostDriverCore.HOST_HANDLES_CONTEXT_MENU
+  let area = surface.create_node(VStack)
+  let button = surface.create_node(RowButton)
+  let field = surface.create_node(TextField)
+  let list = surface.create_node(VStack)
+  let row = surface.create_node(RowButton)
+  surface.insert_before(0, area, None)
+  surface.insert_before(area, button, None)
+  surface.insert_before(area, field, None)
+  surface.insert_before(0, list, None)
+  surface.insert_before(list, row, None)
+  surface.set_handled_events(area, menu)
+  surface.set_handled_events(button, @HostDriverCore.HOST_HANDLES_PRESS)
+  surface.set_handled_events(list, @HostDriverCore.HOST_HANDLES_KEY)
+  surface.set_handled_events(row, @HostDriverCore.HOST_HANDLES_PRESS | menu)
+  surface.nodes.get(list).unwrap().aria_role = "tree"
+  assert_eq(surface.context_menu_node(), None)
+  // A list without a selection has none.
+  surface.note_key_scope(row)
+  assert_eq(surface.context_menu_node(), None)
+  surface.nodes.get(row).unwrap().aria_selected = "true"
+  assert_eq(surface.context_menu_node(), Some(row))
+  // The focus is elsewhere: what is around it counts, not the list.
+  surface.focused_node = Some(button)
+  assert_eq(surface.context_menu_node(), Some(area))
+  surface.focused_node = Some(field)
+  assert_eq(surface.context_menu_node(), None)
+}
