@@ -653,7 +653,7 @@ fn AppKitSurface::collect_key_view_candidates(
     }
     if !excluded_by_tab {
       let eligible = node.tab_index_focusable ||
-        self.is_key_list(node_id, node) ||
+        (rows_join && self.is_key_list(node_id, node)) ||
         (match node.kind {
           RowButton | Link =>
             rows_join &&
@@ -665,6 +665,8 @@ fn AppKitSurface::collect_key_view_candidates(
               )
             ) !=
             0U
+          // Without a trigger of its own a popover has nothing to focus.
+          Popover => node.last_h > 0.0
           kind => is_native_key_view_kind(kind)
         })
       if eligible {

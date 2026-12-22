@@ -407,7 +407,11 @@ fn same_window(a : @AppKit.NSWindow, b : @AppKit.NSWindow) -> Bool {
 ///|
 /// Whether a mouse-down belongs to `layer`: on its content, or in a window
 /// opened from it (a menu or list inside the popover).
-fn popover_owns_click(layer : PopoverLayer, ev : @AppKit.NSEvent) -> Bool {
+fn popover_owns_click(
+  layer : PopoverLayer,
+  ev : @AppKit.NSEvent,
+  in_bleed~ : Bool,
+) -> Bool {
   guard layer.panel is Some(panel) else { return false }
   let win = panel.as_nswindow()
   guard ev.window() is Some(hit) else { return false }
@@ -415,6 +419,16 @@ fn popover_owns_click(layer : PopoverLayer, ev : @AppKit.NSEvent) -> Bool {
     // The bleed around the content is not part of the popover.
     let pt = layer.holder.convert_layer_point_from_view(ev.location_in_window())
     return point_in_view_bounds(layer.holder, pt)
+  }
+  if in_bleed {
+    // On the transparent edge of another layer: only what is under it counts.
+    let pt = win.convert_point_from_screen(
+      hit.convert_point_to_screen(ev.location_in_window()),
+    )
+    return point_in_view_bounds(
+      layer.holder,
+      layer.holder.convert_layer_point_from_view(pt),
+    )
   }
   let mut cur = hit.parent_window()
   while cur is Some(w) {
@@ -424,6 +438,27 @@ fn popover_owns_click(layer : PopoverLayer, ev : @AppKit.NSEvent) -> Bool {
     cur = w.parent_window()
   }
   false
+}
+
+///|
+/// Whether a mouse-down hit the window of an open popover beside its content.
+fn AppKitSurface::click_in_popover_bleed(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  guard ev.window() is Some(hit) else { return false }
+  self.open_popovers
+  .iter()
+  .any(fn(id) {
+    self.nodes.get(id) is Some(n) &&
+    n.popover is Some(layer) &&
+    layer.panel is Some(p) &&
+    same_window(p.as_nswindow(), hit) &&
+    !point_in_view_bounds(
+      layer.holder,
+      layer.holder.convert_layer_point_from_view(ev.location_in_window()),
+    )
+  })
 }
 
 ///|
@@ -441,11 +476,84 @@ fn AppKitSurface::owns_popover_window(
 }
 
 ///|
+/// Tab went from `from` to a control elsewhere: what hung from the control it
+/// left (the suggestions of an input) closes.
+fn AppKitSurface::close_popovers_left_by_focus(
+  self : AppKitSurface,
+  from : Int32?,
+) -> Unit {
+  guard from is Some(from) && self.focused_node is Some(now) && now != from else {
+    return
+  }
+  while self.open_popovers.last() is Some(id) &&
+        self.nodes.get(id) is Some(pop) &&
+        !pop.popover_hint &&
+        self.node_within(from, pop.parent_id) &&
+        !self.node_within(now, pop.parent_id) {
+    self.dismiss_popover(id)
+  }
+}
+
+///|
 /// Escape closes the front-most open popover before anything under it.
 fn AppKitSurface::dismiss_top_popover(self : AppKitSurface) -> Bool {
   guard self.open_popovers.last() is Some(id) else { return false }
   self.dismiss_popover(id)
   true
+}
+
+///|
+/// The text input under a mouse-down, when it listens for presses. A field takes
+/// its clicks for itself and never reports them.
+fn AppKitSurface::pressed_input(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Int32? {
+  guard !self.closed &&
+    ev.window() is Some(win) &&
+    win.content_view() is Some(top) else {
+    return None
+  }
+  let at = match top.superview() {
+    Some(sv) => sv.convert_point_from_view(ev.location_in_window())
+    None => ev.location_in_window()
+  }
+  guard top.hit_test(at) is Some(hit) else { return None }
+  let mut found : Int32? = None
+  self.nodes.each(fn(id, n) {
+    if n.kind is (TextField | SearchField) &&
+      !n.disabled &&
+      (n.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U &&
+      hit.is_descendant_of(n.view) {
+      found = Some(id)
+    }
+  })
+  found
+}
+
+///|
+/// Whether a mouse-down outside `node` leaves it open: in the input it hangs
+/// from (the caret moves, the suggestions stay), or on the row of a menu that
+/// opened it as a submenu.
+fn AppKitSurface::keeps_popover(
+  self : AppKitSurface,
+  node : AppKitNode,
+  ev : @AppKit.NSEvent,
+) -> Bool {
+  if self.pressed_input(ev) is Some(id) && self.node_within(id, node.parent_id) {
+    return true
+  }
+  guard node.view.window() is Some(win) &&
+    self.owns_popover_window(win) &&
+    ev.window() is Some(hit) &&
+    same_window(hit, win) else {
+    return false
+  }
+  let anchor = self.popover_anchor(node)
+  point_in_view_bounds(
+    anchor,
+    anchor.convert_layer_point_from_view(ev.location_in_window()),
+  )
 }
 
 ///|
@@ -456,15 +564,23 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
     @AppKit.NSEventMask::right_mouse_down()
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(mask, fn(ev) {
+      let in_bleed = self.click_in_popover_bleed(ev)
       while !self.closed && self.open_popovers.last() is Some(id) {
         if self.nodes.get(id) is Some(n) &&
           n.popover is Some(layer) &&
-          popover_owns_click(layer, ev) {
+          (
+            popover_owns_click(layer, ev, in_bleed~) ||
+            self.keeps_popover(n, ev)
+          ) {
           break
         }
         self.dismiss_popover(id)
       }
       self.drop_focus_for_press(ev)
+      if ev.type_() == @AppKit.NSEventType::left_mouse_down() &&
+        self.pressed_input(ev) is Some(id) {
+        self.emit_event(id, Press)
+      }
       Some(ev)
     }),
   )

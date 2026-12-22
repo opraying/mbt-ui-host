@@ -496,14 +496,17 @@ fn AppKitSurface::bind_overlay_escape(
       }
       if code == 48 {
         // Tab leaves an open menu: it closes and the focus moves on.
-        if self.popup_key_list() is Some(_) {
-          ignore(self.dismiss_top_popover())
+        while self.popup_key_list() is Some(_) && self.dismiss_top_popover() {
+
         }
         // The loop has to be current: handlers may be set after the last commit.
         if self.key_view_loop_dirty {
           self.rebuild_key_view_loop()
         }
-        return if self.step_key_focus(ev, window) { None } else { Some(ev) }
+        let from = self.focused_node
+        guard self.step_key_focus(ev, window) else { return Some(ev) }
+        self.close_popovers_left_by_focus(from)
+        return None
       }
       // Escape, the arrows, Home, End; Return, Enter and Space for a menu.
       if !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {

@@ -98,3 +98,20 @@ test "revealing a row scrolls only as far as it has to" {
   // Taller than the viewport: its start wins.
   assert_eq(nearest_scroll_y(0.0, 100.0, 200.0, 300.0), 196.0)
 }
+
+///|
+test "an open popover without a trigger is no Tab stop" {
+  let surface = AppKitSurface::new_headless(width=320.0, height=240.0)
+  let button = surface.create_node(RowButton)
+  let popover = surface.create_node(Popover)
+  surface.insert_before(0, button, None)
+  surface.insert_before(0, popover, None)
+  surface.set_handled_events(button, @HostDriverCore.HOST_HANDLES_PRESS)
+  // A menu in it gets its keys while it is open; Tab does not go there.
+  let menu = surface.create_node(VStack)
+  surface.insert_before(popover, menu, None)
+  surface.nodes.get(menu).unwrap().aria_role = "menu"
+  surface.set_handled_events(menu, @HostDriverCore.HOST_HANDLES_KEY)
+  surface.commit()
+  assert_eq(surface.key_view_loop_members, [button])
+}
