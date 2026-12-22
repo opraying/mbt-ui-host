@@ -175,3 +175,17 @@ test "Control+Return: the context menu is the selected row's, inputs keep theirs
   surface.focused_node = Some(field)
   assert_eq(surface.context_menu_node(), None)
 }
+
+///|
+test "a list says that several of its rows can be chosen" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let list = surface.create_node(VStack)
+  surface.insert_before(0, list, None)
+  let multi = fn() { surface.nodes.get(list).unwrap().aria_multiselectable }
+  assert_false(multi())
+  // As the reconciler sends an HTML attribute it has no prop for.
+  surface.set_prop(list, CustomProp("attr:aria-multiselectable", Str("true")))
+  assert_true(multi())
+  surface.set_prop(list, CustomProp("attr:aria-multiselectable", Str("false")))
+  assert_false(multi())
+}

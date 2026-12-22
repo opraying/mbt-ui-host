@@ -59,6 +59,7 @@ pub fn AppKitSurface::host_ops(
     should_recycle=fn(kind, id) { self.should_recycle(kind, id) },
     prepare_for_recycle=fn(kind, id) { self.prepare_for_recycle(kind, id) },
     on_reuse_recycled=fn(kind, id) { self.on_reuse_recycled(kind, id) },
+    event_modifiers=current_event_modifiers,
   )
 }
 

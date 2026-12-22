@@ -36,6 +36,14 @@ fn input_mods_of(ev : @AppKit.NSEvent) -> @UiHostCore.InputModifiers {
 }
 
 ///|
+fn current_event_modifiers() -> @UiHostCore.InputModifiers {
+  match @AppKit.NSApplication::shared_application().current_event() {
+    Some(ev) => input_mods_of(ev)
+    None => @UiHostCore.InputModifiers::none()
+  }
+}
+
+///|
 fn input_emit_pointer(
   st : ViewInputState,
   view : @AppKit.NSView,

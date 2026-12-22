@@ -1178,6 +1178,8 @@ fn AppKitSurface::set_prop_on_node(
           self.key_view_loop_dirty = true
           self.sync_node_accessibility(node)
         }
+      } else if ck == "attr:aria-multiselectable" {
+        node.aria_multiselectable = raw == "true"
       } else if ck == "aria-label" || ck == "aria_label" {
         if node.aria_label != raw {
           node.aria_label = raw

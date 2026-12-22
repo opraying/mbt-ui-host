@@ -469,6 +469,17 @@ fn AppKitSurface::route_list_key(
 }
 
 ///|
+fn only_shift(ev : @AppKit.NSEvent) -> Bool {
+  input_mods_of(ev) == { shift: true, control: false, alt: false, meta: false, }
+}
+
+///|
+fn is_select_all(ev : @AppKit.NSEvent) -> Bool {
+  input_mods_of(ev) == { shift: false, control: false, alt: false, meta: true, } &&
+  ev.characters_ignoring_modifiers() == Some("a")
+}
+
+///|
 fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
   ev
   .modifier_flags()
@@ -508,8 +519,11 @@ fn AppKitSurface::bind_overlay_escape(
         self.close_popovers_left_by_focus(from)
         return None
       }
+      // Command+A in a list where several rows can be chosen, instead of the
+      // menu's Select All.
+      let all = is_select_all(ev)
       // Escape, the arrows, Home, End; Return, Enter and Space for a menu.
-      if !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
+      if !all && !(code is (53 | 123..<=126 | 115 | 119 | 36 | 76 | 49)) {
         return Some(ev)
       }
       guard ev.window() is Some(key_win) else { return Some(ev) }
@@ -520,6 +534,16 @@ fn AppKitSurface::bind_overlay_escape(
       match key_win.first_responder() {
         Some(r) if responder_has_marked_text(r) => return Some(ev)
         _ => ()
+      }
+      if all {
+        return if self.key_scope is Some(id) &&
+          self.nodes.get(id) is Some(list) &&
+          list.aria_multiselectable &&
+          self.route_list_key(ev) {
+          None
+        } else {
+          Some(ev)
+        }
       }
       if self.route_context_menu_key(ev) {
         return None
@@ -540,6 +564,10 @@ fn AppKitSurface::bind_overlay_escape(
             @AppKit.NSEventModifierFlags::control(),
           )
         if newline && self.insert_field_newline() {
+          return None
+        }
+        // Shift with an arrow extends what is chosen.
+        if !confirm && only_shift(ev) && self.route_list_key(ev) {
           return None
         }
         return if plain &&

@@ -152,6 +152,7 @@ priv struct AppKitNode {
   /// `HostOps::set_handled_events` mask (`HOST_HANDLES_PRESS` / `_KEY`).
   mut handled_events : UInt32
   mut aria_role : String
+  mut aria_multiselectable : Bool
   mut aria_label : String
   mut aria_checked : String
   mut aria_selected : String
@@ -583,6 +584,7 @@ fn make_base_node(
     top_layer: false,
     handled_events: 0U,
     aria_role: "",
+    aria_multiselectable: false,
     aria_label: "",
     aria_checked: "",
     aria_selected: "",
