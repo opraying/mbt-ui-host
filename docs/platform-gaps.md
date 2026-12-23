@@ -142,7 +142,8 @@ events in this table.
 | --- | --- | --- |
 | Global shortcut pressed | `hotkey_register(on_trigger=)` | platforms without a `HotkeyDriver` (web, iOS, Android) |
 | Menu bar / tray item chosen, with the new checked state | `tray_create(on_event=)` | platforms without a `TrayDriver` |
-| Notification clicked, action chosen, dismissed, refused | `notification_on_event` | Windows, Linux, web, iOS, Android: `NotificationDriver::on_event` keeps its default and reports nothing |
+| Notification shown, clicked, action chosen, dismissed, refused | `notification_on_event` | Windows, Linux, web, iOS, Android: `NotificationDriver::on_event` keeps its default and reports nothing |
+| Reading aloud is over; the microphone is open or closed, and why | `SpeechHost::on_event` | iOS and visionOS have it but do not wake the app for it; Android, Windows, Linux, web: `SpeechDriver::on_event` keeps its default and reports nothing |
 | Secondary window closed by the user | `on_secondary_window_closed` | Windows, Linux: `WindowManagerDriver::on_window_closed` keeps its default; there the id also stays taken |
 
 macOS details other drivers should match: `notification_show` fails without an
@@ -166,6 +167,9 @@ does. Without one, `open_window` is an `Err` and opens nothing.
 | Battery level, network path and its changes, sleep, wake and lock screen | from the system | not checked; without a driver the in-memory one gives a fixed answer |
 | Local time (`utc_offset_ms`, for the time axes of charts) | the zone set now, with summer time | no: UTC |
 | Programs an app starts (`Process`) | output while it runs, standard input, exit code | Linux has the same driver (`PosixProcessDriver`), not run there yet; Windows has its own |
+| Dictation (`start_stt`) | asks for speech recognition and the microphone, and needs `speech` and `microphone` under `privacy`; after `stop_stt` the last transcript still comes | iOS, visionOS: the same code, not run there yet; others not checked |
+| Permissions (`PermissionDriver`) | the real answer for each kind; asks for the camera, the microphone, photos, contacts and notifications; the location is asked for by its own driver | iOS: gives the state and never asks |
+| Pick a colour from the screen (`EyedropperHost::pick`) | does not wait: the app goes on while the user chooses | the default calls `pick_color`, which may block |
 | Share menu (`share`) | the system's menu, at the pointer | see each `ShareDriver` |
 
 ## Native controls

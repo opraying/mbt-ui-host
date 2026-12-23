@@ -39,7 +39,8 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
   if node.kind == TextField {
     if tf.is_bezeled() {
       tf.as_nsview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
-    } else if inner_h >= 54.0 {
+    } else if node.multiline {
+      // Text that wraps starts at the top; one line is in the middle, as in CSS.
       tf
       .as_nsview()
       .set_frame(

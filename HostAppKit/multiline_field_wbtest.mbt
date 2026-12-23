@@ -121,3 +121,37 @@ test "text area: Return adds a line, Tab puts the caret at the end; a secure fie
   assert_true(surface.insert_field_newline())
   assert_true(events.contains(Edit("one\n")))
 }
+
+///|
+test "field: text that wraps starts at the top of its box, a single line is in the middle" {
+  let win = make_vibrant_window(
+    title="field alignment",
+    width=400.0,
+    height=300.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  session.begin_batch()
+  for item in [("line", false, "h-[90px]"), ("area", true, "h-[56px]")] {
+    let (id, many, height) = item
+    let field = session.create_node(TextField)
+    session.set_prop(field, TestId(id))
+    session.set_prop(field, CustomProp("__multiline", Bool(many)))
+    session.set_prop(field, Value("one"))
+    session.set_class(field, "w-[200px] shrink-0 px-3 py-2 " + height)
+    session.insert_before(session.root_node().id, field)
+  }
+  session.end_batch()
+  let frame = fn(id : String) {
+    let node = surface.nodes.get(surface.node_by_testid(id).unwrap()).unwrap()
+    let field = node.field.unwrap()
+    field.set_bezeled(false)
+    layout_text_child(node, node.last_w, node.last_h)
+    field.as_nsview().frame()
+  }
+  let area = frame("area")
+  assert_eq((area.origin.y, area.size.height), (8.0, 40.0))
+  let line = frame("line")
+  assert_true(line.size.height < 30.0)
+  assert_eq(line.origin.y, (90.0 - line.size.height) / 2.0)
+}

@@ -139,6 +139,9 @@ fn set_field_multiline(node : AppKitNode, on : Bool) -> Unit {
       @AppKit.NSLineBreakMode::by_clipping()
     },
   )
+  if node.last_w > 0.0 || node.last_h > 0.0 {
+    layout_text_child(node, node.last_w, node.last_h)
+  }
 }
 
 ///|
