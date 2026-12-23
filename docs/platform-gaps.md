@@ -161,6 +161,7 @@ does. Without one, `open_window` is an `Err` and opens nothing.
 | --- | --- | --- |
 | Further windows with content (`open_window`) | yes | no: no runner sets a presenter |
 | Several of them | each a window of its own, whatever "Prefer tabs" says; without a place given, beside the last one | not checked |
+| Bring the app to the front (`activate_app`, also out of the Dock) | yes | no: the call answers false |
 | Dock menu (`set_dock_menu`) | handed to the Dock | no Dock |
 | Battery level, network path and its changes, sleep, wake and lock screen | from the system | not checked; without a driver the in-memory one gives a fixed answer |
 | Local time (`utc_offset_ms`, for the time axes of charts) | the zone set now, with summer time | no: UTC |
