@@ -73,7 +73,9 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
       .size_that_fits(@CoreFoundation.CGSize::new(10000.0, 10000.0)).height.ceil()
     }
     let text_h = if inner_h > 0.0 { fit_h.min(inner_h) } else { 0.0 }
-    let y_off = pad.top + ((inner_h - text_h) / 2.0).max(0.0)
+    let y_off = pad.top +
+      ((inner_h - text_h) / 2.0).max(0.0) -
+      rich_text_lift(node)
     tf
     .as_nsview()
     .set_frame(
@@ -92,7 +94,7 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
     .set_frame(
       @CoreFoundation.CGRect::new(
         pad.left - cp,
-        pad.top,
+        pad.top - rich_text_lift(node),
         inner_w + cp * 2.0,
         inner_h,
       ),

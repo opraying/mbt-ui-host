@@ -360,6 +360,23 @@ fn flush_pending_label_syncs() -> Unit {
 }
 
 ///|
+/// How far up to move text with coloured runs in it, to have it in the middle of
+/// its line height. Other text says so with `baselineOffset`, but TextKit draws
+/// a background too high then, and letters like "g" stick out of it.
+fn rich_text_lift(node : AppKitNode) -> Double {
+  guard node.rich_runs.iter().any(fn(r) { r.bg_color is Some(_) }) else {
+    return 0.0
+  }
+  let font = appkit_label_font(node)
+  let lh = appkit_effective_line_height(node, font)
+  if lh > 0.0 {
+    (lh - appkit_font_natural_line_height(font)) / 2.0
+  } else {
+    0.0
+  }
+}
+
+///|
 /// Rebuild the label's attributed string from the node's font, colour, alignment
 /// and CSS typography state, and hand it to the display-only text view (or to
 /// the `NSTextField` of a selectable label).
@@ -375,7 +392,8 @@ fn rebuild_label_text(node : AppKitNode) -> Unit {
   let attributed = if !node.rich_runs.is_empty() {
     let out = @Foundation.NSMutableAttributedString::new_with_string("")
     let shown_buf = StringBuilder()
-    let base_off = if lh > 0.0 {
+    // With a background the whole text is moved instead (`rich_text_lift`).
+    let base_off = if lh > 0.0 && rich_text_lift(node) == 0.0 {
       (lh - appkit_font_natural_line_height(font)) / 2.0
     } else {
       0.0
@@ -672,7 +690,9 @@ fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
     } else {
       appkit_font_natural_line_height(appkit_label_font(node)).ceil()
     }
-    let y_off = pad.top + ((inner_h - fit_h) / 2.0).max(0.0)
+    let y_off = pad.top +
+      ((inner_h - fit_h) / 2.0).max(0.0) -
+      rich_text_lift(node)
     node.view.set_static_text(
       node.label_attr,
       @CoreFoundation.CGRect::new(pad.left, y_off, inner_w, fit_h + 0.5),
@@ -688,7 +708,12 @@ fn layout_static_label(node : AppKitNode, w : Double, h : Double) -> Unit {
     }
     node.view.set_static_text(
       node.label_attr,
-      @CoreFoundation.CGRect::new(pad.left, pad.top, inner_w, text_h),
+      @CoreFoundation.CGRect::new(
+        pad.left,
+        pad.top - rich_text_lift(node),
+        inner_w,
+        text_h,
+      ),
       truncates_last_line=clamped,
     )
   }
