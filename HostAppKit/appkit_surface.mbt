@@ -74,6 +74,8 @@ priv struct AppKitNode {
   mut slider_min : Double
   mut slider_max : Double
   mut slider_step : Double
+  /// What the design fills its track with; a `tint` of its own goes first.
+  mut slider_accent : @AppKit.NSColor?
   mut last_x : Double
   mut last_y : Double
   mut last_w : Double
@@ -524,6 +526,7 @@ fn make_base_node(
     slider_min: 0.0,
     slider_max: 1.0,
     slider_step: 0.0,
+    slider_accent: None,
     last_x: 0.0,
     last_y: 0.0,
     last_w: 0.0,

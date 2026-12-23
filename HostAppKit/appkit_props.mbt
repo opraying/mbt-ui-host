@@ -578,6 +578,8 @@ fn AppKitSurface::set_prop_on_node(
         node.kind == Popover ||
         node.kind == Checkbox {
         refresh_button_tint(node)
+      } else if node.kind == Slider {
+        refresh_slider_track(node)
       } else {
         refresh_text_style(node)
       }

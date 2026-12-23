@@ -2267,10 +2267,8 @@ fn AppKitSurface::apply_visuals_on_node(
             match node.slider {
               Some(sl) => {
                 sl.as_nscontrol().set_control_size(cs)
-                match sys.tint_color {
-                  Some(tc) => sl.set_track_fill_color(Some(rgba_to_nscolor(tc)))
-                  None => sl.set_track_fill_color(None)
-                }
+                node.slider_accent = sys.tint_color.map(rgba_to_nscolor)
+                refresh_slider_track(node)
               }
               None => ()
             }

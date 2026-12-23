@@ -12,6 +12,19 @@ fn refresh_button_tint(node : AppKitNode) -> Unit {
 }
 
 ///|
+/// The filled part of a slider's track: the colour it was given, else the
+/// accent of the design, else the system's.
+fn refresh_slider_track(node : AppKitNode) -> Unit {
+  guard node.slider is Some(sl) else { return }
+  sl.set_track_fill_color(
+    match node.color {
+      Primary => node.slider_accent
+      c => Some(resolve_color(c))
+    },
+  )
+}
+
+///|
 fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
   guard node.field is Some(tf) else {
     if appkit_node_is_label(node) {
@@ -1586,6 +1599,7 @@ fn AppKitSurface::prepare_for_recycle(
   node.font_size = 0.0
   node.font_weight = None
   node.color = Primary
+  node.slider_accent = None
   node.last_x = 0.0
   node.last_y = 0.0
   node.last_w = 0.0
