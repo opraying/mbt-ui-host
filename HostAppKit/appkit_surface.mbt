@@ -440,6 +440,8 @@ pub struct AppKitSurface {
   priv mut pressed_node : Int32?
   /// The scroll view a key moves just now, and where to.
   priv mut key_scroll : (Int32, Double, Double)?
+  /// Another view may be under a pointer that rests (see `hover_at_rest`).
+  priv mut hover_stale : Bool
   /// See `note_focus_gone`.
   priv mut gone_place : Array[Int32]?
   priv pending_scrolls : Array[(Int32, Double, Double)]
@@ -789,6 +791,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     pressed_node: None,
     gone_place: None,
     key_scroll: None,
+    hover_stale: false,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -906,6 +909,7 @@ pub fn AppKitSurface::new_headless(
     pressed_node: None,
     gone_place: None,
     key_scroll: None,
+    hover_stale: false,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -1159,12 +1163,12 @@ pub fn AppKitSurface::register_view(
         return
       }
       match self.nodes.get(id) {
-        Some(n) => {
+        Some(n) if !n.is_hovered => {
           n.is_hovered = true
           self.note_hovered(id)
           self.emit_event(id, Hover(true))
         }
-        None => ()
+        _ => ()
       }
     },
     on_exited=fn(_) {
@@ -1974,6 +1978,9 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     self.flush_dirty_overflow_hit()
     self.flush_dirty_ax_buttons()
     if self.key_view_loop_dirty {
+      if !self.hovered_nodes.is_empty() {
+        self.hover_stale = true
+      }
       self.rebuild_key_view_loop()
     }
     // Open any popovers requested open after layout_popover_subpass has sized them.
@@ -1997,6 +2004,9 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
     self.leave_moved_hovers(fn() {
       win.mouse_location_outside_of_event_stream()
     })
+    if self.hover_stale {
+      self.hover_at_rest()
+    }
   }
 }
 
@@ -2177,7 +2187,7 @@ fn AppKitSurface::sync_hover_tracking(
         return
       }
       match self.nodes.get(node_id) {
-        Some(n) if !n.disabled => {
+        Some(n) if !n.disabled && !n.is_hovered => {
           if !n.view.is_hit_at_window_point(ev.location_in_window()) {
             return
           }

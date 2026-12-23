@@ -11,6 +11,50 @@ test "keys that scroll: which way, and with which modifiers" {
 }
 
 ///|
+test "a press on the blank of another pane takes the keyboard off a field" {
+  let win = make_vibrant_window(
+    title="FieldAndPane",
+    width=640.0,
+    height=360.0,
+    fit_screen=false,
+  )
+  let (surface, session) = mount_session(win)
+  session.begin_batch()
+  let row = session.create_node(HStack)
+  session.set_class(row, "w-full h-full flex-row")
+  let field = session.create_node(TextField)
+  session.set_prop(field, TestId("field"))
+  session.set_class(field, "w-[100px] h-[30px]")
+  let pane = session.create_node(Scroll)
+  session.set_prop(pane, TestId("pane"))
+  session.set_class(pane, "w-[500px] h-full")
+  let text = session.create_node(VStack)
+  session.set_prop(text, TestId("text"))
+  session.set_class(text, "w-full h-[900px] shrink-0")
+  let button = session.create_node(RowButton)
+  session.set_prop(button, TestId("button"))
+  session.set_class(button, "w-[80px] h-[30px]")
+  session.insert_before(session.root_node().id, row)
+  session.insert_before(row, field)
+  session.insert_before(row, pane)
+  session.insert_before(pane, text)
+  session.insert_before(text, button)
+  session.end_batch()
+  let node = fn(id : String) { surface.node_by_testid(id).unwrap() }
+  surface.nodes.get(node("button")).unwrap().handled_events = @HostDriverCore.HOST_HANDLES_PRESS
+  assert_eq(surface.blank_pane_around(node("text")), Some(node("pane")))
+  assert_eq(surface.blank_pane_around(node("button")), None)
+  assert_eq(surface.blank_pane_around(node("field")), None)
+  assert_true(focus_key_stop(surface.nodes.get(node("field")).unwrap(), win))
+  surface.focused_node = Some(node("field"))
+  surface.leave_list_for_pane(node("button"))
+  assert_eq(surface.focused_node, Some(node("field")))
+  surface.leave_list_for_pane(node("text"))
+  assert_true(surface.focused_node != Some(node("field")))
+  win.close()
+}
+
+///|
 test "a key scrolls what is around the pressed place, then what is around that" {
   let win = make_vibrant_window(
     title="ScrollKeys",

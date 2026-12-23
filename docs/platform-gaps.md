@@ -46,6 +46,8 @@ the browser itself.
 | A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
 | The system's slider takes the colour it is given (`tint`) | yes | ? | ? | ? | ? | ? | The track keeps the accent of the design |
 | A view moved from under a pointer that rests is told that it left | yes | ? | ? | ? | ? | ? | Two rows look hovered after one is moved with the keys |
+| What comes under a pointer that rests is hovered: after a scroll, a removed row, a dialog over a button | yes | n/a | n/a | ? | ? | yes (the browser does) | Nothing is lit after a scroll until the mouse moves |
+| A press on the blank of another pane takes the keyboard off a text field | yes | ? | ? | ? | ? | yes (any press does) | Arrow keys go on moving the caret, the page stays |
 | `Edit` while an input method is still at a word, as `input` in a browser, and a value set meanwhile gets in when the word ends (the editor's `text_area` view waits for the word) | yes | yes (untried) | yes (untried) | no: the word is told when done | ? | yes (untried) | A search does nothing until the word is confirmed |
 | A press elsewhere takes the word as it stands, before the press is reported | yes | ? | ? | ? | ? | yes (the browser does it) | A button acts on the text before the word |
 | `pan_swipe` prop (two fingers sideways on a trackpad as `pan`; `pages`: only where the system lets them turn pages) | yes | no (an edge swipe would be its like) | no (the system's back gesture) | no | no | no | Pages of `nav_pages` go back only with the button |

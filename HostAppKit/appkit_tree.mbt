@@ -321,6 +321,7 @@ fn AppKitSurface::create_node(
               None => ()
             }
             self.emit_event(id, Custom("scroll_end", []))
+            self.hover_at_rest()
           },
         ),
       )
@@ -1215,9 +1216,10 @@ fn AppKitSurface::destroy_node_inner(
     self.active_live_scrolls -= 1
     node.user_scrolling = false
   }
-  if !self.hovered_nodes.is_empty() {
+  if self.hovered_nodes.contains(node_id) {
     self.hovered_nodes.remove(node_id)
     self.hover_boxes.remove(node_id)
+    self.hover_stale = true
   }
   self.leave_key_focus(node.id, node)
   if node.has_key_view_link {
@@ -1467,8 +1469,9 @@ fn AppKitSurface::prepare_for_recycle(
   node.last_applied_continuous = false
   node.prev_frame_y = 0.0
   node.frame_pass_id = -1
-  if !self.hovered_nodes.is_empty() {
+  if self.hovered_nodes.contains(node_id) {
     self.hovered_nodes.remove(node_id)
+    self.hover_stale = true
   }
   self.leave_key_focus(node.id, node)
   if node.has_key_view_link {

@@ -503,10 +503,21 @@ fn AppKitSurface::drop_focus_for_press(
 ///|
 /// A press in another pane, a scroll view the current list is not in, takes the
 /// keys off the list: they scroll the pane then. A press beside it leaves them.
+/// So it is with a text field, unless what is pressed does something itself: a
+/// button beside a field may act on it.
 fn AppKitSurface::leave_list_for_pane(
   self : AppKitSurface,
   pressed : Int32,
 ) -> Unit {
+  if self.open_popovers.is_empty() &&
+    self.focused_node is Some(field) &&
+    self.nodes.get(field) is Some({ kind: TextField | SearchField, .. }) &&
+    self.window is Some(win) &&
+    self.blank_pane_around(pressed) is Some(pane) &&
+    !self.node_within(field, pane) {
+    self.focus_nothing(win)
+    return
+  }
   guard self.key_scope is Some(list) && !self.node_within(pressed, list) else {
     return
   }
@@ -520,6 +531,26 @@ fn AppKitSurface::leave_list_for_pane(
   if self.focused_node == Some(list) && self.window is Some(win) {
     self.focus_nothing(win)
   }
+}
+
+///|
+/// The scroll view around `id` when nothing up to it answers a press or keys.
+fn AppKitSurface::blank_pane_around(self : AppKitSurface, id : Int32) -> Int32? {
+  let mut at = id
+  while self.nodes.get(at) is Some(n) {
+    if n.kind == Scroll {
+      return Some(at)
+    }
+    if n.key_focus ||
+      n.pan_enabled ||
+      n.kind is (TextField | SearchField | Custom(_)) ||
+      (n.handled_events & @HostDriverCore.HOST_HANDLES_PRESS) != 0U ||
+      n.parent_id == at {
+      return None
+    }
+    at = n.parent_id
+  }
+  None
 }
 
 ///|

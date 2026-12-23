@@ -174,6 +174,7 @@ fn AppKitSurface::scroll_smoothly(
         ty == y {
         self.key_scroll = None
         self.emit_event(id, Custom("scroll_end", []))
+        self.hover_at_rest()
       }
     },
   )
