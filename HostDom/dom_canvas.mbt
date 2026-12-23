@@ -198,10 +198,11 @@ extern "js" fn dom_canvas_text_js(
   weight : Int32,
   align : Int32,
   color : String,
+  italic : Bool,
 ) -> Unit =
-  #|(ctx, text, x, y, size, weight, align, color) => {
+  #|(ctx, text, x, y, size, weight, align, color, italic) => {
   #|  ctx.fillStyle = color;
-  #|  ctx.font = `${weight || 400} ${size || 14}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  #|  ctx.font = `${italic ? "italic " : ""}${weight || 400} ${size || 14}px -apple-system, BlinkMacSystemFont, sans-serif`;
   #|  ctx.textAlign = align === 1 ? "center" : align === 2 ? "right" : "left";
   #|  if (typeof ctx.fillText === "function") ctx.fillText(text, x, y);
   #|}
@@ -536,7 +537,7 @@ fn replay_hdb1_on_dom_2d(
           dom_canvas_css_rgba_js(r, g, b, a),
           !stroke,
         )
-      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a, italic~) =>
         dom_canvas_text_js(
           ctx,
           text,
@@ -550,6 +551,7 @@ fn replay_hdb1_on_dom_2d(
             Right => 2
           },
           dom_canvas_css_rgba_js(r, g, b, a),
+          italic,
         )
       FillPath(path, rule, paint) => {
         dom_canvas_path_js(ctx, dom_canvas_path_array(path))

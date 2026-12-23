@@ -279,7 +279,7 @@ fn replay_hdb1_on_cairo(
           cr.fill()
         }
       }
-      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a, italic~) =>
         if text != "" {
           cr.set_source_rgba(r, g, b, a * ga)
           cr.new_path()
@@ -295,7 +295,9 @@ fn replay_hdb1_on_cairo(
           // Grayscale run coverage, the masks the WebGPU renderer's Pango
           // glyph atlas draws, under an axis-aligned scale; otherwise a
           // Pango layout path.
-          if !pango_replay_run(cr, "Sans", text, x, y, font_size, weight) {
+          // The masks know no italics.
+          if italic ||
+            !pango_replay_run(cr, "Sans", text, x, y, font_size, weight) {
             let layout = @PangoCairo.create_layout(cr)
             let fd = @Pango.FontDescription::new()
             fd.set_family("Sans")
@@ -304,6 +306,9 @@ fn replay_hdb1_on_cairo(
             )
             if weight >= 600 {
               fd.set_weight(@Pango.Weight::Bold)
+            }
+            if italic {
+              fd.set_style(@Pango.Style::Italic)
             }
             layout.set_font_description(Some(fd))
             layout.set_text(text, -1)

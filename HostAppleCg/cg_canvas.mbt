@@ -53,6 +53,7 @@ priv struct AppleTextLine {
 #derive(Eq, Hash)
 priv struct AppleFontKey {
   bold : Bool
+  italic : Bool
   size_bits : Int64
 }
 
@@ -60,6 +61,7 @@ priv struct AppleFontKey {
 #derive(Eq, Hash)
 priv struct AppleTextKey {
   bold : Bool
+  italic : Bool
   size_bits : Int64
   rgba : UInt32
   text : String
@@ -91,18 +93,39 @@ let apple_scratch_dash : Array[Double] = []
 ///|
 fn apple_cg_text_font(
   weight : Int32,
+  italic : Bool,
   size : Double,
   resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
 ) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]? {
   let key : AppleFontKey = {
     bold: weight >= 600,
+    italic,
     size_bits: size.reinterpret_as_int64(),
   }
   match apple_text_fonts.get(key) {
     Some(f) => Some(f)
     None =>
       match resolve_font(weight, size) {
-        Some(f) => {
+        Some(upright) => {
+          let f = if italic {
+            let slanted = @CoreText.ct_font_create_copy_with_symbolic_traits(
+              upright.raw(),
+              0.0,
+              None,
+              @CoreText.CTFontSymbolicTraits::trait_italic(),
+              @CoreText.CTFontSymbolicTraits::trait_italic(),
+            )
+            match slanted {
+              Some(s) => {
+                upright.release()
+                s
+              }
+              // A family without italics.
+              None => upright
+            }
+          } else {
+            upright
+          }
           apple_text_fonts[key] = f
           Some(f)
         }
@@ -116,6 +139,7 @@ fn apple_cg_text_line(
   text : String,
   size : Double,
   weight : Int32,
+  italic : Bool,
   r : Double,
   g : Double,
   b : Double,
@@ -133,6 +157,7 @@ fn apple_cg_text_line(
   let rgba = (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | q(a)
   let key : AppleTextKey = {
     bold: weight >= 600,
+    italic,
     size_bits: size.reinterpret_as_int64(),
     rgba,
     text,
@@ -155,7 +180,7 @@ fn apple_cg_text_line(
   match
     (
       @CoreText.k_ct_font_attribute_name(),
-      apple_cg_text_font(weight, size, resolve_font),
+      apple_cg_text_font(weight, italic, size, resolve_font),
     ) {
     (Some(key), Some(font)) =>
       @CoreFoundation.cf_dictionary_set_value(dict.raw(), key, font.raw())
@@ -212,7 +237,7 @@ pub fn coretext_text_advance(
   let sz = if font_size > 0.0 { font_size } else { 14.0 }
   match
     apple_cg_text_line(
-      text, sz, weight, 0.0, 0.0, 0.0, 1.0, default_apple_ct_font,
+      text, sz, weight, false, 0.0, 0.0, 0.0, 1.0, default_apple_ct_font,
     ) {
     Some(entry) => entry.width
     None => @UiCanvas.estimate_text_advance(text, sz, weight~)
@@ -233,12 +258,15 @@ fn apple_cg_draw_text_at(
   a : Double,
   resolve_font : (Int32, Double) -> @Objc2Runtime.CFRetained[@CoreText.CTFont]?,
   align~ : @UiCanvas.TextAlign = Left,
+  italic~ : Bool = false,
 ) -> Unit {
   if text == "" {
     return
   }
   let sz = if font_size > 0.0 { font_size } else { 14.0 }
-  guard apple_cg_text_line(text, sz, font_weight, r, g, b, a, resolve_font)
+  guard apple_cg_text_line(
+      text, sz, font_weight, italic, r, g, b, a, resolve_font,
+    )
     is Some(entry) else {
     return
   }
@@ -376,7 +404,7 @@ pub fn replay_hdb1_on_cg_context(
   }
   let mut has_text = false
   for cmd in cmds {
-    if cmd is DrawText(_, _, _, _, _, _, _, _, _, _) {
+    if cmd is DrawText(_) {
       has_text = true
       break
     }
@@ -415,7 +443,7 @@ pub fn replay_hdb1_on_cg_context(
         apple_append_arc_to_cg_batch(
           batch, cx, cy, rad, a0, a1, lw, r, g, b, a, stroke, ccw,
         )
-      DrawText(text, x, y, font_size, weight, align, r, g, b, a) => {
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a, italic~) => {
         if repaint is Some(rect) &&
           !apple_text_may_reach(rect, text, x, y, font_size) {
           continue
@@ -434,6 +462,7 @@ pub fn replay_hdb1_on_cg_context(
           a,
           default_apple_ct_font,
           align~,
+          italic~,
         )
         total += 1
       }
@@ -972,11 +1001,12 @@ fn replay_hdb1_bytes_on_cg_context(
       let b = apple_hdb_f32_le(hdb1, pos + 20)
       let a = apple_hdb_f32_le(hdb1, pos + 24)
       let weight = apple_hdb_u16_le(hdb1, pos + 28)
-      let align : @UiCanvas.TextAlign = match hdb1[pos + 30].to_int() {
+      let align : @UiCanvas.TextAlign = match hdb1[pos + 30].to_int() & 3 {
         1 => Center
         2 => Right
         _ => Left
       }
+      let italic = (hdb1[pos + 30] & @UiCanvas.DRAW_TEXT_ITALIC) != b'\x00'
       let utf8_len_u = apple_hdb_u32_le(hdb1, pos + 31)
       pos += 35
       let utf8_len_64 = utf8_len_u.to_int64()
@@ -1008,6 +1038,7 @@ fn replay_hdb1_bytes_on_cg_context(
         a,
         default_apple_ct_font,
         align~,
+        italic~,
       )
       total += 1
     } else if op == @UiCanvas.DRAW_BATCH_OP_DRAW_BITMAP_RGBA {

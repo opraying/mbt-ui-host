@@ -102,6 +102,7 @@ the browser itself.
 | What | AppKit | UIKit | Android | GTK | WinUI 3 | Dom | Without it |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `animate_presence_exit` (leave animation of a node that stays mounted) | yes | no | no | no | no | no | It disappears at once |
+| Italic text on a canvas (`draw_text(italic=)`, `font = "italic …"`) | yes | yes (the same code) | yes, slanted; not run | yes, not run | no | yes | Upright text. The WebGPU canvas has none either, on any platform; widths are measured upright |
 | `current_color` prop of a canvas (its `batch` in the colour of the text around it; in `opraying/ui-runtime`, no host work) | yes | yes | yes | yes | yes | yes, but not in `opraying/ui`'s own `UiDom` | Icons keep the light theme's ink |
 | `cursor` prop | yes | n/a | n/a | yes | no | yes | The arrow stays over links and column edges |
 | Text outside a clip is drawn before a transform brings it in | yes | ? | ? | ? | ? | n/a | Blank text after scrolling sideways |

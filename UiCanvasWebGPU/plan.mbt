@@ -892,7 +892,7 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
           )
         }
       }
-      DrawText(_, _, _, _, _, _, _, _, _, _) => ()
+      DrawText(_) => ()
       // Lowered to primitives before planning.
       FillPath(_, _, _) | StrokePath(_, _, _) | FillBand(_, _, _, _, _) => ()
       DrawBitmapRgba(dx, dy, dw, dh, iw, ih, pix, alpha, premul) =>
@@ -943,7 +943,7 @@ pub fn[T : @UiCanvas.CanvasTextRasterizer] plan_canvas_frame(
     }
     // Text needs the rasterizer: handled outside the big match to keep the
     // trait-generic call in one place.
-    if cmd is DrawText(s, x, y, size, weight, align, r, g, b, a) {
+    if cmd is DrawText(s, x, y, size, weight, align, r, g, b, a, ..) {
       p.text(text, atlas, shapes, s, x, y, size, weight, align, r, g, b, a)
     }
   }

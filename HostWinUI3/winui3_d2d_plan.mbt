@@ -257,7 +257,7 @@ fn plan_d2d_ops(cmds : Array[@UiCanvas.DrawBatchCmd]) -> Array[D2dOp] {
           out.push(Arc(cx, cy, rad, a0, sweep, lw, r, g, b, a * ga, stroke))
         }
       }
-      DrawText(text, x, y, font_size, weight, align, r, g, b, a) =>
+      DrawText(text, x, y, font_size, weight, align, r, g, b, a, ..) =>
         if text != "" {
           sync_transform()
           let size = if font_size > 0.0 { font_size } else { 14.0 }

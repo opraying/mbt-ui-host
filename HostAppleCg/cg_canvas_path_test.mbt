@@ -44,3 +44,27 @@ test "CG replays HDB1 paths natively and right-aligns text at its anchor" {
   assert_true(ink_right <= 60 && ink_right >= 56)
   assert_true(ink_left < 46)
 }
+
+///|
+test "CG draws italic text slanted, from the commands and from the bytes" {
+  // How much further right the top of an "l" is than its foot.
+  let lean = fn(italic : Bool) raise {
+    let b = @UiCanvas.DrawBatchBuilder::new()
+    b.draw_text("l", 12.0, 36.0, 40.0, 0.0, 0.0, 0.0, italic~)
+    guard @HostAppleCg.render_hdb1_to_rgba(48, 48, b.to_bytes())
+      is Some((_, px)) else {
+      fail("render")
+    }
+    let left = fn(y : Int32) {
+      for x in 0..<48 {
+        if px[(y * 48 + x) * 4 + 3].to_int() > 100 {
+          return x
+        }
+      }
+      -1
+    }
+    left(12) - left(32)
+  }
+  assert_eq(lean(false), 0)
+  assert_true(lean(true) >= 2)
+}

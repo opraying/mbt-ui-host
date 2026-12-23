@@ -394,7 +394,7 @@ fn replay_hdb1_on_android(
           p,
         )
       }
-      DrawText(s, x, y, font_size, weight, align, r, g, b, a) =>
+      DrawText(s, x, y, font_size, weight, align, r, g, b, a, italic~) =>
         if s != "" {
           text.set_text_size(f(if font_size > 0.0 { font_size } else { 14.0 }))
           let want_bold = weight >= 600
@@ -405,6 +405,7 @@ fn replay_hdb1_on_android(
               None => text.set_fake_bold_text(want_bold)
             }
           }
+          text.set_text_skew_x(f(if italic { -0.25 } else { 0.0 }))
           text.set_color(android_canvas_argb(r, g, b, a * ga))
           let x = match align {
             Left => x
