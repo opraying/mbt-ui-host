@@ -55,6 +55,8 @@ the browser itself.
 | Focusing a field in a popover moves the keyboard to the popover's window | yes | ? | ? | ? | no | n/a | The field looks focused and gets no keys |
 | `pan_scrolls` prop (a drag scrolls at the edge; in `opraying/ui-runtime`, needs `schedule_frame` and `set_scroll_offset`) | yes | ? | ? | ? | ? | ? | Only what is in view can be reached by a drag |
 | `pan_hold` prop (event once a drag rests; in `opraying/ui-runtime`, needs `schedule_frame`) | yes | ? | ? | ? | ? | ? | A closed folder does not open under a drag |
+| A strip that scrolls sideways passes the upright wheel on | yes | ? | ? | ? | ? | yes | The page stops scrolling with the pointer over the strip |
+| Selected text keeps its runs (colours, line height) | yes | ? | ? | ? | ? | yes | The text jumps and turns one colour |
 | Programmatic scroll while the user is scrolling | yes | no (dropped) | ? | ? | ? | ? | Content jumps or stays where it was |
 
 ## Text area (`ui:custom:text_area`)

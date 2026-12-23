@@ -632,6 +632,9 @@ fn upgrade_label_to_field(node : AppKitNode) -> Unit {
   } else {
     @AppKit.NSTextField::label("")
   }
+  // Selecting puts the shared field editor over the text. Without this it shows
+  // plain text in one font: line height, colours and runs were gone.
+  tf.set_allows_editing_text_attributes(true)
   tf.as_nscontrol().set_font(Some(appkit_label_font(node)))
   match node.label_color {
     Some(c) => tf.set_text_color(Some(c))

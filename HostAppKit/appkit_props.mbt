@@ -498,7 +498,7 @@ fn AppKitSurface::set_prop_on_node(
     Horizontal(h) =>
       if node.kind == Scroll {
         match node.scroll_view {
-          Some(sv) => sv.set_scroll_axes(horizontal=h, vertical=!h)
+          Some(sv) => set_scroll_direction(sv, h)
           None => ()
         }
       }
