@@ -531,6 +531,57 @@ fn AppKitSurface::is_key_area(
 }
 
 ///|
+/// Something an app draws and makes a stop itself with `tabIndex`: a view of its
+/// own that is no button, list or area. With a key handler it also takes the
+/// keyboard when it is pressed.
+fn AppKitSurface::is_own_stop(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Bool {
+  node.tab_index_focusable &&
+  !is_native_key_view_kind(node.kind) &&
+  !self.is_key_list(id, node) &&
+  !self.is_key_area(id, node)
+}
+
+///|
+/// Draw the focus of what got it without keys, now that keys are used
+/// (CSS `:focus-visible` does the same). A list shows its selection instead.
+fn AppKitSurface::show_quiet_focus(self : AppKitSurface) -> Unit {
+  guard self.quiet_focus is Some(id) else { return }
+  if self.focused_node == Some(id) && self.nodes.get(id) is Some(node) {
+    if self.is_key_list(id, node) {
+      return
+    }
+    self.show_focus(id, node)
+  }
+  self.quiet_focus = None
+}
+
+///|
+/// Tell that a node has the focus and that it shows, with the ring of its skin
+/// or else the system's.
+fn AppKitSurface::show_focus(
+  self : AppKitSurface,
+  id : Int32,
+  node : AppKitNode,
+) -> Unit {
+  let (shadows, outline) = (node.shadows_spec, node.outline_spec)
+  self.emit_event(id, Focus(true))
+  let styled = node.shadows_spec != shadows ||
+    node.outline_spec != outline ||
+    node.aria_role == "spinbutton"
+  node.view.set_focus_ring_type(
+    if styled {
+      @AppKit.NSFocusRingType::none()
+    } else {
+      @AppKit.NSFocusRingType::default()
+    },
+  )
+}
+
+///|
 fn AppKitSurface::key_focus_changed(
   self : AppKitSurface,
   id : Int32,
@@ -539,6 +590,7 @@ fn AppKitSurface::key_focus_changed(
   if !focused {
     if self.focused_node == Some(id) {
       self.focused_node = None
+      self.quiet_focus = None
       self.emit_event(id, Focus(false))
     }
     return
@@ -546,33 +598,17 @@ fn AppKitSurface::key_focus_changed(
   if self.focused_node == Some(id) {
     return
   }
+  self.quiet_focus = None
   if self.focused_node is Some(prev) {
     self.focused_node = None
     self.emit_event(prev, Focus(false))
   }
-  // Focus reached with the mouse is not shown (CSS `:focus-visible`), but in a
+  guard self.nodes.get(id) is Some(node) else { return }
+  self.focused_node = Some(id)
+  // Focus reached without keys is not shown (CSS `:focus-visible`), but in a
   // field that is typed in.
-  if self.nodes.get(id) is Some(node) &&
-    (
-      current_event_is(@AppKit.NSEventType::key_down()) ||
-      node.aria_role == "spinbutton" ||
-      self.is_key_area(id, node)
-    ) {
-    self.focused_node = Some(id)
-    let (shadows, outline) = (node.shadows_spec, node.outline_spec)
-    self.emit_event(id, Focus(true))
-    // The skin's own ring is enough. Views without one get the system's.
-    let styled = node.shadows_spec != shadows ||
-      node.outline_spec != outline ||
-      node.aria_role == "spinbutton" ||
-      !current_event_is(@AppKit.NSEventType::key_down())
-    node.view.set_focus_ring_type(
-      if styled {
-        @AppKit.NSFocusRingType::none()
-      } else {
-        @AppKit.NSFocusRingType::default()
-      },
-    )
+  if self.by_key || node.aria_role == "spinbutton" {
+    self.show_focus(id, node)
     // Of a list, the row the arrows start from matters, not its outer edge.
     let target = if self.is_key_list(id, node) {
       self.selected_row(id).unwrap_or(id)
@@ -580,10 +616,10 @@ fn AppKitSurface::key_focus_changed(
       id
     }
     ignore(self.reveal_node(target, None))
-  } else if self.nodes.get(id) is Some(node) && self.is_key_value(id, node) {
-    // It has the keys, it just does not show it.
-    self.focused_node = Some(id)
+  } else {
+    self.quiet_focus = Some(id)
     node.view.set_focus_ring_type(@AppKit.NSFocusRingType::none())
+    self.emit_event(id, @UiHostCore.HostEvent::quiet_focus())
   }
 }
 
@@ -611,15 +647,16 @@ fn AppKitSurface::join_key_focus(
   let list = self.is_key_list(id, node)
   let value = self.is_key_value(id, node)
   let area = self.is_key_area(id, node)
-  if node.key_focus || !(list || area || node.kind is (RowButton | Link)) {
+  let own = self.is_own_stop(id, node)
+  if node.key_focus || !(list || area || own || node.kind is (RowButton | Link)) {
     return
   }
   node.key_focus = true
-  if list || area {
+  if list || area || own {
     ensure_callback_container_class(node.view)
   }
   key_focus_views[node.view.as_object().raw_ptr().addr()] = {
-    takes_click: list || value || area,
+    takes_click: list || value || area || (own && self.node_handles_key(id)),
     changed: fn(on) { self.key_focus_changed(id, on) },
   }
   // Buttons follow the system's "Keyboard navigation" setting, lists and fields

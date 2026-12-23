@@ -229,3 +229,79 @@ test "tabindex: below zero is no stop, zero is one, the style comes first" {
   surface.commit()
   assert_eq(surface.key_view_loop_members, [rows[0], rows[1], box])
 }
+
+///|
+test "an app's own control: a stop, and quiet until keys are used" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let puck = surface.create_node(VStack)
+  let plain = surface.create_node(VStack)
+  surface.insert_before(0, puck, None)
+  surface.insert_before(0, plain, None)
+  surface.set_handled_events(puck, @HostDriverCore.HOST_HANDLES_KEY)
+  surface.set_prop(puck, CustomProp("tabIndex", Num(0.0)))
+  surface.set_prop(plain, CustomProp("tabIndex", Num(0.0)))
+  surface.commit()
+  let node = surface.nodes.get(puck).unwrap()
+  assert_true(node.key_focus)
+  assert_true(
+    key_focus_views[node.view.as_object().raw_ptr().addr()].takes_click,
+  )
+  // Without keys of its own a press leaves the keyboard alone.
+  let other = surface.nodes.get(plain).unwrap()
+  assert_false(
+    key_focus_views[other.view.as_object().raw_ptr().addr()].takes_click,
+  )
+  let seen : Array[@UiHostCore.HostEvent] = []
+  node.listener = Some(fn(ev) { seen.push(ev) })
+  surface.key_focus_changed(puck, true)
+  assert_eq(surface.focused_node, Some(puck))
+  assert_eq(seen, [@UiHostCore.HostEvent::quiet_focus()])
+  surface.show_quiet_focus()
+  surface.show_quiet_focus()
+  assert_eq(seen, [@UiHostCore.HostEvent::quiet_focus(), Focus(true)])
+  surface.key_focus_changed(puck, false)
+  seen.clear()
+  // Reached with Tab it shows at once.
+  surface.by_key = true
+  surface.key_focus_changed(puck, true)
+  assert_eq(seen, [Focus(true)])
+}
+
+///|
+test "Tab goes on from what was pressed" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let stop = fn(parent : Int32) {
+    let id = surface.create_node(RowButton)
+    surface.insert_before(parent, id, None)
+    surface.set_handled_events(id, @HostDriverCore.HOST_HANDLES_PRESS)
+    id
+  }
+  let box = fn() {
+    let id = surface.create_node(VStack)
+    surface.insert_before(0, id, None)
+    id
+  }
+  let top = box()
+  let a = stop(top)
+  let text = box()
+  let bottom = box()
+  let b = stop(bottom)
+  let c = stop(bottom)
+  surface.commit()
+  assert_eq(surface.key_view_loop_members, [a, b, c])
+  let from = fn(id : Int32, back : Bool) {
+    surface.pressed_node = Some(id)
+    let at = surface.stop_beside(surface.pressed_place().unwrap(), back~)
+    surface.key_view_loop_members.get(if back { at - 1 } else { at + 1 })
+  }
+  assert_eq(from(text, false), Some(b))
+  assert_eq(from(text, true), Some(a))
+  // The space around the last two: the first of them is next.
+  assert_eq(from(bottom, false), Some(b))
+  assert_eq(from(b, false), Some(c))
+  assert_eq(from(b, true), Some(a))
+  // Gone from the page: from the start.
+  surface.pressed_node = Some(text)
+  surface.detach_node(text)
+  assert_true(surface.pressed_place() is None)
+}

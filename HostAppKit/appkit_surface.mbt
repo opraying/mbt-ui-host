@@ -431,6 +431,13 @@ pub struct AppKitSurface {
   priv mut popover_dismiss_guard : (Int32, Double)?
   /// List the arrow keys act on (see `note_key_scope`).
   priv mut key_scope : Int32?
+  /// Whether keys were used last, not the mouse: focus then shows.
+  priv mut by_key : Bool
+  /// What has the keyboard and does not show it: the next key does
+  /// (`show_quiet_focus`).
+  priv mut quiet_focus : Int32?
+  /// The innermost node pressed last: Tab goes on from there.
+  priv mut pressed_node : Int32?
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double?)]
   priv mut dirty_overflow_nodes : Array[Int32]
@@ -773,6 +780,9 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     top_layer_ids: [],
     popover_dismiss_guard: None,
     key_scope: None,
+    by_key: false,
+    quiet_focus: None,
+    pressed_node: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -885,6 +895,9 @@ pub fn AppKitSurface::new_headless(
     top_layer_ids: [],
     popover_dismiss_guard: None,
     key_scope: None,
+    by_key: false,
+    quiet_focus: None,
+    pressed_node: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],

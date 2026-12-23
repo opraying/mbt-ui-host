@@ -994,25 +994,63 @@ test "AXPress: RowButton accessibilityPerformPress and Space keyDown emit Press"
   assert_true(ax.accessibility_perform_press())
   assert_true(btn_events.contains(Press))
 
-  // Keyboard activation: focused RowButton + Space keyDown presses too.
+  // Keyboard activation: Space looks pressed while it is held and presses when
+  // it is let go, Return presses at once.
   btn_events.clear()
   ignore(win.make_first_responder(Some(btn_view.as_nsresponder())))
-  match
-    @AppKit.NSEvent::key_event_with_type(
-      @AppKit.NSEventType::key_down(),
-      location=@CoreFoundation.CGPoint::new(0.0, 0.0),
-      modifier_flags=@Objc2Runtime.Bitflags::empty(),
-      timestamp=5.0,
-      window_number=win.window_number(),
-      context=None,
-      characters=" ",
-      characters_ignoring_modifiers=" ",
-      is_a_repeat=false,
-      key_code=49,
-    ) {
-    Some(space_ev) => btn_view.as_nsresponder().key_down(space_ev)
-    None => fail("failed to build Space NSEvent")
+  btn_events.clear()
+  let send = fn(
+    down : Bool,
+    code : UInt16,
+    chars : String,
+    again : Bool,
+  ) raise {
+    guard @AppKit.NSEvent::key_event_with_type(
+        if down {
+          @AppKit.NSEventType::key_down()
+        } else {
+          @AppKit.NSEventType::key_up()
+        },
+        location=@CoreFoundation.CGPoint::new(0.0, 0.0),
+        modifier_flags=@Objc2Runtime.Bitflags::empty(),
+        timestamp=5.0,
+        window_number=win.window_number(),
+        context=None,
+        characters=chars,
+        characters_ignoring_modifiers=chars,
+        is_a_repeat=again,
+        key_code=code,
+      )
+      is Some(ev) else {
+      fail("no key event")
+    }
+    if down {
+      btn_view.as_nsresponder().key_down(ev)
+    } else {
+      btn_view.as_nsresponder().key_up(ev)
+    }
   }
+  send(true, 49, " ", false)
+  send(true, 49, " ", true)
+  assert_eq(btn_events, [PressIn])
+  send(false, 49, " ", false)
+  assert_eq(btn_events, [PressIn, PressOut, Press])
+  btn_events.clear()
+  send(true, 36, "\r", false)
+  send(true, 36, "\r", true)
+  assert_eq(btn_events.iter().filter(fn(e) { e is Press }).count(), 1)
+  // Escape, or the focus going elsewhere, takes a held Space back.
+  btn_events.clear()
+  send(true, 49, " ", false)
+  assert_true(cancel_press_with_key())
+  send(false, 49, " ", false)
+  send(true, 49, " ", false)
+  dispatch_view_input_focus(btn_view, false)
+  send(false, 49, " ", false)
+  assert_false(btn_events.contains(Press))
+  assert_false(cancel_press_with_key())
+  send(true, 49, " ", false)
+  send(false, 49, " ", false)
   assert_true(btn_events.contains(Press))
 
   session.dispose()

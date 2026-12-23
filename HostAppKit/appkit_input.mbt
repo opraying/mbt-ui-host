@@ -346,6 +346,9 @@ fn view_accepts_input_focus(view : @AppKit.NSView) -> Bool {
 
 ///|
 fn dispatch_view_input_focus(view : @AppKit.NSView, focused : Bool) -> Unit {
+  if !focused {
+    ignore(end_space_press(view, press=false))
+  }
   match view_input_state(view) {
     Some(st) => st.stream.focus(focused)
     None => ()

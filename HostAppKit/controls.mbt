@@ -371,6 +371,82 @@ fn dispatch_container_press_mouse(
 }
 
 ///|
+/// Take a press on a container back: Escape, or the window lost the keyboard.
+fn cancel_container_presses() -> Bool {
+  let mut any = false
+  for _, st in press_container_handlers {
+    if st.active {
+      st.active = false
+      any = true
+      if st.inside {
+        st.inside = false
+        (st.handler)(PressOut)
+      }
+    }
+  }
+  any
+}
+
+///|
+/// The view Space is held on.
+let space_press : Ref[@AppKit.NSView?] = { val: None, }
+
+///|
+/// Space or Return on a focused button. As in a browser Return presses at once,
+/// Space when it is let go, and the button looks pressed until then; keys that
+/// repeat press nothing more. `false` when the view is no button.
+fn dispatch_interactive_key_press(
+  view : @AppKit.NSView,
+  space~ : Bool,
+  repeats~ : Bool,
+) -> Bool {
+  guard interactive_view_handlers.get(view.as_object().raw_ptr().addr())
+    is Some(st) &&
+    st.ax_pressable else {
+    return false
+  }
+  if repeats || st.active || st.cancelled {
+    return true
+  }
+  if !space {
+    return dispatch_interactive_ax_press(view)
+  }
+  st.active = true
+  active_interactive_press_count.val += 1
+  st.inside_press_rect = true
+  space_press.val = Some(view)
+  (st.handler)(PressIn)
+  true
+}
+
+///|
+/// Space is let go on `view`, or (`press=false`) `view` lost the keyboard while
+/// it was held. `false` when it was not held there.
+fn end_space_press(view : @AppKit.NSView, press~ : Bool) -> Bool {
+  let key = view.as_object().raw_ptr().addr()
+  guard space_press.val is Some(held) &&
+    held.as_object().raw_ptr().addr() == key else {
+    return false
+  }
+  space_press.val = None
+  guard interactive_view_handlers.get(key) is Some(st) else { return true }
+  let was_active = st.active
+  st.active = false
+  st.cancelled = false
+  st.inside_press_rect = false
+  if was_active {
+    if active_interactive_press_count.val > 0 {
+      active_interactive_press_count.val -= 1
+    }
+    (st.handler)(PressOut)
+    if press {
+      (st.handler)(Press)
+    }
+  }
+  true
+}
+
+///|
 /// The view that has the mouse button. AppKit gives a drag to the view it began
 /// in, but forgets it once that view leaves its superview, also when it is only
 /// put at another place among its siblings: `detached` says that happened.
@@ -415,9 +491,10 @@ fn forward_detached_drag(ev : @AppKit.NSEvent) -> Bool {
 /// Escape while the button is down takes the press or drag back. `false` when
 /// there is none.
 fn cancel_press_with_key() -> Bool {
+  let container = cancel_container_presses()
   if active_interactive_press_count.val <= 0 &&
     active_pan_container_count.val <= 0 {
-    return false
+    return container
   }
   cancel_all_interactive_presses()
   true
@@ -463,6 +540,7 @@ fn cancel_interactive_press_for_view(view : @AppKit.NSView) -> Unit {
 
 ///|
 fn cancel_all_interactive_presses() -> Unit {
+  ignore(cancel_container_presses())
   if active_interactive_press_count.val <= 0 &&
     active_pan_container_count.val <= 0 {
     return
@@ -875,8 +953,10 @@ fn make_interactive_flipped_view(
               chars == "\r" ||
               chars == "\n"
             ) &&
-            dispatch_interactive_ax_press(
+            dispatch_interactive_key_press(
               @AppKit.NSView::from_object(r.as_object()),
+              space=kc == 49 || chars == " ",
+              repeats=ev.is_a_repeat(),
             ) {
             ()
           } else if interactive_view_decl.val is Some(cls) {
@@ -892,7 +972,12 @@ fn make_interactive_flipped_view(
               @AppKit.NSView::from_object(r.as_object()),
               ev,
               false,
-            ) {
+            ) &&
+            !(ev.key_code() == 49 &&
+            end_space_press(
+              @AppKit.NSView::from_object(r.as_object()),
+              press=true,
+            )) {
             if interactive_view_decl.val is Some(cls) {
               cls.call_super_void_id(
                 r.as_object(),

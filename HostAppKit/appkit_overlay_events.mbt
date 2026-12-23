@@ -514,7 +514,8 @@ fn focus_key_stop(node : AppKitNode, win : @AppKit.NSWindow) -> Bool {
 }
 
 ///|
-/// The area of keys (`is_key_area`) a mouse-down lands in.
+/// The area of keys (`is_key_area`), or the app's own control with keys, that a
+/// mouse-down lands in.
 fn AppKitSurface::pressed_area(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
@@ -524,7 +525,10 @@ fn AppKitSurface::pressed_area(
   self.nodes.each(fn(id, n) {
     if n.key_focus &&
       !n.disabled &&
-      self.is_key_area(id, n) &&
+      (
+        self.is_key_area(id, n) ||
+        (self.is_own_stop(id, n) && self.node_handles_key(id))
+      ) &&
       hit.is_descendant_of(n.view) {
       found = Some(id)
     }
@@ -533,9 +537,9 @@ fn AppKitSurface::pressed_area(
 }
 
 ///|
-/// Any key for the focused area of keys. Tab goes on to the next stop, Escape
-/// closes the dialog the area is in, and a shortcut with Command also reaches
-/// the menus.
+/// Any key for the focused area of keys or the app's own control. Tab goes on to
+/// the next stop, Escape closes the dialog it is in, and a shortcut with Command
+/// also reaches the menus. Of a control the page keeps Page Up and Page Down.
 fn AppKitSurface::route_area_key(
   self : AppKitSurface,
   ev : @AppKit.NSEvent,
@@ -543,7 +547,10 @@ fn AppKitSurface::route_area_key(
   guard self.open_popovers.is_empty() &&
     self.focused_node is Some(id) &&
     self.nodes.get(id) is Some(node) &&
-    self.is_key_area(id, node) &&
+    (
+      self.is_key_area(id, node) ||
+      (self.is_own_stop(id, node) && self.node_handles_key(id))
+    ) &&
     self.window is Some(win) &&
     ev.window() is Some(w) &&
     w.as_object().raw_ptr().addr() == win.as_object().raw_ptr().addr() else {
@@ -554,7 +561,98 @@ fn AppKitSurface::route_area_key(
     return false
   }
   self.emit_event(id, KeyDown(input_key_name(ev)))
-  !input_mods_of(ev).meta
+  !input_mods_of(ev).meta &&
+  (self.is_key_area(id, node) || !(code is (116 | 121)))
+}
+
+///|
+/// Where a node is on the page: its place among its siblings, from the top down.
+fn AppKitSurface::place_of(self : AppKitSurface, id : Int32) -> Array[Int32]? {
+  let place : Array[Int32] = []
+  let mut cur = id
+  while cur != 0 {
+    guard self.nodes.get(cur) is Some(n) &&
+      n.parent_id != cur &&
+      self.nodes.get(n.parent_id) is Some(parent) &&
+      parent.logical_children.search(cur) is Some(at) else {
+      return None
+    }
+    place.push(at)
+    cur = n.parent_id
+  }
+  place.rev_in_place()
+  Some(place)
+}
+
+///|
+/// The innermost node around a view.
+fn AppKitSurface::node_around(
+  self : AppKitSurface,
+  view : @AppKit.NSView,
+) -> Int32? {
+  let around : Map[Int64, Int32] = Map([])
+  let mut cur = Some(view)
+  while cur is Some(v) {
+    around[v.as_object().raw_ptr().addr()] = around.length()
+    cur = v.superview()
+  }
+  let mut best : (Int32, Int32)? = None
+  self.nodes.each(fn(id, n) {
+    if id != 0 &&
+      around.get(n.view.as_object().raw_ptr().addr()) is Some(far) &&
+      !(best is Some((near, _)) && near <= far) {
+      best = Some((far, id))
+    }
+  })
+  best.map(b => b.1)
+}
+
+///|
+/// The place of what was pressed last, while it is still there.
+fn AppKitSurface::pressed_place(self : AppKitSurface) -> Array[Int32]? {
+  guard self.pressed_node is Some(id) else { return None }
+  self.place_of(id)
+}
+
+///|
+/// The index in the Tab loop from which one step leads to the stop after
+/// `place`, or before it: as in a browser, Tab goes on from what was pressed,
+/// also when that takes no focus itself.
+fn AppKitSurface::stop_beside(
+  self : AppKitSurface,
+  place : Array[Int32],
+  back~ : Bool,
+) -> Int32 {
+  let ids = self.key_view_loop_members
+  for i, id in ids {
+    guard self.place_of(id) is Some(stop) else { continue }
+    let mut order = 0
+    for k, at in stop {
+      if k >= place.length() {
+        order = 1
+        break
+      }
+      if at != place[k] {
+        order = at.compare(place[k])
+        break
+      }
+    }
+    if order == 0 && stop.length() < place.length() {
+      // The stop is around what was pressed: it counts as pressed itself.
+      if back {
+        return i
+      }
+      continue
+    }
+    if order > 0 || (order == 0 && back) {
+      return if back { i } else { i - 1 }
+    }
+  }
+  if back {
+    ids.length()
+  } else {
+    -1
+  }
 }
 
 ///|
@@ -594,12 +692,23 @@ fn AppKitSurface::step_key_focus(
       break
     }
   }
-  if at < 0 && !trapped && !(responder is None || responder == Some(win_addr)) {
+  if at < 0 &&
+    !trapped &&
+    !(responder is None ||
+    responder == Some(win_addr) ||
+    responder == Some(addr(self.root_view.as_object()))) {
     return false
   }
   let back = flags.contains(@AppKit.NSEventModifierFlags::shift())
   let n = ids.length()
-  let mut i = if at < 0 && back { n } else { at }
+  let mut i = if at >= 0 {
+    at
+  } else {
+    match self.pressed_place() {
+      Some(place) => self.stop_beside(place, back~)
+      None => if back { n } else { -1 }
+    }
+  }
   // A radio group or tab list is one stop; Tab leaves it as a whole.
   let from = if at < 0 { None } else { self.roving_group(ids[at]) }
   for _ in 0..<n {
@@ -849,6 +958,23 @@ fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
 }
 
 ///|
+/// From a plain key on the focus shows, until the next press. Tab and Escape
+/// lead away from where it is.
+fn AppKitSurface::note_key_use(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+) -> Unit {
+  let mods = input_mods_of(ev)
+  if mods.meta || mods.control || mods.alt {
+    return
+  }
+  self.by_key = true
+  if !(ev.key_code() is (48 | 53)) {
+    self.show_quiet_focus()
+  }
+}
+
+///|
 /// Monitors hear the keys of every window of the app. One typed in `at` is not
 /// for this surface unless it is its `window` or one of its popovers.
 fn AppKitSurface::is_key_of_other_window(
@@ -886,11 +1012,16 @@ fn AppKitSurface::bind_overlay_escape(
       if self.closed || self.is_key_of_other_window(ev.window(), window) {
         return Some(ev)
       }
+      self.note_key_use(ev)
       if self.key_taker is Some(take) &&
         !(ev.window() is Some(w) &&
         w.first_responder() is Some(r) &&
         responder_has_marked_text(r)) &&
         take(ev) {
+        return None
+      }
+      // What is held is let go before anything else hears Escape.
+      if code == 53 && cancel_press_with_key() {
         return None
       }
       if self.route_area_key(ev) {
@@ -1019,9 +1150,7 @@ fn AppKitSurface::bind_overlay_escape(
           Some(ev)
         }
       }
-      if cancel_press_with_key() ||
-        self.dismiss_top_popover() ||
-        self.route_edit_key(ev) {
+      if self.dismiss_top_popover() || self.route_edit_key(ev) {
         return None
       }
       if self.top_layer_ids.is_empty() {

@@ -720,6 +720,7 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
     @AppKit.NSEventMask::right_mouse_down()
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(mask, fn(ev) {
+      self.by_key = false
       // The keyboard may be in another window than the press: a list that
       // hangs from an input.
       if !self.closed &&
@@ -741,6 +742,14 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
           break
         }
         self.dismiss_popover(id)
+      }
+      if ev.window() is Some(own) &&
+        self.window is Some(win) &&
+        same_window(own, win) {
+        self.pressed_node = match self.view_under(ev) {
+          Some(hit) => self.node_around(hit)
+          None => None
+        }
       }
       self.drop_focus_for_press(ev)
       if self.route_context_menu(ev) {

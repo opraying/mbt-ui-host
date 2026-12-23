@@ -50,6 +50,10 @@ the browser itself.
 | A press elsewhere takes the word as it stands, before the press is reported | yes | ? | ? | ? | ? | yes (the browser does it) | A button acts on the text before the word |
 | `pan_swipe` prop (two fingers sideways on a trackpad as `pan`; `pages`: only where the system lets them turn pages) | yes | no (an edge swipe would be its like) | no (the system's back gesture) | no | no | no | Pages of `nav_pages` go back only with the button |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
+| Focus reached with the mouse: `focus:` applies, `focus-visible:` from the first key on (`HostEvent::quiet_focus`) | yes | no | no | no | no | no (every focus shows) | A ring appears after a press |
+| A drawn view with `tabIndex` and `keydown` takes the keyboard when it is pressed | yes | ? | ? | ? | no | yes (the browser does) | Arrow keys need Tab first |
+| Tab goes on from what was pressed last | yes | n/a | n/a | ? | ? | yes (the browser does) | Tab starts at the top |
+| Space on a focused button looks pressed while held and presses when let go; a held key does not repeat | yes | ? | ? | ? | ? | yes, but Return repeats | `active:` does not show for the keyboard |
 
 ## Effects and scrolling
 
