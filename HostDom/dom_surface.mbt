@@ -505,11 +505,15 @@ fn read_dom_input_value(el : @Dom.Element) -> String {
 }
 
 ///|
+/// Reports edits of `el`. With `live`, words an input method is still at count
+/// too, as `input` events do; without, an editor of its own hears of a word once
+/// it is done. The end of a word is always told.
 fn attach_dom_ime_listeners(
   el : @Dom.Element,
   is_composing : () -> Bool,
   set_composing : (Bool) -> Unit,
   on_edit : (String) -> Unit,
+  live~ : Bool,
 ) -> Array[@JsRuntime.Subscription] {
   [
     el.on("compositionstart", fn(_ev) { set_composing(true) }),
@@ -519,7 +523,7 @@ fn attach_dom_ime_listeners(
     }),
     el.on("blur", fn(_ev) { set_composing(false) }),
     el.on("input", fn(_ev) {
-      if !is_composing() {
+      if live || !is_composing() {
         on_edit(read_dom_input_value(el))
       }
     }),

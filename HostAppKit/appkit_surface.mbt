@@ -1992,8 +1992,10 @@ fn AppKitSurface::attach_text_field_callbacks(
   if tf.as_nscontrol().cell() is Some(cell) {
     cell.set_sends_action_on_end_editing(false)
   }
+  // The end of a word of an input method is told even when its text was told
+  // before (`tell_composed_text`): a value the app set meanwhile gets in now.
   node.field_subs.push(
-    tf.on_committed_change(fn(_, txt) {
+    tf.on_change(fn(_, txt) {
       if !applying.val {
         match self.nodes.get(id) {
           Some(n) => n.last_text_value = txt

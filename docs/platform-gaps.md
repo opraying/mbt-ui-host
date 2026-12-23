@@ -46,6 +46,8 @@ the browser itself.
 | A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
 | The system's slider takes the colour it is given (`tint`) | yes | ? | ? | ? | ? | ? | The track keeps the accent of the design |
 | A view moved from under a pointer that rests is told that it left | yes | ? | ? | ? | ? | ? | Two rows look hovered after one is moved with the keys |
+| `Edit` while an input method is still at a word, as `input` in a browser, and a value set meanwhile gets in when the word ends (the editor's `text_area` view waits for the word) | yes | yes (untried) | yes (untried) | no: the word is told when done | ? | yes (untried) | A search does nothing until the word is confirmed |
+| A press elsewhere takes the word as it stands, before the press is reported | yes | ? | ? | ? | ? | yes (the browser does it) | A button acts on the text before the word |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
 
 ## Effects and scrolling
@@ -158,7 +160,6 @@ does. Without one, `open_window` is an `Err` and opens nothing.
 | --- | --- | --- |
 | Further windows with content (`open_window`) | yes | no: no runner sets a presenter |
 | Several of them | each a window of its own, whatever "Prefer tabs" says; without a place given, beside the last one | not checked |
-| Word an input method still works on, when something else is pressed | taken as it stands and reported before the press | not checked |
 | Dock menu (`set_dock_menu`) | handed to the Dock | no Dock |
 | Battery level, network path and its changes, sleep, wake and lock screen | from the system | not checked; without a driver the in-memory one gives a fixed answer |
 | Local time (`utc_offset_ms`, for the time axes of charts) | the zone set now, with summer time | no: UTC |

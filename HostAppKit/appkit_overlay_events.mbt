@@ -260,6 +260,71 @@ fn commit_marked_text(
 }
 
 ///|
+/// AppKit says nothing about the text of a field while an input method is still
+/// at a word, only that the selection moved. A browser reports such text as
+/// `input`, so this does: a search follows what is typed.
+fn AppKitSurface::bind_composed_text(self : AppKitSurface) -> Unit {
+  let name = @AppKit.ns_text_view_did_change_selection_notification().unwrap_or(
+    "NSTextViewDidChangeSelectionNotification",
+  )
+  let waiting = Ref(false)
+  self.add_window_sub(
+    @Foundation.NSNotificationCenter::default_center().on_notification(name, fn(
+      _,
+    ) {
+      if waiting.val || self.closed || self.composed_text() is None {
+        return
+      }
+      // The input method is in the middle of its change: the app must not touch
+      // the field before it is through.
+      waiting.val = true
+      ignore(
+        @Foundation.NSTimer::scheduled_timer_with_time_interval_repeats(
+          0.0,
+          false,
+          block=fn(_) {
+            waiting.val = false
+            if !self.closed {
+              self.tell_composed_text()
+            }
+          },
+        ),
+      )
+    }),
+  )
+}
+
+///|
+/// The focused field and its text, when that is not what was last told.
+fn AppKitSurface::composed_text(
+  self : AppKitSurface,
+) -> (Int32, AppKitNode, String)? {
+  guard self.focused_node is Some(id) &&
+    self.nodes.get(id) is Some(node) &&
+    node.kind is (TextField | SearchField) &&
+    !node.secure_field &&
+    !node.applying.val &&
+    node.field is Some(tf) &&
+    tf.as_nscontrol().current_editor() is Some(editor) else {
+    return None
+  }
+  let text = editor.string()
+  if text == node.last_text_value {
+    None
+  } else {
+    Some((id, node, text))
+  }
+}
+
+///|
+fn AppKitSurface::tell_composed_text(self : AppKitSurface) -> Unit {
+  if self.composed_text() is Some((id, node, text)) {
+    node.last_text_value = text
+    self.emit_event(id, Edit(text))
+  }
+}
+
+///|
 /// Return in a text area. A field editor would take it as the end of the edit
 /// and select everything, so the next letter replaced the whole text.
 fn AppKitSurface::insert_field_newline(self : AppKitSurface) -> Bool {

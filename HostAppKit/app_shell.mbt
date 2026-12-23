@@ -668,6 +668,7 @@ pub fn bind_window_lifecycle(
   surface.bind_overlay_escape(window)
   surface.bind_copy_command(window)
   surface.bind_popover_dismiss()
+  surface.bind_composed_text()
   let auto_focus_cleared = Ref(false)
   surface.add_window_sub(
     @Foundation.NSNotificationCenter::default_center().on_notification(

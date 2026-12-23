@@ -602,7 +602,7 @@ fn AppKitSurface::create_node(
       let base = make_base_node(id, kind, tf.as_nsview(), backing_scale~)
       let applying = base.applying
       base.subs.push(
-        tf.on_committed_change(fn(_, txt) {
+        tf.on_change(fn(_, txt) {
           if !applying.val {
             match self.nodes.get(id) {
               Some(n) => n.last_text_value = txt

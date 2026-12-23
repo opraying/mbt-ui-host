@@ -188,6 +188,7 @@ fn DomNativeSurface::make_dom_text_area_spec(
         fn() { st.is_composing },
         fn(v) { st.is_composing = v },
         fn(v) { st.fire(Edit(v)) },
+        live=false,
       )
     },
     fn(st, prop) {

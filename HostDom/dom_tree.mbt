@@ -322,6 +322,7 @@ fn DomNativeSurface::wire_widget_events(
           fn() { node.is_composing },
           fn(v) { node.is_composing = v },
           fn(v) { node.emit(Edit(v)) },
+          live=true,
         ).iter(),
       )
       node.subs.push(inp.on("focus", fn(_ev) { node.emit(Focus(true)) }))

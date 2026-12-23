@@ -384,3 +384,35 @@ test "Dom switch: input[role=switch], controlled_props=checked, controlled click
   session.dispose()
   surface.close()
 }
+
+///|
+test "Dom: a field tells words being composed, the editor's text area their end" {
+  let (surface, session, events) = sysview_fixture()
+  let told = fn(id : Int32, el : @JsRuntime.Any) {
+    events.clear()
+    sysview_fire_js(el, "compositionstart", "value", @JsRuntime.any("n"))
+    sysview_fire_js(el, "input", "value", @JsRuntime.any("n"))
+    sysview_fire_js(el, "input", "value", @JsRuntime.any("ni"))
+    sysview_fire_js(el, "compositionend", "value", @JsRuntime.any("ni"))
+    events.map(fn(e) {
+      guard e is (from, Edit(s)) && from == id else { return "?" }
+      s
+    })
+  }
+  let (area, area_el) = sysview_mount(surface, session, "text_area", [])
+  assert_eq(told(area, area_el), ["ni"])
+  session.begin_batch()
+  let field = session.create_node(TextField)
+  // The sink hears of nodes something listens to.
+  session.set_event_listener(field, Some(fn(_) { () }))
+  session.insert_before(session.root_node().id, field)
+  session.end_batch()
+  session.flush()
+  let field_el = surface
+    .element_of(session.host_node_of(field).unwrap())
+    .unwrap()
+    .as_any()
+  assert_eq(told(field, field_el), ["n", "ni", "ni"])
+  session.dispose()
+  surface.close()
+}
