@@ -720,6 +720,16 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
     @AppKit.NSEventMask::right_mouse_down()
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(mask, fn(ev) {
+      // The keyboard may be in another window than the press: a list that
+      // hangs from an input.
+      if !self.closed &&
+        @AppKit.NSApplication::shared_application().key_window() is Some(key) &&
+        (
+          (self.window is Some(own) && same_window(own, key)) ||
+          self.owns_popover_window(key)
+        ) {
+        ignore(commit_marked_text(key, self.view_under(ev)))
+      }
       let in_bleed = self.click_in_popover_bleed(ev)
       while !self.closed && self.open_popovers.last() is Some(id) {
         if self.nodes.get(id) is Some(n) &&

@@ -157,6 +157,8 @@ does. Without one, `open_window` is an `Err` and opens nothing.
 | Also | macOS | Elsewhere |
 | --- | --- | --- |
 | Further windows with content (`open_window`) | yes | no: no runner sets a presenter |
+| Several of them | each a window of its own, whatever "Prefer tabs" says; without a place given, beside the last one | not checked |
+| Word an input method still works on, when something else is pressed | taken as it stands and reported before the press | not checked |
 | Dock menu (`set_dock_menu`) | handed to the Dock | no Dock |
 | Battery level, network path and its changes, sleep, wake and lock screen | from the system | not checked; without a driver the in-memory one gives a fixed answer |
 | Local time (`utc_offset_ms`, for the time axes of charts) | the zone set now, with summer time | no: UTC |

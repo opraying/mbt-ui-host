@@ -237,6 +237,29 @@ fn responder_has_marked_text(responder : @AppKit.NSResponder) -> Bool {
 }
 
 ///|
+/// A press beside a word the input method still works on takes the word as it
+/// stands, as in a browser: a button must not act on less text than is shown.
+/// A press in the text itself is one for the input method.
+fn commit_marked_text(
+  window : @AppKit.NSWindow,
+  pressed : @AppKit.NSView?,
+) -> Bool {
+  guard window.first_responder() is Some(r) && responder_has_marked_text(r) else {
+    return false
+  }
+  let tv = @AppKit.NSTextView::from_object(r.as_object())
+  if pressed is Some(hit) && hit.is_descendant_of(tv.as_nsview()) {
+    return false
+  }
+  // This reports the text: what is still marked is not told.
+  tv.as_nstextinputclient().unmark_text()
+  if tv.as_nsview().input_context() is Some(input) {
+    input.discard_marked_text()
+  }
+  true
+}
+
+///|
 /// Return in a text area. A field editor would take it as the end of the edit
 /// and select everything, so the next letter replaced the whole text.
 fn AppKitSurface::insert_field_newline(self : AppKitSurface) -> Bool {
