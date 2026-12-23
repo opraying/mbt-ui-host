@@ -36,6 +36,8 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
   let pad = node.insets
   let inner_w = (w - pad.left - pad.right).max(0.0)
   let inner_h = (h - pad.top - pad.bottom).max(0.0)
+  // Outset by the cell's own text padding so glyphs start at the CSS content edge.
+  let cp = appkit_text_cell_pad
   if node.kind == TextField {
     if tf.is_bezeled() {
       tf.as_nsview().set_frame(@CoreFoundation.CGRect::new(0.0, 0.0, w, h))
@@ -44,13 +46,20 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
       tf
       .as_nsview()
       .set_frame(
-        @CoreFoundation.CGRect::new(pad.left, pad.top, inner_w, inner_h),
+        @CoreFoundation.CGRect::new(
+          pad.left - cp,
+          pad.top,
+          inner_w + cp * 2.0,
+          inner_h,
+        ),
       )
     } else {
       tf.set_preferred_max_layout_width(0.0)
       let fit = tf
         .as_nscontrol()
-        .size_that_fits(@CoreFoundation.CGSize::new(inner_w.max(1.0), 10000.0))
+        .size_that_fits(
+          @CoreFoundation.CGSize::new((inner_w + cp * 2.0).max(1.0), 10000.0),
+        )
       let text_h = if inner_h > 0.0 {
         fit.height.ceil().max(18.0).min(inner_h)
       } else {
@@ -59,11 +68,16 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
       let y_off = pad.top + ((inner_h - text_h) / 2.0).max(0.0)
       tf
       .as_nsview()
-      .set_frame(@CoreFoundation.CGRect::new(pad.left, y_off, inner_w, text_h))
+      .set_frame(
+        @CoreFoundation.CGRect::new(
+          pad.left - cp,
+          y_off,
+          inner_w + cp * 2.0,
+          text_h,
+        ),
+      )
     }
   } else if appkit_label_single_line(node) {
-    // Outset by the cell's own text padding so glyphs start at the CSS content edge.
-    let cp = appkit_text_cell_pad
     tf.set_preferred_max_layout_width(0.0)
     let fit_h = if node.text_eff_line_height > 0.0 {
       node.text_eff_line_height
@@ -87,7 +101,6 @@ fn layout_text_child(node : AppKitNode, w : Double, h : Double) -> Unit {
       ),
     )
   } else {
-    let cp = appkit_text_cell_pad
     tf.set_preferred_max_layout_width((inner_w + cp * 2.0).max(1.0))
     tf
     .as_nsview()
