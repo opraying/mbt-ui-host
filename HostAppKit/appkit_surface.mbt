@@ -438,6 +438,10 @@ pub struct AppKitSurface {
   priv mut quiet_focus : Int32?
   /// The innermost node pressed last: Tab goes on from there.
   priv mut pressed_node : Int32?
+  /// The scroll view a key moves just now, and where to.
+  priv mut key_scroll : (Int32, Double, Double)?
+  /// See `note_focus_gone`.
+  priv mut gone_place : Array[Int32]?
   priv pending_scrolls : Array[(Int32, Double, Double)]
   priv pending_reveals : Array[(Int32, Double?)]
   priv mut dirty_overflow_nodes : Array[Int32]
@@ -783,6 +787,8 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     by_key: false,
     quiet_focus: None,
     pressed_node: None,
+    gone_place: None,
+    key_scroll: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],
@@ -898,6 +904,8 @@ pub fn AppKitSurface::new_headless(
     by_key: false,
     quiet_focus: None,
     pressed_node: None,
+    gone_place: None,
+    key_scroll: None,
     pending_scrolls: [],
     pending_reveals: [],
     dirty_overflow_nodes: [],

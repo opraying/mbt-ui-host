@@ -752,6 +752,9 @@ fn AppKitSurface::bind_popover_dismiss(self : AppKitSurface) -> Unit {
         }
       }
       self.drop_focus_for_press(ev)
+      if self.pressed_node is Some(pressed) {
+        self.leave_list_for_pane(pressed)
+      }
       if self.route_context_menu(ev) {
         return None
       }

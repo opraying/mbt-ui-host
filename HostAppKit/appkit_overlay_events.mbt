@@ -501,6 +501,28 @@ fn AppKitSurface::drop_focus_for_press(
 }
 
 ///|
+/// A press in another pane, a scroll view the current list is not in, takes the
+/// keys off the list: they scroll the pane then. A press beside it leaves them.
+fn AppKitSurface::leave_list_for_pane(
+  self : AppKitSurface,
+  pressed : Int32,
+) -> Unit {
+  guard self.key_scope is Some(list) && !self.node_within(pressed, list) else {
+    return
+  }
+  let pane = if self.nodes.get(pressed) is Some(n) && n.kind == Scroll {
+    Some(pressed)
+  } else {
+    self.enclosing_scroll_id(pressed)
+  }
+  guard pane is Some(pane) && !self.node_within(list, pane) else { return }
+  self.key_scope = None
+  if self.focused_node == Some(list) && self.window is Some(win) {
+    self.focus_nothing(win)
+  }
+}
+
+///|
 fn focus_key_stop(node : AppKitNode, win : @AppKit.NSWindow) -> Bool {
   guard win.make_first_responder(Some(focusable_responder(node))) else {
     return false
@@ -608,10 +630,23 @@ fn AppKitSurface::node_around(
 }
 
 ///|
-/// The place of what was pressed last, while it is still there.
+/// Where Tab starts with nothing focused: at what was pressed last, while it is
+/// still there, or where a node was that had the focus when it was removed.
 fn AppKitSurface::pressed_place(self : AppKitSurface) -> Array[Int32]? {
-  guard self.pressed_node is Some(id) else { return None }
-  self.place_of(id)
+  match self.pressed_node {
+    Some(id) => self.place_of(id)
+    None => self.gone_place
+  }
+}
+
+///|
+/// Call before `id` leaves the tree: when the focus is in it, Tab goes on from
+/// its place, to what comes after it or before it.
+fn AppKitSurface::note_focus_gone(self : AppKitSurface, id : Int32) -> Unit {
+  if self.focused_node is Some(fid) && (fid == id || self.node_within(fid, id)) {
+    self.gone_place = self.place_of(id)
+    self.pressed_node = None
+  }
 }
 
 ///|
@@ -644,7 +679,9 @@ fn AppKitSurface::stop_beside(
       }
       continue
     }
-    if order > 0 || (order == 0 && back) {
+    // What stands where the removed one was comes next.
+    let taken = order == 0 && self.pressed_node is None
+    if order > 0 || (order == 0 && back) || taken {
       return if back { i } else { i - 1 }
     }
   }
@@ -992,7 +1029,6 @@ fn AppKitSurface::bind_overlay_escape(
   self : AppKitSurface,
   window : @AppKit.NSWindow,
 ) -> Unit {
-  let win_addr = window.as_object().raw_ptr().addr()
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(
       @AppKit.NSEventMask::left_mouse_dragged() |
@@ -1008,161 +1044,176 @@ fn AppKitSurface::bind_overlay_escape(
   )
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(@AppKit.NSEventMask::key_down(), fn(ev) {
-      let code = ev.key_code()
-      if self.closed || self.is_key_of_other_window(ev.window(), window) {
-        return Some(ev)
-      }
-      self.note_key_use(ev)
-      if self.key_taker is Some(take) &&
-        !(ev.window() is Some(w) &&
-        w.first_responder() is Some(r) &&
-        responder_has_marked_text(r)) &&
-        take(ev) {
-        return None
-      }
-      // What is held is let go before anything else hears Escape.
-      if code == 53 && cancel_press_with_key() {
-        return None
-      }
-      if self.route_area_key(ev) {
-        return None
-      }
-      if code == 48 && self.route_edit_key(ev) {
-        return None
-      }
-      if code == 48 {
-        // Tab leaves an open menu: it closes and the focus moves on.
-        while self.popup_key_list() is Some(_) && self.dismiss_top_popover() {
-
-        }
-        // The loop has to be current: handlers may be set after the last commit.
-        if self.key_view_loop_dirty {
-          self.rebuild_key_view_loop()
-        }
-        let from = self.focused_node
-        guard self.step_key_focus(ev, window) else { return Some(ev) }
-        self.close_popovers_left_by_focus(from)
-        return None
-      }
-      // Command+A in a list where several rows can be chosen, instead of the
-      // menu's Select All.
-      let all = is_select_all(ev)
-      let copy = is_copy(ev)
-      let typed = types_text(ev)
-      // Escape, the arrows, Home, End, Page Up and Down; Return, Enter and
-      // Space for a menu.
-      if !all &&
-        !copy &&
-        !typed &&
-        !(code is (53 | 123..<=126 | 115 | 119 | 116 | 121 | 36 | 76 | 49)) {
-        return Some(ev)
-      }
-      guard ev.window() is Some(key_win) else { return Some(ev) }
-      let in_popover = self.owns_popover_window(key_win)
-      if key_win.as_object().raw_ptr().addr() != win_addr && !in_popover {
-        return Some(ev)
-      }
-      match key_win.first_responder() {
-        Some(r) if responder_has_marked_text(r) => return Some(ev)
-        _ => ()
-      }
-      if typed {
-        // Text goes on being typed under a list of suggestions, not under a
-        // context menu.
-        let menu_at_point = self.open_popovers.last() is Some(pop) &&
-          self.nodes.get(pop) is Some(n) &&
-          n.popover_at_x >= 0.0
-        return if (
-            menu_at_point ||
-            !(key_win.first_responder() is Some(r) && responder_copies(r))
-          ) &&
-          self.route_typed(ev) {
-          None
-        } else {
-          Some(ev)
-        }
-      }
-      if copy {
-        // Also without an Edit menu.
-        return if !(key_win.first_responder() is Some(r) && responder_copies(r)) &&
-          self.route_copy() {
-          None
-        } else {
-          Some(ev)
-        }
-      }
-      if all {
-        return if self.key_scope is Some(id) &&
-          self.nodes.get(id) is Some(list) &&
-          list.aria_multiselectable &&
-          self.route_list_key(ev) {
-          None
-        } else {
-          Some(ev)
-        }
-      }
-      if self.route_context_menu_key(ev) {
-        return None
-      }
-      if code != 53 {
-        let confirm = code is (36 | 76 | 49)
-        let plain = !has_shortcut_modifier(ev)
-        if plain && (self.route_field_arrow(ev) || self.route_popup_key(ev)) {
-          return None
-        }
-        // Shift+Return as well: many type it out of habit.
-        let newline = code is (36 | 76) &&
-          !ev
-          .modifier_flags()
-          .intersects(
-            @AppKit.NSEventModifierFlags::command() |
-            @AppKit.NSEventModifierFlags::option() |
-            @AppKit.NSEventModifierFlags::control(),
-          )
-        if newline && self.insert_field_newline() {
-          return None
-        }
-        // Shift with an arrow extends what is chosen.
-        if !confirm &&
-          only_shift(ev) &&
-          (self.route_button_arrow(ev) || self.route_list_key(ev)) {
-          return None
-        }
-        // Option with Up or Down moves what is chosen.
-        if code is (125 | 126) && only_option(ev) && self.route_list_key(ev) {
-          return None
-        }
-        return if plain &&
-          (
-            self.route_overlay_return(ev) ||
-            (code is (36 | 76) && self.route_list_return(ev)) ||
-            (
-              !confirm &&
-              (
-                self.route_group_key(ev) ||
-                self.route_button_arrow(ev) ||
-                self.route_list_key(ev)
-              )
-            )
-          ) {
-          None
-        } else {
-          Some(ev)
-        }
-      }
-      if self.dismiss_top_popover() || self.route_edit_key(ev) {
-        return None
-      }
-      if self.top_layer_ids.is_empty() {
-        return Some(ev)
-      }
-      if self.route_overlay_escape() {
-        None
-      } else {
-        Some(ev)
+      match self.route_key(ev, window) {
+        // Nothing wanted it: it may scroll the page.
+        Some(left) if self.route_scroll_key(left) => None
+        left => left
       }
     }),
   )
+}
+
+///|
+/// Give a key to what it is for. `None` when it was delivered.
+fn AppKitSurface::route_key(
+  self : AppKitSurface,
+  ev : @AppKit.NSEvent,
+  window : @AppKit.NSWindow,
+) -> @AppKit.NSEvent? {
+  let win_addr = window.as_object().raw_ptr().addr()
+  let code = ev.key_code()
+  if self.closed || self.is_key_of_other_window(ev.window(), window) {
+    return Some(ev)
+  }
+  self.note_key_use(ev)
+  if self.key_taker is Some(take) &&
+    !(ev.window() is Some(w) &&
+    w.first_responder() is Some(r) &&
+    responder_has_marked_text(r)) &&
+    take(ev) {
+    return None
+  }
+  // What is held is let go before anything else hears Escape.
+  if code == 53 && cancel_press_with_key() {
+    return None
+  }
+  if self.route_area_key(ev) {
+    return None
+  }
+  if code == 48 && self.route_edit_key(ev) {
+    return None
+  }
+  if code == 48 {
+    // Tab leaves an open menu: it closes and the focus moves on.
+    while self.popup_key_list() is Some(_) && self.dismiss_top_popover() {
+
+    }
+    // The loop has to be current: handlers may be set after the last commit.
+    if self.key_view_loop_dirty {
+      self.rebuild_key_view_loop()
+    }
+    let from = self.focused_node
+    guard self.step_key_focus(ev, window) else { return Some(ev) }
+    self.close_popovers_left_by_focus(from)
+    return None
+  }
+  // Command+A in a list where several rows can be chosen, instead of the
+  // menu's Select All.
+  let all = is_select_all(ev)
+  let copy = is_copy(ev)
+  let typed = types_text(ev)
+  // Escape, the arrows, Home, End, Page Up and Down; Return, Enter and
+  // Space for a menu.
+  if !all &&
+    !copy &&
+    !typed &&
+    !(code is (53 | 123..<=126 | 115 | 119 | 116 | 121 | 36 | 76 | 49)) {
+    return Some(ev)
+  }
+  guard ev.window() is Some(key_win) else { return Some(ev) }
+  let in_popover = self.owns_popover_window(key_win)
+  if key_win.as_object().raw_ptr().addr() != win_addr && !in_popover {
+    return Some(ev)
+  }
+  match key_win.first_responder() {
+    Some(r) if responder_has_marked_text(r) => return Some(ev)
+    _ => ()
+  }
+  if typed {
+    // Text goes on being typed under a list of suggestions, not under a
+    // context menu.
+    let menu_at_point = self.open_popovers.last() is Some(pop) &&
+      self.nodes.get(pop) is Some(n) &&
+      n.popover_at_x >= 0.0
+    return if (
+        menu_at_point ||
+        !(key_win.first_responder() is Some(r) && responder_copies(r))
+      ) &&
+      self.route_typed(ev) {
+      None
+    } else {
+      Some(ev)
+    }
+  }
+  if copy {
+    // Also without an Edit menu.
+    return if !(key_win.first_responder() is Some(r) && responder_copies(r)) &&
+      self.route_copy() {
+      None
+    } else {
+      Some(ev)
+    }
+  }
+  if all {
+    return if self.key_scope is Some(id) &&
+      self.nodes.get(id) is Some(list) &&
+      list.aria_multiselectable &&
+      self.route_list_key(ev) {
+      None
+    } else {
+      Some(ev)
+    }
+  }
+  if self.route_context_menu_key(ev) {
+    return None
+  }
+  if code != 53 {
+    let confirm = code is (36 | 76 | 49)
+    let plain = !has_shortcut_modifier(ev)
+    if plain && (self.route_field_arrow(ev) || self.route_popup_key(ev)) {
+      return None
+    }
+    // Shift+Return as well: many type it out of habit.
+    let newline = code is (36 | 76) &&
+      !ev
+      .modifier_flags()
+      .intersects(
+        @AppKit.NSEventModifierFlags::command() |
+        @AppKit.NSEventModifierFlags::option() |
+        @AppKit.NSEventModifierFlags::control(),
+      )
+    if newline && self.insert_field_newline() {
+      return None
+    }
+    // Shift with an arrow extends what is chosen.
+    if !confirm &&
+      only_shift(ev) &&
+      (self.route_button_arrow(ev) || self.route_list_key(ev)) {
+      return None
+    }
+    // Option with Up or Down moves what is chosen.
+    if code is (125 | 126) && only_option(ev) && self.route_list_key(ev) {
+      return None
+    }
+    return if plain &&
+      (
+        self.route_overlay_return(ev) ||
+        (code is (36 | 76) && self.route_list_return(ev)) ||
+        (
+          !confirm &&
+          (
+            self.route_group_key(ev) ||
+            self.route_button_arrow(ev) ||
+            self.route_list_key(ev)
+          )
+        )
+      ) {
+      None
+    } else {
+      Some(ev)
+    }
+  }
+  if self.dismiss_top_popover() || self.route_edit_key(ev) {
+    return None
+  }
+  if self.top_layer_ids.is_empty() {
+    return Some(ev)
+  }
+  if self.route_overlay_escape() {
+    None
+  } else {
+    Some(ev)
+  }
 }
 
 ///|

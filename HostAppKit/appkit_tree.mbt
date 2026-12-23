@@ -295,6 +295,7 @@ fn AppKitSurface::create_node(
                 }
               None => ()
             }
+            self.key_scroll = None
             self.clear_all_hovered_nodes()
             cancel_all_interactive_presses()
             self.emit_event(id, Custom("scroll_begin", []))
@@ -808,6 +809,7 @@ fn remove_child_id(children : Array[Int32], child_id : Int32) -> Unit {
 fn AppKitSurface::detach_node(self : AppKitSurface, node_id : Int32) -> Unit {
   self.flush_batched_frames()
   guard self.nodes.get(node_id) is Some(node) else { return }
+  self.note_focus_gone(node_id)
   self.detach_node_inner(node_id, node)
 }
 
