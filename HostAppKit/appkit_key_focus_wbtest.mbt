@@ -305,3 +305,38 @@ test "Tab goes on from what was pressed" {
   surface.detach_node(text)
   assert_true(surface.pressed_place() is None)
 }
+
+///|
+test "the system's focus ring is left out when a part shows the focus" {
+  let surface = AppKitSurface::new_headless(width=400.0, height=300.0)
+  let session = @UiHost.UiHostSession::new(surface.host_ops())
+  session.begin_batch()
+  let control = fn(id : String, part : String) {
+    let root = session.create_node(@UiHostCore.NativeKind::RowButton)
+    session.set_prop(root, TestId(id))
+    session.set_class(root, "group/c w-[100px] h-6 flex-row")
+    session.set_event_listener(root, has_events=true, Some(fn(_) {  }))
+    let row = session.create_node(@UiHostCore.NativeKind::HStack)
+    let thumb = session.create_node(@UiHostCore.NativeKind::HStack)
+    session.set_class(thumb, "w-4 h-4 " + part)
+    session.insert_before(row, thumb)
+    session.insert_before(root, row)
+    session.insert_before(session.root_node().id, root)
+  }
+  control("marked", "group-focus-visible/c:outline-2")
+  control("bare", "")
+  session.end_batch()
+  surface.by_key = true
+  let ring = fn(id : String) {
+    let node = surface.node_by_testid(id).unwrap()
+    surface.key_focus_changed(node, true)
+    surface.nodes.get(node).unwrap().view.focus_ring_type() !=
+    @AppKit.NSFocusRingType::none()
+  }
+  assert_false(ring("marked"))
+  assert_true(ring("bare"))
+  // Again, now that the part has lost its ring and got it back.
+  assert_false(ring("marked"))
+  session.dispose()
+  surface.close()
+}

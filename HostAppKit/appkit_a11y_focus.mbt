@@ -546,6 +546,23 @@ fn AppKitSurface::is_own_stop(
 }
 
 ///|
+/// Whether `id` is `outer` or somewhere in it.
+fn AppKitSurface::is_within(
+  self : AppKitSurface,
+  id : Int32,
+  outer : Int32,
+) -> Bool {
+  let mut cur = id
+  while cur != outer {
+    guard self.nodes.get(cur) is Some(n) && n.parent_id != cur else {
+      return false
+    }
+    cur = n.parent_id
+  }
+  true
+}
+
+///|
 /// Draw the focus of what got it without keys, now that keys are used
 /// (CSS `:focus-visible` does the same). A list shows its selection instead.
 fn AppKitSurface::show_quiet_focus(self : AppKitSurface) -> Unit {
@@ -561,17 +578,18 @@ fn AppKitSurface::show_quiet_focus(self : AppKitSurface) -> Unit {
 
 ///|
 /// Tell that a node has the focus and that it shows, with the ring of its skin
-/// or else the system's.
+/// or else the system's. The skin may have it on a part: the thumb of a slider.
 fn AppKitSurface::show_focus(
   self : AppKitSurface,
   id : Int32,
   node : AppKitNode,
 ) -> Unit {
-  let (shadows, outline) = (node.shadows_spec, node.outline_spec)
+  let ringed : Array[Int32] = []
+  self.newly_ringed = Some(ringed)
   self.emit_event(id, Focus(true))
-  let styled = node.shadows_spec != shadows ||
-    node.outline_spec != outline ||
-    node.aria_role == "spinbutton"
+  self.newly_ringed = None
+  let styled = node.aria_role == "spinbutton" ||
+    ringed.iter().any(fn(r) { self.is_within(r, id) })
   node.view.set_focus_ring_type(
     if styled {
       @AppKit.NSFocusRingType::none()

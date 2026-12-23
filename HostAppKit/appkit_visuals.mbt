@@ -1836,9 +1836,16 @@ fn AppKitSurface::apply_visuals_on_node(
         if node.shadows_spec != visuals.view.shadows {
           node.shadows_spec = visuals.view.shadows.copy()
           node.shadow_ver += 1
+          if self.newly_ringed is Some(ids) {
+            ids.push(node.id)
+          }
         }
       }
       if full || !(patch.outline is Keep) {
+        if self.newly_ringed is Some(ids) &&
+          node.outline_spec != visuals.view.outline {
+          ids.push(node.id)
+        }
         node.outline_spec = visuals.view.outline
       }
       if full || !(patch.gradient is Keep) {

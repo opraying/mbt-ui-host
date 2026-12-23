@@ -436,6 +436,8 @@ pub struct AppKitSurface {
   /// What has the keyboard and does not show it: the next key does
   /// (`show_quiet_focus`).
   priv mut quiet_focus : Int32?
+  /// What got another outline or shadow while a focus is told (`show_focus`).
+  priv mut newly_ringed : Array[Int32]?
   /// The innermost node pressed last: Tab goes on from there.
   priv mut pressed_node : Int32?
   /// The scroll view a key moves just now, and where to.
@@ -788,6 +790,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     key_scope: None,
     by_key: false,
     quiet_focus: None,
+    newly_ringed: None,
     pressed_node: None,
     gone_place: None,
     key_scroll: None,
@@ -906,6 +909,7 @@ pub fn AppKitSurface::new_headless(
     key_scope: None,
     by_key: false,
     quiet_focus: None,
+    newly_ringed: None,
     pressed_node: None,
     gone_place: None,
     key_scroll: None,
