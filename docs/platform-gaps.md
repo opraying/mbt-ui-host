@@ -44,6 +44,7 @@ the browser itself.
 | Return, and Option with Up or Down, for the current list | yes | no | no | no | no | ? | Return does not open the cell of the chosen row, rows are moved by dragging only |
 | Escape during a drag (`PointerCancel`, so `pan_cancel`) | yes | n/a | n/a | no | no | no | A drag can only be taken back where the component handles the key itself |
 | A pressed node keeps the drag when it is moved among its siblings | yes | ? | ? | ? | ? | ? | A drag that reorders the list it is in stops half way |
+| A view moved from under a pointer that rests is told that it left | yes | ? | ? | ? | ? | ? | Two rows look hovered after one is moved with the keys |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
 
 ## Effects and scrolling

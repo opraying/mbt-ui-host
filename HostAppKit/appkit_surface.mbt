@@ -395,6 +395,8 @@ pub struct AppKitSurface {
   priv mut occluded : Bool
   priv mut active_live_scrolls : Int32
   priv hovered_nodes : Map[Int32, Bool]
+  /// Where they were in the window when the pointer came, or since.
+  priv hover_boxes : Map[Int32, (Double, Double, Double, Double)]
   priv synth_clock : Ref[Double]
   priv mut key_view_loop_dirty : Bool
   priv key_view_loop_members : Array[Int32]
@@ -747,6 +749,7 @@ pub fn AppKitSurface::new(window : @AppKit.NSWindow) -> AppKitSurface {
     occluded: false,
     active_live_scrolls: 0,
     hovered_nodes: Map([]),
+    hover_boxes: Map([]),
     synth_clock: Ref(0.0),
     key_view_loop_dirty: false,
     key_view_loop_members: [],
@@ -858,6 +861,7 @@ pub fn AppKitSurface::new_headless(
     occluded: false,
     active_live_scrolls: 0,
     hovered_nodes: Map([]),
+    hover_boxes: Map([]),
     synth_clock: Ref(0.0),
     key_view_loop_dirty: false,
     key_view_loop_members: [],
@@ -1133,7 +1137,7 @@ pub fn AppKitSurface::register_view(
       match self.nodes.get(id) {
         Some(n) => {
           n.is_hovered = true
-          self.hovered_nodes[id] = true
+          self.note_hovered(id)
           self.emit_event(id, Hover(true))
         }
         None => ()
@@ -1175,7 +1179,7 @@ pub fn AppKitSurface::create_custom_view(
               if entered {
                 if self.active_live_scrolls == 0 && !n.disabled && !n.is_hovered {
                   n.is_hovered = true
-                  self.hovered_nodes[id] = true
+                  self.note_hovered(id)
                   self.emit_event(id, Hover(true))
                 }
               } else if n.is_hovered {
@@ -1965,6 +1969,11 @@ fn AppKitSurface::commit(self : AppKitSurface) -> Unit {
   })
   self.committing = false
   self.send_scroll_reports()
+  if self.window is Some(win) && self.active_live_scrolls == 0 {
+    self.leave_moved_hovers(fn() {
+      win.mouse_location_outside_of_event_stream()
+    })
+  }
 }
 
 ///|
@@ -2091,6 +2100,7 @@ fn AppKitSurface::clear_all_hovered_nodes(self : AppKitSurface) -> Unit {
     ids.push(id)
   }
   self.hovered_nodes.clear()
+  self.hover_boxes.clear()
   for nid in ids {
     match self.nodes.get(nid) {
       Some(n) =>
@@ -2146,7 +2156,7 @@ fn AppKitSurface::sync_hover_tracking(
             return
           }
           n.is_hovered = true
-          self.hovered_nodes[node_id] = true
+          self.note_hovered(node_id)
           if n.hover_surface != None && !n.visuals_applied {
             apply_surface_and_chrome(n)
           }
@@ -2244,6 +2254,7 @@ pub fn AppKitSurface::close(self : AppKitSurface) -> Unit {
     None => ()
   }
   self.hovered_nodes.clear()
+  self.hover_boxes.clear()
   self.key_view_loop_members.clear()
   self.dirty_ax_buttons.clear()
   self.dirty_overflow_nodes.clear()

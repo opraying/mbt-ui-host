@@ -427,7 +427,7 @@ fn AppKitSurface::create_node(
                     !n.is_hovered &&
                     n.hover_sub is Some(_) {
                     n.is_hovered = true
-                    self.hovered_nodes[id] = true
+                    self.note_hovered(id)
                     if !n.visuals_applied && n.hover_surface != None {
                       apply_surface_and_chrome(n)
                     }
@@ -745,7 +745,7 @@ fn AppKitSurface::create_node(
                       !n.disabled &&
                       !n.is_hovered {
                       n.is_hovered = true
-                      self.hovered_nodes[id] = true
+                      self.note_hovered(id)
                       self.emit_event(id, Hover(true))
                     }
                   } else if n.is_hovered {
@@ -1198,6 +1198,7 @@ fn AppKitSurface::destroy_node_inner(
   }
   if !self.hovered_nodes.is_empty() {
     self.hovered_nodes.remove(node_id)
+    self.hover_boxes.remove(node_id)
   }
   self.leave_key_focus(node.id, node)
   if node.has_key_view_link {
