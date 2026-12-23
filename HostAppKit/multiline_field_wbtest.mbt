@@ -154,4 +154,11 @@ test "field: text that wraps starts at the top of its box, a single line is in t
   let line = frame("line")
   assert_true(line.size.height < 30.0)
   assert_eq(line.origin.y, (90.0 - line.size.height) / 2.0)
+  // The node of a text area used for an ordinary field.
+  session.remove_prop(
+    surface.node_by_testid("area").unwrap(),
+    "custom:__multiline",
+  )
+  let reused = frame("area")
+  assert_eq(reused.origin.y, (56.0 - reused.size.height) / 2.0)
 }
