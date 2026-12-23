@@ -145,16 +145,21 @@ events in this table.
 macOS details other drivers should match: `notification_show` fails without an
 app bundle, asks for permission the first time, and reports a refusal as
 `Failed`; `silent` leaves the sound out; menus show submenus as submenus and
-accelerators as key equivalents. The dock menu (`set_dock_menu`) is built but
-not handed to the Dock yet, on macOS either. Secondary windows have no way to
-hold a view tree: they open empty.
+accelerators as key equivalents. Choosing an entry of the dock menu
+(`set_dock_menu`) wakes the app.
 
-Not real yet, on macOS either: the battery level, the state of the network with
-its changes, and the events for sleep, wake and going to the background. They
-come from the in-memory driver, so an app gets a fixed answer.
+A further window holds a view tree of its own with `open_window` of
+`opraying/caps-ui/CapsUi`: it shares signals with the rest of the app, follows
+its theme, and keeps the keys typed in it to itself. The program that runs the
+app says how with `set_window_presenter`; the macOS runner of `opraying/verx`
+does. Without one, `open_window` is an `Err` and opens nothing.
 
 | Also | macOS | Elsewhere |
 | --- | --- | --- |
+| Further windows with content (`open_window`) | yes | no: no runner sets a presenter |
+| Dock menu (`set_dock_menu`) | handed to the Dock | no Dock |
+| Battery level, network path and its changes, sleep, wake and lock screen | from the system | not checked; without a driver the in-memory one gives a fixed answer |
+| Local time (`utc_offset_ms`, for the time axes of charts) | the zone set now, with summer time | no: UTC |
 | Programs an app starts (`Process`) | output while it runs, standard input, exit code | Linux has the same driver (`PosixProcessDriver`), not run there yet; Windows has its own |
 | Share menu (`share`) | the system's menu, at the pointer | see each `ShareDriver` |
 

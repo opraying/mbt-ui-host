@@ -761,6 +761,17 @@ fn has_shortcut_modifier(ev : @AppKit.NSEvent) -> Bool {
 }
 
 ///|
+/// Monitors hear the keys of every window of the app. One typed in `at` is not
+/// for this surface unless it is its `window` or one of its popovers.
+fn AppKitSurface::is_key_of_other_window(
+  self : AppKitSurface,
+  at : @AppKit.NSWindow?,
+  window : @AppKit.NSWindow,
+) -> Bool {
+  at is Some(at) && !same_window(at, window) && !self.owns_popover_window(at)
+}
+
+///|
 /// Window-local key monitor routing Escape to open top-layer overlays (key
 /// events otherwise only reach the first responder, never a dialog panel).
 fn AppKitSurface::bind_overlay_escape(
@@ -784,7 +795,7 @@ fn AppKitSurface::bind_overlay_escape(
   self.add_window_sub(
     @AppKit.NSEvent::on_local_events(@AppKit.NSEventMask::key_down(), fn(ev) {
       let code = ev.key_code()
-      if self.closed {
+      if self.closed || self.is_key_of_other_window(ev.window(), window) {
         return Some(ev)
       }
       if self.key_taker is Some(take) &&
