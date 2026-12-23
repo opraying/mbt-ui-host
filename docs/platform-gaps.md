@@ -48,6 +48,7 @@ the browser itself.
 | A view moved from under a pointer that rests is told that it left | yes | ? | ? | ? | ? | ? | Two rows look hovered after one is moved with the keys |
 | `Edit` while an input method is still at a word, as `input` in a browser, and a value set meanwhile gets in when the word ends (the editor's `text_area` view waits for the word) | yes | yes (untried) | yes (untried) | no: the word is told when done | ? | yes (untried) | A search does nothing until the word is confirmed |
 | A press elsewhere takes the word as it stands, before the press is reported | yes | ? | ? | ? | ? | yes (the browser does it) | A button acts on the text before the word |
+| `pan_swipe` prop (two fingers sideways on a trackpad as `pan`; `pages`: only where the system lets them turn pages) | yes | no (an edge swipe would be its like) | no (the system's back gesture) | no | no | no | Pages of `nav_pages` go back only with the button |
 | `Focus` and `Hover` events outside `input_enabled` nodes | yes | ? | ? | ? | no | ? | No hover cards, tooltips or `:focus` handling |
 
 ## Effects and scrolling

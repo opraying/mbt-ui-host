@@ -237,12 +237,14 @@ pub fn build_dom_flip_changes(
 ///|
 /// Lower patched visual property differences (`opacity`, `transform`, `background`,
 /// `corner_radii`, uniform `border_sides`) into compositor `@MotionUi.Change`s.
+/// `centered_anchor`: the layer turns around its middle by itself (UIKit).
 pub fn build_visual_changes(
   prev_vis : @FabricStyle.NodeVisuals,
   next_vis : @FabricStyle.NodeVisuals,
   patch : @FabricStyle.VisualPatch,
   curve : @MotionCurve.Curve,
   node_size : () -> (Double, Double),
+  centered_anchor~ : Bool = false,
 ) -> Array[@MotionUi.Change] {
   let changes : Array[@MotionUi.Change] = []
   if !(patch.opacity is Keep) && prev_vis.view.opacity != next_vis.view.opacity {
@@ -255,17 +257,23 @@ pub fn build_visual_changes(
       ),
     )
   }
-  if !(patch.transform is Keep) &&
-    prev_vis.view.transform != next_vis.view.transform {
+  if !(patch.transform is Keep) || !(patch.transform_ops is Keep) {
     let (w, h) = node_size()
-    changes.push(
-      @MotionUi.Change::new(
-        AffineTransform,
-        from=affine_sample_of(w, h, prev_vis.view.transform),
-        to=affine_sample_of(w, h, next_vis.view.transform),
-        curve~,
-      ),
-    )
+    // Shares of the node's own size (`translate-x-full`) are only in the
+    // operations; `transform` has zero for them.
+    let from = prev_vis.view.resolve_transform_2d(w, h)
+    let to = next_vis.view.resolve_transform_2d(w, h)
+    if from != to {
+      let (pivot_w, pivot_h) = if centered_anchor { (0.0, 0.0) } else { (w, h) }
+      changes.push(
+        @MotionUi.Change::new(
+          AffineTransform,
+          from=affine_sample_of(pivot_w, pivot_h, from),
+          to=affine_sample_of(pivot_w, pivot_h, to),
+          curve~,
+        ),
+      )
+    }
   }
   if next_vis.chrome_mode is Styled {
     if !(patch.background is Keep) &&
@@ -400,15 +408,17 @@ pub fn build_presence_changes(
         ),
       )
     }
-    Slide(dx~, dy~) => {
-      out.push(
-        @MotionUi.Change::new(
-          Opacity,
-          from=Scalar(op_a),
-          to=Scalar(op_b),
-          curve~,
-        ),
-      )
+    Slide(dx~, dy~) | Shift(dx~, dy~) => {
+      if effect is Slide(..) {
+        out.push(
+          @MotionUi.Change::new(
+            Opacity,
+            from=Scalar(op_a),
+            to=Scalar(op_b),
+            curve~,
+          ),
+        )
+      }
       if entering {
         out.push(
           @MotionUi.Change::new(

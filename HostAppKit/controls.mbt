@@ -772,9 +772,16 @@ fn make_interactive_flipped_view(
             }
           }
         })
+        |> @AppKit.NSResponder::on_wants_forwarded_scroll_events_for_axis(
+          view_wants_swipes,
+        )
+        |> @AppKit.NSResponder::on_wants_scroll_events_for_swipe_tracking_on_axis(
+          view_wants_swipes,
+        )
         |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
           let view = @AppKit.NSView::from_object(r.as_object())
-          if !dispatch_view_input_wheel(view, ev) &&
+          if !dispatch_view_swipe(view, ev) &&
+            !dispatch_view_input_wheel(view, ev) &&
             !dispatch_view_cmd_wheel(view, ev) {
             if interactive_view_decl.val is Some(cls) {
               cls.call_super_void_id(
@@ -1061,9 +1068,16 @@ fn get_callback_container_class() -> @Objc2Runtime.Class? {
                 }
               }
             })
+            |> @AppKit.NSResponder::on_wants_forwarded_scroll_events_for_axis(
+              view_wants_swipes,
+            )
+            |> @AppKit.NSResponder::on_wants_scroll_events_for_swipe_tracking_on_axis(
+              view_wants_swipes,
+            )
             |> @AppKit.NSResponder::on_scroll_wheel(fn(r, ev) {
               let view = @AppKit.NSView::from_object(r.as_object())
-              if !dispatch_view_input_wheel(view, ev) &&
+              if !dispatch_view_swipe(view, ev) &&
+                !dispatch_view_input_wheel(view, ev) &&
                 !dispatch_view_cmd_wheel(view, ev) {
                 if flipped_container_decl.val is Some(cls) {
                   cls.call_super_void_id(

@@ -473,7 +473,15 @@ pub fn UIKitMotion::motion_ops(
         next_vis,
         patch,
         curve,
-        fn() { (0.0, 0.0) },
+        fn() {
+          guard self.surface is Some(surface) &&
+            surface.view_of(node_id) is Some(view) else {
+            return (0.0, 0.0)
+          }
+          let (_, _, w, h) = view.bounds_rect()
+          (w, h)
+        },
+        centered_anchor=true,
       )
       if !changes.is_empty() {
         self.visual_anims += 1

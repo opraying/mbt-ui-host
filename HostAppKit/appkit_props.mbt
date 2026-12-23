@@ -1227,6 +1227,13 @@ fn AppKitSurface::set_prop_on_node(
           Some(w) => set_view_input_wheel(node.view, w)
           None => ()
         }
+      } else if ck == "pan_swipe" {
+        set_view_swipe_handler(node.view, raw, fn(ev) {
+          if self.nodes.get(node_id) is Some(n) &&
+            (!n.disabled || ev is Pan(End | Cancel, _)) {
+            self.emit_event(node_id, ev)
+          }
+        })
       } else if ck == "cursor" {
         node.prop_cursor_mode = @FabricStyle.parse_cursor_mode(raw)
         sync_appkit_cursor(node)

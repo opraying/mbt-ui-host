@@ -89,6 +89,45 @@ test "HostMotionCommon build_presence_changes covers Fade, Grow, Pop, Slide" {
   )
   assert_eq(slide_out.length(), 2)
   assert_true(slide_out[1].channel is AffineTransform)
+  // The same way without fading.
+  for entering in [true, false] {
+    let shift = @HostMotionCommon.build_presence_changes(
+      80.0,
+      40.0,
+      Shift(dx=80.0, dy=0.0),
+      curve,
+      entering,
+    )
+    assert_eq(shift.length(), 1)
+    assert_true(shift[0].channel is (Position | AffineTransform))
+  }
+}
+
+///|
+test "a transition to a share of the node's size ends there" {
+  let look = fn(ops : Array[@TailwindTokens.TransformOp]) {
+    let base = @FabricStyle.NodeVisuals::default()
+    { ..base, view: { ..base.view, transform_ops: ops, }, }
+  }
+  let at = fn(tx : Double) {
+    @HostMotionCommon.affine_sample_of(400.0, 200.0, {
+      ..@FabricStyle.Transform2D::identity(),
+      tx,
+    })
+  }
+  let still = look([])
+  let away = look([TranslateXPercent(100.0)])
+  let (patch, _) = @FabricStyle.diff_visuals(Some(still), away)
+  let changes = @HostMotionCommon.build_visual_changes(
+    still,
+    away,
+    patch,
+    @MotionCurve.Curve::timing(0.2, ease=Linear),
+    fn() { (400.0, 200.0) },
+  )
+  assert_eq(changes.length(), 1)
+  assert_eq(changes[0].from, at(0.0))
+  assert_eq(changes[0].to, at(400.0))
 }
 
 ///|
